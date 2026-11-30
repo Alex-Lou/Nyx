@@ -50,6 +50,78 @@ jobs:
           (cd out && sha256sum Nyx.exe Nyx.apk > SHA256SUMS.txt)
           ls -l out
 
+      # Mises à jour intégrées (docs/updates.md) : latest.json signé par la
+      # clé Ed25519 du secret UPDATE_SIGNING_KEY (PEM), seule ancre de
+      # confiance des applis. Secret absent → étape sautée, la Release est
+      # publiée quand même (sans mise à jour intégrée).
+      - name: Manifeste de mise à jour signé
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          rm -f site/latest.json site/latest.json.sig
+          if [ -z "$UPDATE_SIGNING_KEY" ]; then
+            echo "::warning::Secret UPDATE_SIGNING_KEY absent : latest.json non publié, pas de mise à jour intégrée pour $VERSION."
+            exit 0
+          fi
+          umask 077
+          key="$RUNNER_TEMP/update-key.pem"
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$UPDATE_SIGNING_KEY" > "$key"
+          openssl pkey -in "$key" -noout -text | head -n1 | grep -q 'ED25519 Private-Key' \
+            || { echo "::error::UPDATE_SIGNING_KEY n'est pas une clé privée Ed25519 (PEM)."; exit 1; }
+          openssl pkey -in "$key" -pubout -out "$RUNNER_TEMP/update-pub.pem"
+          pub="$(openssl pkey -in "$key" -pubout -outform DER | tail -c 32 | base64 -w0)"
+          embedded="$(grep -v '^[[:space:]]*#' assets/update-pubkey.txt | tr -d '[:space:]' || true)"
+          if [ -z "$embedded" ]; then
+            echo "::warning::assets/update-pubkey.txt est vide : cette version n'active pas encore les mises à jour intégrées (clé publique du secret : $pub)."
+          elif [ "$embedded" != "$pub" ]; then
+            echo "::error::La clé du secret UPDATE_SIGNING_KEY ne correspond pas à assets/update-pubkey.txt (rotation ? voir docs/updates.md)."
+            exit 1
+          fi
+
+          # Manifeste : versions, empreintes et tailles des fichiers construits
+          # ci-dessus ; notes = début du message du commit (sans les lignes
+          # d'attribution), 2 Kio maximum.
+          git log -1 --format=%B > "$RUNNER_TEMP/notes.txt"
+          python3 - "$VERSION" "$RUNNER_TEMP/notes.txt" > out/latest.json <<'PY'
+          import datetime, hashlib, json, os, re, sys
+          tag, notes_path = sys.argv[1], sys.argv[2]
+          m = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)", tag)
+          major, minor, patch = (int(g) for g in m.groups())
+          assert minor < 100 and patch < 100, "Y et Z doivent rester < 100 (versionCode)"
+          base = f"https://github.com/Alex-Lou/nyx-releases/releases/download/{tag}/"
+          def asset(name):
+              data = open(os.path.join("out", name), "rb").read()
+              return {"url": base + name, "sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}
+          skip = re.compile(r"^(Co-Authored-By|Claude-Session|Signed-off-by):", re.I)
+          lines = [l.rstrip() for l in open(notes_path, encoding="utf-8", errors="replace").read().splitlines()]
+          lines = [l for l in lines if not skip.match(l)][:20]
+          notes = "\n".join(lines).strip() or f"Nyx {tag}"
+          while len(notes.encode("utf-8")) > 2000:
+              notes = notes[:-1]
+          manifest = {
+              "schema": 1,
+              "version": tag,
+              "version_code": major * 10000 + minor * 100 + patch,
+              "published_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+              "notes": notes,
+              "android": asset("Nyx.apk"),
+              "windows": asset("Nyx.exe"),
+          }
+          print(json.dumps(manifest, ensure_ascii=False, indent=2))
+          PY
+
+          # Signature Ed25519 sur les octets EXACTS (OpenSSL 3 : -rawin
+          # obligatoire pour EdDSA), revérifiée avec la clé publique avant
+          # publication, puis la clé privée est effacée.
+          openssl pkeyutl -sign -rawin -inkey "$key" -in out/latest.json -out "$RUNNER_TEMP/latest.sig"
+          rm -f "$key"
+          openssl pkeyutl -verify -rawin -pubin -inkey "$RUNNER_TEMP/update-pub.pem" \
+            -in out/latest.json -sigfile "$RUNNER_TEMP/latest.sig"
+          base64 -w0 "$RUNNER_TEMP/latest.sig" > out/latest.json.sig
+          cp out/latest.json out/latest.json.sig site/
+          cat out/latest.json
+
       - name: Release
         uses: softprops/action-gh-release@v2
         with:
@@ -60,12 +132,16 @@ jobs:
           body: |
             Nyx ${{ env.VERSION }} — Windows 10/11 et Android 8+.
             Vérifiez vos fichiers avec SHA256SUMS.txt.
+            Mises à jour intégrées : latest.json signé (Ed25519, latest.json.sig).
 
             Une nuit façonnée par Cybwu.
           files: |
             out/Nyx.exe
             out/Nyx.apk
             out/SHA256SUMS.txt
+            out/latest.json
+            out/latest.json.sig
+          fail_on_unmatched_files: false
           make_latest: true
 
       - name: Page de téléchargement
