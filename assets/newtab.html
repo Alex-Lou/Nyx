@@ -29,6 +29,9 @@ body.fx-loom #loom-fx  { display: block; }
 #aurora-fx { position: fixed; inset: 0; z-index: 0; width: 100%; height: 100%; display: none; }
 body.fx-aurora #fx        { display: none; }
 body.fx-aurora #aurora-fx { display: block; }
+#rose-fx { position: fixed; inset: 0; z-index: 0; width: 100%; height: 100%; display: none; }
+body.fx-rose #fx      { display: none; }
+body.fx-rose #rose-fx { display: block; }
 
 /* Voile de profondeur + lisibilité du centre */
 .vignette {
@@ -94,7 +97,7 @@ main * { pointer-events: auto; }
 .hint { position: fixed; top: 24px; right: 26px; z-index: 20; color: rgba(112,120,168,.5); font-size: 11px; user-select: none; }
 /* ── Mobile / tactile ─────────────────────────────────────────────────── */
 /* Canvas tactiles : un glissé remue le fluide au lieu de scroller/zoomer. */
-#fx, #loom-fx, #aurora-fx { touch-action: none; }
+#fx, #loom-fx, #aurora-fx, #rose-fx { touch-action: none; }
 @media (pointer: coarse) { .hint { display: none; } }
 @media (max-width: 600px) {
     body { gap: 24px; padding: env(safe-area-inset-top, 0px) 18px env(safe-area-inset-bottom, 0px); }
@@ -108,7 +111,8 @@ main * { pointer-events: auto; }
         bottom: calc(16px + env(safe-area-inset-bottom, 0px));
         gap: 2px; padding: 4px; max-width: calc(100vw - 24px);
     }
-    .ambiance button { min-height: 40px; padding: 0 12px; font-size: 12px; }
+    .ambiance { overflow-x: auto; scrollbar-width: none; }
+    .ambiance button { min-height: 40px; padding: 0 8px; font-size: 11.5px; gap: 6px; flex: none; }
 }
 .hint kbd { background: rgba(255,255,255,.04); border: 1px solid rgba(120,130,200,.16); border-radius: 5px; color: rgba(200,214,255,.7); font-family: 'JetBrains Mono',monospace; font-size: 10px; padding: 1px 6px; margin: 0 1px; }
 </style>
@@ -117,6 +121,7 @@ main * { pointer-events: auto; }
 <canvas id="fx" aria-hidden="true"></canvas>
 <canvas id="loom-fx" aria-hidden="true"></canvas>
 <canvas id="aurora-fx" aria-hidden="true"></canvas>
+<canvas id="rose-fx" aria-hidden="true"></canvas>
 <div class="vignette" aria-hidden="true"></div>
 
 <p class="hint"><kbd>Ctrl</kbd><kbd>T</kbd> onglet · <kbd>Ctrl</kbd><kbd>L</kbd> adresse</p>
@@ -137,6 +142,7 @@ main * { pointer-events: auto; }
     <button data-mode="aurora">Aurore</button>
     <button data-mode="sky">Ciel</button>
     <button data-mode="loom">Tissage</button>
+    <button data-mode="rose">Rose</button>
 </nav>
 
 <script>
@@ -177,7 +183,7 @@ main * { pointer-events: auto; }
     // L'engine inactif est pause() — son rAF est annulé, ses listeners gardés
     // au repos. Pas de dispose tant que l'utilisateur peut basculer en retour.
     let activeTheme = 'fluid';
-    let active2D = null;   // moteur Canvas-2D actif (LoomEngine | AuroraEngine | null)
+    let active2D = null;   // moteur Canvas-2D actif (LoomEngine | AuroraEngine | RoseEngine | null)
     let fluidCtl = null;   // { pause(), resume() } renvoyé par runGL / runCanvas2D
 
     // Parse une couleur CSS → [r,g,b] floats via le moteur du navigateur (gère hex, rgb, hsl, named…).
@@ -206,21 +212,22 @@ main * { pointer-events: auto; }
     rebuildPalettes();
 
     function setMode(name) {
-        // Aurore et Tissage sont des moteurs Canvas-2D distincts ; nébuleuse
-        // et ciel sont des sous-ambiances du fluide WebGL.
-        const twoD = name === 'loom' ? LoomEngine : name === 'aurora' ? AuroraEngine : null;
+        // Aurore, Tissage et Rose sont des moteurs Canvas-2D distincts ;
+        // nébuleuse et ciel sont des sous-ambiances du fluide WebGL.
+        const twoD = name === 'loom' ? LoomEngine : name === 'aurora' ? AuroraEngine
+            : name === 'rose' ? RoseEngine : null;
         if (active2D && active2D !== twoD) active2D.stop();
 
         if (twoD) {
             if (activeTheme === 'fluid' && fluidCtl) fluidCtl.pause();
-            document.body.classList.remove('fx-loom', 'fx-aurora');
-            document.body.classList.add(name === 'loom' ? 'fx-loom' : 'fx-aurora');
+            document.body.classList.remove('fx-loom', 'fx-aurora', 'fx-rose');
+            document.body.classList.add('fx-' + name);
             if (active2D !== twoD) twoD.start();
             active2D = twoD;
             activeTheme = name;
         } else {
             if (activeTheme !== 'fluid') {
-                document.body.classList.remove('fx-loom', 'fx-aurora');
+                document.body.classList.remove('fx-loom', 'fx-aurora', 'fx-rose');
                 if (fluidCtl) fluidCtl.resume();
                 active2D = null;
                 activeTheme = 'fluid';
@@ -1509,6 +1516,326 @@ void main(){
         function kick() { schedule(); }
         function dispose() { stop(); inited = false; }
         return { init, start, stop, kick, dispose, CFG };
+    })();
+
+    // ══════════════════ Thème « Rose » — néon élégant ═════════════════════
+    // Une rose néon pousse (tige → feuilles → bourgeon) puis éclot, entourée
+    // de lucioles douces. Canvas-2D (#rose-fx), même cycle de vie que Aurora.
+    // Lueur = 3 traits superposés en mode 'lighter' (pas de shadowBlur, trop
+    // coûteux) ; lucioles = sprite pré-rendu. Clic sur la fleur : frisson
+    // des pétales et envol de lucioles.
+    const RoseEngine = (() => {
+        const cv = document.getElementById('rose-fx');
+        if (!cv) return { init() {}, start() {}, stop() {}, kick() {}, dispose() {} };
+        const ctx = cv.getContext('2d');
+
+        const TAU = Math.PI * 2;
+        const PETAL = [255, 79, 163], PETAL_CORE = [255, 214, 234];
+        const STEM = [56, 242, 192], FLY = [255, 233, 168];
+        const rgba = (c, a) => 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',' + a + ')';
+        const clamp01 = v => (v < 0 ? 0 : v > 1 ? 1 : v);
+        const ease = t => { t = clamp01(t); return t * t * (3 - 2 * t); };
+        const easeOut = t => { t = clamp01(t); return 1 - Math.pow(1 - t, 3); };
+        // Fenêtre de temps (s) → 0..1 lissé.
+        const span = (t, a, b) => ease((t - a) / (b - a));
+
+        let W = 0, H = 0, dpr = 1, raf = 0, running = false, inited = false, listening = false;
+        let t0 = 0, last = 0, mxp = -1e4, myp = -1e4, shiver = 0;
+        let L = null;            // géométrie (resize)
+        let flies = [], sprite = null, bg = null;
+        let onResize = null, onMove = null, onLeave = null, onDown = null;
+
+        function buildSprite() {
+            const S = 64, c = document.createElement('canvas');
+            c.width = c.height = S;
+            const g = c.getContext('2d');
+            const gr = g.createRadialGradient(S / 2, S / 2, 0, S / 2, S / 2, S / 2);
+            gr.addColorStop(0, 'rgba(255,250,232,1)');
+            gr.addColorStop(0.08, 'rgba(255,244,210,0.95)');
+            gr.addColorStop(0.22, rgba(FLY, 0.32));
+            gr.addColorStop(0.55, rgba(FLY, 0.06));
+            gr.addColorStop(1, rgba(FLY, 0));
+            g.fillStyle = gr; g.fillRect(0, 0, S, S);
+            return c;
+        }
+
+        // Mise en page : à droite sur grand écran (le centre reste au logo et à
+        // la recherche), centrée en bas sur téléphone.
+        function layout() {
+            const wide = W >= 900;
+            const u = Math.min(W, H) * (wide ? 0.0105 : 0.0095);   // unité de taille
+            const fx = wide ? W * 0.78 : W * 0.5;
+            const fy = wide ? H * 0.40 : H * 0.70;
+            L = { u, fx, fy, bx: fx - u * 6, by: H + u * 2, wide };
+        }
+
+        function resize() {
+            dpr = Math.min(window.devicePixelRatio || 1, 2);
+            W = innerWidth; H = innerHeight;
+            cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            layout();
+            bg = ctx.createLinearGradient(0, 0, 0, H);
+            bg.addColorStop(0, '#07060d'); bg.addColorStop(1, '#05070b');
+        }
+
+        function seedFlies() {
+            const n = Math.round(Math.min(38, Math.max(16, W * H / 34000)));
+            flies = Array.from({ length: n }, () => newFly(true));
+        }
+        function newFly(anywhere) {
+            const near = !anywhere && Math.random() < 0.7;
+            return {
+                x: near ? L.fx + (Math.random() - 0.5) * L.u * 30 : Math.random() * W,
+                y: near ? L.fy + (Math.random() - 0.3) * L.u * 30 : Math.random() * H,
+                vx: (Math.random() - 0.5) * 0.15, vy: -0.05 - Math.random() * 0.12,
+                ph: Math.random() * TAU, sp: 0.6 + Math.random() * 1.4,
+                r: 0.55 + Math.random() * 0.9, life: 0, max: 9 + Math.random() * 14,
+            };
+        }
+
+        // Trait néon : halo large, lueur, cœur clair.
+        function neon(path, col, w, a) {
+            ctx.strokeStyle = rgba(col, 0.07 * a); ctx.lineWidth = w * 6; ctx.stroke(path);
+            ctx.strokeStyle = rgba(col, 0.28 * a); ctx.lineWidth = w * 2.4; ctx.stroke(path);
+            ctx.strokeStyle = rgba([Math.min(255, col[0] + 90), Math.min(255, col[1] + 90), Math.min(255, col[2] + 90)], 0.95 * a);
+            ctx.lineWidth = w; ctx.stroke(path);
+        }
+
+        // Point sur la tige (Bézier cubique, ondulée par le vent).
+        function stemPoint(s, sway) {
+            const { bx, by, fx, fy, u } = L;
+            const ex = fx, ey = fy + u * 2.2;
+            const c1x = bx + u * 9 + sway * 0.4, c1y = by - (by - ey) * 0.35;
+            const c2x = ex - u * 7 + sway, c2y = by - (by - ey) * 0.75;
+            const m = 1 - s;
+            return [
+                m * m * m * bx + 3 * m * m * s * c1x + 3 * m * s * s * c2x + s * s * s * ex,
+                m * m * m * by + 3 * m * m * s * c1y + 3 * m * s * s * c2y + s * s * s * ey,
+            ];
+        }
+
+        function drawStem(grow, sway) {
+            if (grow <= 0) return;
+            const p = new Path2D(), N = 64;
+            for (let i = 0; i <= N; i++) {
+                const q = stemPoint((i / N) * grow, sway);
+                i ? p.lineTo(q[0], q[1]) : p.moveTo(q[0], q[1]);
+            }
+            neon(p, STEM, 1.3, 1);
+        }
+
+        // Feuille en amande, attachée à la tige à `s`, côté `side`.
+        function drawLeaf(s, side, open, sway) {
+            if (open <= 0) return;
+            const [x, y] = stemPoint(s, sway), [x2, y2] = stemPoint(s + 0.02, sway);
+            const ang = Math.atan2(y2 - y, x2 - x) + side * (0.9 + 0.25 * open);
+            const len = L.u * 7 * easeOut(open), wid = len * 0.32;
+            const ca = Math.cos(ang), sa = Math.sin(ang);
+            const P = (a, b) => [x + a * ca - b * sa, y + a * sa + b * ca];
+            const tip = P(len, 0), l1 = P(len * 0.45, wid), l2 = P(len * 0.45, -wid);
+            const p = new Path2D();
+            p.moveTo(x, y);
+            p.quadraticCurveTo(l1[0], l1[1], tip[0], tip[1]);
+            p.quadraticCurveTo(l2[0], l2[1], x, y);
+            ctx.fillStyle = rgba(STEM, 0.06 * open); ctx.fill(p);
+            neon(p, STEM, 1, open);
+            const vein = new Path2D(); vein.moveTo(x, y); vein.lineTo(tip[0], tip[1]);
+            neon(vein, STEM, 0.5, 0.6 * open);
+        }
+
+        // Un pétale : base au cœur, s'ouvre de « vers le haut » (bourgeon)
+        // à son angle final (fleur), longueur et largeur croissantes.
+        function petal(cx, cy, angle, len, wid, alpha, fill) {
+            const ca = Math.cos(angle), sa = Math.sin(angle);
+            const P = (a, b) => [cx + a * ca - b * sa, cy + a * sa + b * ca];
+            const a1 = P(len * 0.15, wid * 1.25), a2 = P(len * 1.12, wid * 1.05);
+            const b1 = P(len * 1.12, -wid * 1.05), b2 = P(len * 0.15, -wid * 1.25);
+            const tip = P(len, 0), notch = P(len * 0.88, 0);
+            const p = new Path2D();
+            p.moveTo(cx, cy);
+            p.bezierCurveTo(a1[0], a1[1], a2[0], a2[1], tip[0], tip[1]);
+            p.quadraticCurveTo(notch[0], notch[1], tip[0], tip[1]);
+            p.bezierCurveTo(b1[0], b1[1], b2[0], b2[1], cx, cy);
+            if (fill > 0) {
+                const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, len);
+                g.addColorStop(0, rgba(PETAL_CORE, 0.16 * fill));
+                g.addColorStop(1, rgba(PETAL, 0.05 * fill));
+                ctx.fillStyle = g; ctx.fill(p);
+            }
+            neon(p, PETAL, 1.1, alpha);
+        }
+
+        // Rose : 3 couronnes (5 + 5 + 3 pétales) + spirale du cœur.
+        const LAYERS = [
+            { n: 5, len: 9.8, wid: 5.4, rot: 0, delay: 0.3 },
+            { n: 5, len: 7.6, wid: 4.4, rot: Math.PI / 5, delay: 0.18 },
+            { n: 4, len: 5.4, wid: 3.4, rot: 0.35, delay: 0.08 },
+            { n: 3, len: 3.4, wid: 2.4, rot: 1.1, delay: 0 },
+        ];
+        function drawBloom(bud, open, breath, now) {
+            if (bud <= 0) return;
+            const { fx, fy, u } = L;
+            const UP = -Math.PI / 2;
+            for (const ly of LAYERS) {
+                const o = easeOut((open - ly.delay) / (1 - ly.delay));
+                for (let i = 0; i < ly.n; i++) {
+                    const fin = ly.rot + (i * TAU) / ly.n - Math.PI / 2;
+                    // Bourgeon : pétales serrés vers le haut, éventail de ±0.35 rad.
+                    const budAng = UP + (i - (ly.n - 1) / 2) * (0.7 / ly.n);
+                    let ang = budAng + (fin - budAng) * o;
+                    ang += Math.sin(now * 0.0007 + i + ly.n) * 0.02 * o + shiver * Math.sin(now * 0.02 + i) * 0.05;
+                    const len = u * ly.len * (0.42 + 0.58 * o) * bud * (1 + breath * 0.03);
+                    const wid = u * ly.wid * (0.55 + 0.45 * o) * bud;
+                    petal(fx, fy, ang, len, wid, bud, o);
+                }
+            }
+            // Cœur en spirale, qui se déroule avec l'éclosion.
+            if (open > 0.15) {
+                const sp = new Path2D(), turns = 3 * ease((open - 0.15) / 0.85), R = u * 1.9;
+                for (let k = 0; k <= 48; k++) {
+                    const a = (k / 48) * turns * TAU, r = R * (k / 48);
+                    const x = fx + Math.cos(a + now * 0.0003) * r, y = fy + Math.sin(a + now * 0.0003) * r;
+                    k ? sp.lineTo(x, y) : sp.moveTo(x, y);
+                }
+                neon(sp, PETAL_CORE, 1, ease((open - 0.15) / 0.85));
+            }
+        }
+
+        // Sépales : trois petites pointes vertes qui tiennent la corolle.
+        function drawSepals(bud, open, sway) {
+            if (bud <= 0) return;
+            const { fx, fy, u } = L;
+            const y = fy + u * 2.2;
+            for (const side of [-1, 0, 1]) {
+                const ang = Math.PI / 2 + side * (0.55 + 0.5 * open) + Math.PI; // vers le haut, écartées
+                const len = u * (side ? 4.2 : 3) * bud;
+                const p = new Path2D();
+                const tx = fx + Math.cos(ang) * len + sway * 0.05, ty = y + Math.sin(ang) * len * 0.6;
+                p.moveTo(fx - u * 0.6, y);
+                p.quadraticCurveTo((fx + tx) / 2 + side * u, (y + ty) / 2 + u, tx, ty);
+                p.quadraticCurveTo((fx + tx) / 2, (y + ty) / 2 + u * 1.6, fx + u * 0.6, y);
+                neon(p, STEM, 0.8, 0.8 * bud);
+            }
+        }
+
+        function drawFlies(dt, glow) {
+            const k = dt / 16.7, s = L.u * 1.25;
+            for (let i = 0; i < flies.length; i++) {
+                const f = flies[i];
+                f.life += dt / 1000;
+                if (f.life > f.max || f.y < -20 || f.x < -20 || f.x > W + 20) { flies[i] = newFly(false); continue; }
+                f.ph += 0.02 * f.sp * k;
+                f.vx += Math.sin(f.ph * 0.7) * 0.004 * k;
+                f.vy += Math.cos(f.ph * 0.5) * 0.003 * k;
+                // Attirées doucement par le pointeur.
+                const dx = mxp - f.x, dy = myp - f.y, d2 = dx * dx + dy * dy;
+                if (d2 < 40000 && d2 > 1) { const inv = 0.012 / Math.sqrt(d2); f.vx += dx * inv * k; f.vy += dy * inv * k; }
+                f.vx *= 0.985; f.vy *= 0.985;
+                f.x += f.vx * k; f.y += f.vy * k;
+                const fade = Math.min(1, f.life / 2, (f.max - f.life) / 2);
+                const tw = 0.55 + 0.45 * Math.sin(f.ph * 2.1);
+                ctx.globalAlpha = clamp01(fade * tw * glow);
+                const r = s * f.r;
+                ctx.drawImage(sprite, f.x - r, f.y - r, r * 2, r * 2);
+            }
+            ctx.globalAlpha = 1;
+        }
+
+        function render(now, dt) {
+            const t = (now - t0) / 1000;
+            // Chronologie (s) : tige, feuilles, bourgeon, éclosion.
+            const grow = span(t, 0.2, 3.4);
+            const leaf1 = span(t, 1.8, 3.6), leaf2 = span(t, 2.5, 4.3);
+            const bud = span(t, 3.0, 5.0), open = span(t, 5.2, 10.5);
+            const breath = 0.5 + 0.5 * Math.sin(now * 0.0011);
+            const sway = Math.sin(now * 0.0005) * L.u * 1.6;
+            shiver *= Math.pow(0.94, dt / 16.7);
+
+            ctx.globalCompositeOperation = 'source-over';
+            ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+            // Halo rose qui s'épanouit avec la fleur.
+            const haloA = 0.05 + 0.16 * open + 0.03 * breath * open;
+            const hr = L.u * (12 + 16 * open);
+            const halo = ctx.createRadialGradient(L.fx, L.fy, 0, L.fx, L.fy, hr);
+            halo.addColorStop(0, rgba(PETAL, haloA)); halo.addColorStop(1, rgba(PETAL, 0));
+            ctx.fillStyle = halo; ctx.fillRect(L.fx - hr, L.fy - hr, hr * 2, hr * 2);
+
+            ctx.globalCompositeOperation = 'lighter';
+            ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+            drawStem(grow, sway);
+            drawLeaf(0.42, 1, leaf1, sway);
+            drawLeaf(0.62, -1, leaf2, sway);
+            drawSepals(bud, open, sway);
+            drawBloom(bud, open, breath, now);
+            drawFlies(dt, 0.35 + 0.65 * Math.max(grow * 0.5, open));
+            ctx.globalCompositeOperation = 'source-over';
+        }
+
+        function tick(now) {
+            raf = 0;
+            if (!running) return;
+            if (!t0) t0 = now;
+            const dt = Math.min(64, last ? now - last : 16.7); last = now;
+            render(now, dt);
+            if (!document.hidden) raf = requestAnimationFrame(tick);
+        }
+        function schedule() {
+            if (raf || !running || document.hidden) return;
+            last = 0;
+            raf = requestAnimationFrame(tick);
+        }
+        function init() {
+            if (inited) return;
+            inited = true;
+            sprite = buildSprite();
+            resize(); seedFlies();
+            onResize = () => { resize(); };
+            onMove = e => { mxp = e.clientX; myp = e.clientY; };
+            onLeave = () => { mxp = myp = -1e4; };
+            onDown = e => {
+                const dx = e.clientX - L.fx, dy = e.clientY - L.fy;
+                if (dx * dx + dy * dy < (L.u * 14) * (L.u * 14)) {
+                    shiver = 1;
+                    for (let i = 0; i < 10; i++) {
+                        const f = newFly(false);
+                        f.x = L.fx + (Math.random() - 0.5) * L.u * 6; f.y = L.fy + (Math.random() - 0.5) * L.u * 6;
+                        f.vx = (Math.random() - 0.5) * 0.9; f.vy = -0.4 - Math.random() * 0.6; f.max = 4 + Math.random() * 4;
+                        flies[(Math.random() * flies.length) | 0] = f;
+                    }
+                }
+            };
+        }
+        function listen(on) {
+            if (on === listening) return;
+            listening = on;
+            const f = on ? 'addEventListener' : 'removeEventListener';
+            window[f]('resize', onResize);
+            cv[f]('pointermove', onMove);
+            cv[f]('pointerleave', onLeave);
+            cv[f]('pointerdown', onDown);
+        }
+        function start() {
+            init();
+            if (running) return;
+            running = true; t0 = 0; last = 0; shiver = 0;
+            if (W !== innerWidth || H !== innerHeight) resize();
+            if (reduce) {
+                // Pas d'animation : la rose déjà éclose, lucioles figées.
+                running = false; const now = performance.now(); t0 = now - 12000; render(now, 0); return;
+            }
+            seedFlies();
+            listen(true);
+            schedule();
+        }
+        function stop() {
+            running = false;
+            if (raf) { cancelAnimationFrame(raf); raf = 0; }
+            listen(false);
+        }
+        function kick() { schedule(); }
+        function dispose() { stop(); inited = false; }
+        return { init, start, stop, kick, dispose };
     })();
 })();
 </script>
