@@ -177,6 +177,23 @@ des clients » (Wi-Fi invité) empêchent les appareils de se voir.
 - Téléchargements natifs WebView2, nom assaini par `download_policy`.
 - Permissions (caméra, micro, position, notifications) : jamais accordées
   automatiquement, invite native WebView2.
+- **Menu ⋮** (à droite de la barre ; clavier : Entrée/↓ pour ouvrir,
+  ↑/↓/Début/Fin, Échap ou clic à côté pour fermer) :
+  - **Voir le code source** : instantané du DOM de l'onglet
+    (`outerHTML`, 2 Mo max) ouvert dans un nouvel onglet
+    `nyx://source?tab=<n>` — lecture seule, numéros de ligne, coloration
+    (balises, attributs, chaînes, commentaires), « Copier ». Le code de la
+    page est échappé, jamais interprété ; la seule ligne de script autorisée
+    (CSP par empreinte) est celle du bouton Copier.
+  - **Console (lecture seule)** : `nyx://console?tab=<n>` liste les 500
+    derniers messages de l'onglet (`console.*`, exceptions, journal du
+    navigateur ; 4 Ko max par message), filtres Tout / Erreurs /
+    Avertissements / Infos, rafraîchie toutes les 2 s, « Effacer » (vide
+    seulement le tampon de Nyx). Captés nativement par le protocole
+    DevTools de WebView2 (`Runtime.enable`, `Log.enable`) : aucune saisie,
+    aucune évaluation, et les DevTools restent désactivés.
+  - **Zoom − / 100 % / +** (paliers de Chromium, Ctrl+molette toujours
+    disponible) et **Paramètres**.
 
 ## Hors périmètre (pour l'instant)
 
