@@ -6,13 +6,25 @@ import android.net.Uri
 import android.util.Log
 import android.webkit.WebSettings
 import android.webkit.WebView
+import androidx.webkit.ScriptHandler
+import androidx.webkit.UserAgentMetadata
+import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import java.util.WeakHashMap
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 
 /**
- * « Version ordinateur » : UA de bureau (dérivé de l'UA mobile par
- * `NyxCore.desktopUserAgent`) + vue large.
+ * « Version ordinateur », comme Chrome : trois signaux changent ensemble,
+ * sinon les sites voient encore un téléphone.
+ *  - l'UA (dérivé de l'UA mobile par `NyxCore.desktopUserAgent`) ;
+ *  - les Client Hints (`Sec-CH-UA-Mobile: ?0`, plateforme Linux) lus par
+ *    Google, YouTube… avant l'UA ;
+ *  - la largeur : la balise viewport `width=device-width` est remplacée dès
+ *    le début du document par une largeur de bureau, puis la page est
+ *    réduite pour tenir à l'écran (overview).
  *
  * Défaut : activé sur tablette (`smallestScreenWidthDp ≥ 600`), désactivé
  * sur téléphone, modifiable dans les Réglages. Le choix fait depuis le menu
@@ -28,6 +40,38 @@ object DesktopMode {
 
     private var sites: LinkedHashMap<String, Boolean>? = null
     private var mobileUa: String? = null
+    private var mobileMetadata: UserAgentMetadata? = null
+    /** Script viewport par WebView (retiré en mode mobile). */
+    private val viewportScripts = WeakHashMap<WebView, ScriptHandler>()
+
+    /** Largeur de mise en page « ordinateur » (px CSS). */
+    private const val DESKTOP_WIDTH = 1280
+
+    /**
+     * Force une largeur de bureau : réécrit (ou crée) la balise viewport dès
+     * le début du document et pendant le chargement (les frameworks la
+     * réinjectent parfois), puis arrête d'observer une fois la page chargée.
+     */
+    private val VIEWPORT_JS = """
+        (function () {
+            var want = 'width=$DESKTOP_WIDTH';
+            function fix() {
+                var m = document.querySelector('meta[name="viewport"]');
+                if (!m) {
+                    var root = document.head || document.documentElement;
+                    if (!root) return;
+                    m = document.createElement('meta');
+                    m.name = 'viewport';
+                    root.appendChild(m);
+                }
+                if (m.getAttribute('content') !== want) m.setAttribute('content', want);
+            }
+            fix();
+            var mo = new MutationObserver(fix);
+            mo.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['content'] });
+            window.addEventListener('load', function () { fix(); setTimeout(function () { mo.disconnect(); }, 2000); });
+        })();
+    """.trimIndent()
 
     private fun prefs(context: Context): SharedPreferences =
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -104,16 +148,68 @@ object DesktopMode {
         return ua
     }
 
-    /** Applique le mode à la WebView ; `true` si l'UA a changé. */
+    /** Applique le mode à la WebView ; `true` si quelque chose a changé (recharger). */
     fun apply(context: Context, webView: WebView, desktop: Boolean): Boolean {
         val mobile = mobileUserAgent(context)
         val ua = if (desktop) NyxCore.safeDesktopUserAgent(mobile) else mobile
         val s = webView.settings
-        // Vue large dans les deux modes : les pages mobiles gardent leur viewport.
         s.useWideViewPort = true
         s.loadWithOverviewMode = true
-        if (s.userAgentString == ua) return false
-        s.userAgentString = ua
-        return true
+        var changed = false
+        if (s.userAgentString != ua) {
+            s.userAgentString = ua
+            changed = true
+        }
+        if (applyClientHints(s, desktop)) changed = true
+        if (applyViewport(webView, desktop)) changed = true
+        return changed
+    }
+
+    /** `Sec-CH-UA-Mobile` / `navigator.userAgentData` cohérents avec l'UA. */
+    private fun applyClientHints(s: WebSettings, desktop: Boolean): Boolean {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA)) return false
+        return try {
+            val current = WebSettingsCompat.getUserAgentMetadata(s)
+            val base = mobileMetadata ?: current.takeIf { it.isMobile }?.also { mobileMetadata = it } ?: return false
+            val wanted = if (desktop) {
+                UserAgentMetadata.Builder()
+                    .setBrandVersionList(base.brandVersionList)
+                    .setFullVersion(base.fullVersion)
+                    .setPlatform("Linux")
+                    .setPlatformVersion("6.0.0")
+                    .setArchitecture("x86")
+                    .setModel("")
+                    .setMobile(false)
+                    .setBitness(64)
+                    .setWow64(false)
+                    .build()
+            } else {
+                base
+            }
+            if (current == wanted) return false
+            WebSettingsCompat.setUserAgentMetadata(s, wanted)
+            true
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Client Hints non modifiables sur ce WebView", e)
+            false
+        }
+    }
+
+    /** Ajoute / retire le script de largeur de bureau pour cette WebView. */
+    private fun applyViewport(webView: WebView, desktop: Boolean): Boolean {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return false
+        val existing = viewportScripts[webView]
+        return when {
+            desktop && existing == null -> {
+                viewportScripts[webView] = WebViewCompat.addDocumentStartJavaScript(webView, VIEWPORT_JS, setOf("*"))
+                true
+            }
+            !desktop && existing != null -> {
+                existing.remove()
+                viewportScripts.remove(webView)
+                true
+            }
+            else -> false
+        }
     }
 }
