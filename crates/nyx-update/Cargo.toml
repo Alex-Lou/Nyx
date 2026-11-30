@@ -1,0 +1,27 @@
+[package]
+name = "nyx-update"
+version = "0.1.0"
+edition = "2021"
+description = "Mises à jour intégrées de Nyx : vérification du manifeste signé (Ed25519), anti-retour arrière, empreinte SHA-256 — pur, sans réseau"
+
+# Aucune E/S réseau ici : les coquilles (nyx-win, app Android via nyx-ffi)
+# téléchargent, puis confient TOUTE décision de confiance à cette crate.
+[dependencies]
+# Vérification Ed25519 seulement (aucune génération de clé, aucun aléa) :
+# `default-features = false` retire `fast` (tables précalculées, inutiles
+# pour une vérification par jour), `zeroize` (aucun secret ici) et tout
+# `rand_core`. 2.2.0 = dernière 2.x ; elle réutilise curve25519-dalek 4.1.3
+# et sha2 0.10 déjà présents dans l'arbre (nyx-sync, nyx-core) : seuls
+# `ed25519` et `signature` (RustCrypto, sans dépendance) s'ajoutent. La
+# 3.0 tirerait curve25519-dalek 5 + sha2 0.11 : arbre dupliqué, sans gain.
+ed25519-dalek = { version = "=2.2.0", default-features = false, features = ["std"] }
+# SHA-256 des fichiers téléchargés (lecture en flux). Déjà dans l'arbre.
+sha2 = "0.10"
+# Signature détachée `latest.json.sig` (base64 standard). Même version
+# épinglée que nyx-sync / nyx-win.
+base64 = "=0.22.1"
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true
