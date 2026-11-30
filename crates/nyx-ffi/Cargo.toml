@@ -17,6 +17,9 @@ vault = { path = "../vault" }
 # Appareils liés (appairage QR + synchronisation LAN, mDNS compris) :
 # module `sync_api` + exports `Java_io_nyx_browser_NyxSync_*`.
 nyx-sync = { path = "../nyx-sync" }
+# Mises à jour intégrées : manifeste signé Ed25519, anti-retour arrière,
+# SHA-256 de l'APK (module `update_api`, objet Kotlin `NyxUpdate`).
+nyx-update = { path = "../nyx-update" }
 anyhow = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

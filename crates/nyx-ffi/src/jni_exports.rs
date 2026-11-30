@@ -17,6 +17,8 @@ use jni::JNIEnv;
 
 /// `io.nyx.browser.NyxVault` (coffre SQLCipher).
 mod sync;
+/// `io.nyx.browser.NyxUpdate` : mises à jour intégrées.
+mod update;
 mod vault;
 /// `io.nyx.browser.NyxCore` : applis web, code source, Version ordinateur.
 mod webapp;

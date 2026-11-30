@@ -20,6 +20,9 @@
 //!
 //! Applis web, code source, Version ordinateur : module [`webapp_api`]
 //! (helpers purs) + `jni_exports::webapp` (méthodes de `NyxCore`).
+//!
+//! Mises à jour intégrées : module [`update_api`] + `jni_exports::update`
+//! (`Java_io_nyx_browser_NyxUpdate_*`) ; confiance dans `nyx-update`.
 
 use std::sync::{OnceLock, RwLock};
 
@@ -31,6 +34,7 @@ use nyx_core::{theme, url};
 
 mod jni_exports;
 pub mod sync_api;
+pub mod update_api;
 pub mod vault_api;
 pub mod webapp_api;
 
