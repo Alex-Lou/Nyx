@@ -288,6 +288,43 @@
         if (fresh) (ok ? pairOk : pairCancel).focus();
     }
 
+    // Bandeau de mise à jour : état décidé par Rust (src/update.rs).
+    const updateBox = $('update');
+    const updateText = $('update-text');
+    const updateBar = $('update-bar');
+    const updateFill = $('update-fill');
+    const updateOk = $('update-ok');
+    const updateLater = $('update-later');
+    let updateStage = '';
+
+    function renderUpdate(u) {
+        updateBox.hidden = !u;
+        updateStage = u ? String(u.stage) : '';
+        if (!u) return;
+        const v = String(u.version);
+        const pct = Math.max(0, Math.min(100, Number(u.percent) || 0));
+        const failed = updateStage === 'failed';
+        updateText.classList.toggle('error', failed);
+        updateText.textContent =
+            updateStage === 'downloading' ? `Téléchargement de Nyx ${v}… ${pct} %`
+                : updateStage === 'ready' ? `Nyx ${v} est prêt (vérifié).`
+                    : failed ? `Mise à jour vers Nyx ${v} impossible : ${String(u.error || '')}`
+                        : `Nyx ${v} est disponible`;
+        updateText.title = updateText.textContent;
+        updateBar.hidden = updateStage !== 'downloading';
+        updateFill.style.width = pct + '%';
+        updateOk.hidden = updateStage === 'downloading';
+        updateOk.textContent = updateStage === 'ready' ? 'Redémarrer pour mettre à jour'
+            : failed ? 'Réessayer' : 'Mettre à jour';
+        updateLater.hidden = updateStage === 'downloading';
+    }
+
+    updateOk.addEventListener('click', () => {
+        if (updateStage === 'ready') send('update', { action: 'restart' });
+        else if (updateStage === 'available' || updateStage === 'failed') send('update', { action: 'install' });
+    });
+    updateLater.addEventListener('click', () => send('update', { action: 'later' }));
+
     function createVault(master) {
         const extra = master ? { passphrase: pass.value, confirm: confirm.value } : {};
         send('create', Object.assign({
@@ -416,6 +453,7 @@
             renderLock(fresh);
             renderPair(fresh);
             renderMenu(s.menu || null);
+            renderUpdate(s.update || null);
         },
         toast(text) {
             toastEl.textContent = String(text);

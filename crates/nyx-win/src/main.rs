@@ -15,6 +15,9 @@
 //! Appareils liés (testés partout, vrais coffres + sockets locales) :
 //! `sync_service` (thread de synchronisation), `devices` (actions et
 //! section Réglages), `qr` (QR de l'offre d'appairage en SVG).
+//! Mises à jour intégrées (testées partout) : `update` (bandeau, section
+//! « À propos », remplacement de l'exe) ; confiance dans `nyx-update`,
+//! réseau dans `app::update` (Windows).
 //! Modules Windows : `app` (fenêtre, boucle, onglets ; `app::vault` :
 //! déverrouillage, capture, actions internes), `content` (WebView
 //! d'onglet), `webview2` et `dpapi` (seuls modules `unsafe` : COM WebView2,
@@ -48,6 +51,7 @@ mod source;
 mod store;
 mod sync_service;
 mod tabs;
+mod update;
 
 #[cfg(windows)]
 mod app;

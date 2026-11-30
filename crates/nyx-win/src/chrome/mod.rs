@@ -6,6 +6,8 @@
 pub const HEIGHT: f64 = 80.0;
 /// Hauteur de la barre de question (enregistrer un mot de passe…).
 pub const PROMPT_HEIGHT: f64 = 40.0;
+/// Hauteur du bandeau de mise à jour (`#update` dans chrome.css).
+pub const BANNER_HEIGHT: f64 = 40.0;
 
 pub const INDEX_HTML: &str = include_str!("index.html");
 pub const CSS: &str = include_str!("chrome.css");

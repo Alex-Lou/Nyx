@@ -8,6 +8,7 @@
 
 mod sync;
 mod tools;
+mod update;
 mod vault;
 
 use std::path::PathBuf;
@@ -66,6 +67,8 @@ pub enum UserEvent {
     Capsule(Capsule),
     /// Événement du service de synchronisation (appareils liés).
     Sync(crate::sync_service::Event),
+    /// Mises à jour intégrées (vérification, progression, téléchargement).
+    Update(crate::update::Event),
 }
 
 /// Question Oui/Non en attente (enregistrement d'un mot de passe).
@@ -113,11 +116,17 @@ struct App {
     consoles: std::collections::HashMap<TabId, crate::console::Log>,
     /// Derniers instantanés du DOM (« Voir le code source »).
     snapshots: crate::source::Snapshots,
+    /// Mises à jour intégrées (bandeau, Paramètres › À propos).
+    updater: crate::update::Updater,
+    /// Exe remplacé par une mise à jour : relancer après la fermeture.
+    restart: bool,
 }
 
 /// Lance Nyx. Ne rend la main qu'en cas d'erreur d'initialisation.
 pub fn run() -> Result<(), String> {
     adblock::init_in_background();
+    // Reste d'une mise à jour précédente (Nyx.old.exe, téléchargements).
+    update::cleanup_previous();
     let appdata = std::env::var("APPDATA").ok();
     let vault_path = paths::vault_path(appdata.as_deref())
         .map(PathBuf::from)
@@ -159,6 +168,8 @@ pub fn run() -> Result<(), String> {
         menu_open: false,
         consoles: std::collections::HashMap::new(),
         snapshots: crate::source::Snapshots::default(),
+        updater: crate::update::Updater::default(),
+        restart: false,
     };
     app.layout();
     app.start_vault();
@@ -183,7 +194,12 @@ pub fn run() -> Result<(), String> {
             Event::UserEvent(ev) => {
                 let keep = app.as_mut().is_none_or(|a| a.handle(ev));
                 if !keep {
+                    let restart = app.as_ref().is_some_and(|a| a.restart);
+                    // Coffre fermé et WebView2 libéré AVANT de relancer.
                     drop(app.take());
+                    if restart {
+                        update::relaunch();
+                    }
                     *control_flow = ControlFlow::Exit;
                 }
             }
@@ -262,15 +278,14 @@ impl App {
     }
 
     /// Hauteur du chrome : toute la fenêtre sous un panneau (déverrouillage,
-    /// import), sinon barre + question éventuelle.
+    /// import), sinon barre + question éventuelle + bandeau de mise à jour.
     fn chrome_height(&self) -> f64 {
         if self.overlay.is_some() {
-            self.window_size().height
-        } else if self.prompt.is_some() {
-            chrome::HEIGHT + chrome::PROMPT_HEIGHT
-        } else {
-            chrome::HEIGHT
+            return self.window_size().height;
         }
+        let prompt = if self.prompt.is_some() { chrome::PROMPT_HEIGHT } else { 0.0 };
+        let banner = if self.vault.is_some() && self.updater.banner().is_some() { chrome::BANNER_HEIGHT } else { 0.0 };
+        chrome::HEIGHT + prompt + banner
     }
 
     /// Zone de contenu (sous le chrome), en pixels logiques.
@@ -393,6 +408,7 @@ impl App {
             UserEvent::Snapshot { tab, json } => self.on_snapshot(tab, &json),
             UserEvent::Capsule(status) => self.on_capsule_probed(status),
             UserEvent::Sync(event) => self.on_sync_event(event),
+            UserEvent::Update(event) => self.on_update_event(event),
         }
         true
     }
@@ -454,6 +470,7 @@ impl App {
             ChromeMsg::Quit => return self.vault.is_some(),
             ChromeMsg::Menu { open } => self.set_menu(open),
             ChromeMsg::MenuItem { item } => self.on_menu_item(item),
+            ChromeMsg::Update { action } => return self.on_update_cmd(action),
         }
         true
     }
@@ -509,6 +526,7 @@ impl App {
             overlay: self.overlay.clone(),
             menu: self.menu_view(),
             capsule_cmd: paths::START_CAPSULE_CMD,
+            update: self.vault.as_ref().and(self.updater.banner()),
         };
         if self.last_state.as_ref() == Some(&state) {
             return;

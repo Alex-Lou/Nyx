@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use crate::menu::{MenuCmd, MenuView};
 use crate::secret::Secret;
 use crate::tabs::TabId;
+use crate::update::{Banner, UpdateCmd};
 
 /// Taille max d'un message chrome : une barre d'adresse n'a aucune raison
 /// d'envoyer plus. Au-delà, le message est ignoré.
@@ -85,6 +86,8 @@ pub enum ChromeMsg {
     Menu { open: bool },
     /// Entrée du menu ⋮ choisie.
     MenuItem { item: MenuCmd },
+    /// Bouton du bandeau de mise à jour.
+    Update { action: UpdateCmd },
 }
 
 impl ChromeMsg {
@@ -253,6 +256,8 @@ pub struct ChromeState {
     pub menu: Option<MenuView>,
     /// Commande à lancer si la capsule est injoignable.
     pub capsule_cmd: &'static str,
+    /// Bandeau « Nyx vX est disponible » (`None` : masqué).
+    pub update: Option<Banner>,
 }
 
 /// Script de mise à jour du chrome.
@@ -362,6 +367,14 @@ mod tests {
         assert!(!ChromeMsg::Menu { open: true }.allowed_while_locked());
         assert!(!ChromeMsg::MenuItem { item: MenuCmd::Settings }.allowed_while_locked());
         assert!(ChromeMsg::parse(r#"{"cmd":"confirmRevoke","id":1}"#).is_none());
+        assert_eq!(
+            ChromeMsg::parse(r#"{"cmd":"update","action":"install"}"#),
+            Some(ChromeMsg::Update { action: UpdateCmd::Install })
+        );
+        for bad in [r#"{"cmd":"update"}"#, r#"{"cmd":"update","action":"run"}"#, r#"{"cmd":"update","action":"later","url":"x"}"#] {
+            assert!(ChromeMsg::parse(bad).is_none(), "{bad}");
+        }
+        assert!(!ChromeMsg::Update { action: UpdateCmd::Restart }.allowed_while_locked());
         for bare in ["retryCapsule", "closeOverlay", "quit"] {
             assert!(ChromeMsg::parse(&format!(r#"{{"cmd":"{bare}"}}"#)).is_some(), "{bare}");
         }

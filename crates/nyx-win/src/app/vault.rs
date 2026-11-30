@@ -212,6 +212,7 @@ impl App {
         self.vault = Some(vault);
         self.vault_key = key;
         self.start_sync();
+        self.start_updates();
         self.set_overlay(None);
         let home = nav::home_url(&self.settings.borrow());
         if self.open_tab(&home, true).is_err() {
@@ -421,6 +422,7 @@ impl App {
                     &profiles,
                     v.has_master_password(),
                     &self.devices,
+                    &self.about_html(),
                 ))
             }
             (Some(_), Page::Bookmarks) => Asset::page(nyx_core::pages::bookmarks::page_html(&self.bookmarks.borrow())),
@@ -480,6 +482,7 @@ impl App {
             }
             Action::Devices(url) => self.on_devices_action(&url),
             Action::ClearConsole(target, filter) => self.clear_console(tab, target, filter),
+            Action::Update(op) => self.on_update_op(op),
         }
         self.push_state();
     }
