@@ -1555,8 +1555,17 @@ void main(){
         let t0 = 0, last = 0, lastDraw = 0, mxp = -1e4, myp = -1e4, shiver = 0;
         let L = null;                                   // géométrie (resize)
         let flies = [], flySprite = null, haloSprite = null, bg = null, petalFill = null;
-        let onResize = null, onMove = null, onLeave = null, onDown = null;
+        let onResize = null, onMove = null, onLeave = null, onDown = null, onUp = null;
         const pt = { x: 0, y: 0 }, pt2 = { x: 0, y: 0 };  // tampons réutilisés
+
+        // ── Traînée tactile ─────────────────────────────────────────────────
+        // Glisser : une luciole tous les TRAIL_STEP px parcourus (indépendant
+        // de la fréquence d'écran). Rester appuyé : des lucioles naissent en
+        // couronne et tournent autour du doigt. Réserve fixe recyclée en
+        // anneau : aucune allocation pendant le geste.
+        const TRAIL_MAX = 72, TRAIL_STEP = 9, HOLD_EVERY_MS = 70;
+        let trail = [], trailHead = 0, trailAlive = 0;
+        let pressed = false, px = 0, py = 0, lastSpawnX = 0, lastSpawnY = 0, holdAcc = 0, holdAng = 0;
 
         function radialSprite(size, stops) {
             const c = document.createElement('canvas');
@@ -1730,6 +1739,67 @@ void main(){
             }
         }
 
+        function spawnTrail(x, y, vx, vy, max, orbit) {
+            const p = trail[trailHead];
+            trailHead = (trailHead + 1) % TRAIL_MAX;
+            if (p.life >= p.max) trailAlive++;   // réserve libre → occupée
+            p.x = x; p.y = y; p.vx = vx; p.vy = vy; p.life = 0; p.max = max;
+            p.r = 0.7 + Math.random() * 0.8; p.ph = Math.random() * TAU; p.orbit = orbit;
+        }
+
+        // Pendant l'appui : traînée au fil du déplacement, couronne si immobile.
+        function feedTouch(dt) {
+            if (!pressed) return;
+            const dx = px - lastSpawnX, dy = py - lastSpawnY, d = Math.sqrt(dx * dx + dy * dy);
+            if (d >= TRAIL_STEP) {
+                const n = Math.min(6, (d / TRAIL_STEP) | 0), ux = dx / d, uy = dy / d;
+                for (let i = 1; i <= n; i++) {
+                    const k = i / n, j = (Math.random() - 0.5) * L.u * 1.2;
+                    spawnTrail(lastSpawnX + dx * k - uy * j, lastSpawnY + dy * k + ux * j,
+                        -ux * 0.25 + (Math.random() - 0.5) * 0.3, -uy * 0.25 - 0.15 - Math.random() * 0.2,
+                        0.9 + Math.random() * 0.8, 0);
+                }
+                lastSpawnX = px; lastSpawnY = py; holdAcc = 0;
+                return;
+            }
+            holdAcc += dt;
+            while (holdAcc >= HOLD_EVERY_MS) {
+                holdAcc -= HOLD_EVERY_MS;
+                holdAng += 2.39996;   // angle d'or : couronne régulière
+                const R = L.u * (3.6 + Math.random() * 2.4);
+                spawnTrail(px + Math.cos(holdAng) * R, py + Math.sin(holdAng) * R, 0, 0, 1.4 + Math.random() * 0.9, R);
+            }
+        }
+
+        function drawTrail(dt) {
+            if (!trailAlive) return;
+            const k = dt / 16.7, s = L.u * 1.75, drag = Math.pow(0.96, k), sec = dt / 1000;
+            for (let i = 0; i < TRAIL_MAX; i++) {
+                const p = trail[i];
+                if (p.life >= p.max) continue;
+                p.life += sec;
+                if (p.life >= p.max) { trailAlive--; continue; }
+                if (p.orbit && pressed) {
+                    // Rotation lente autour du doigt, en se rapprochant un peu.
+                    const ox = p.x - px, oy = p.y - py, a = Math.atan2(oy, ox) + 0.035 * k;
+                    const r = Math.max(L.u * 2.4, Math.sqrt(ox * ox + oy * oy) * (1 - 0.003 * k));
+                    p.x = px + Math.cos(a) * r; p.y = py + Math.sin(a) * r;
+                } else {
+                    p.ph += 0.05 * k;
+                    p.vx = (p.vx + Math.sin(p.ph) * 0.01 * k) * drag;
+                    p.vy = (p.vy - 0.004 * k) * drag;
+                    p.x += p.vx * k; p.y += p.vy * k;
+                }
+                const t = p.life / p.max;
+                const a = (t < 0.15 ? t / 0.15 : 1 - (t - 0.15) / 0.85) * (0.7 + 0.3 * Math.sin(p.ph * 3));
+                if (a < 0.01) continue;
+                ctx.globalAlpha = a;
+                const r = s * p.r;
+                ctx.drawImage(flySprite, p.x - r, p.y - r, r * 2, r * 2);
+            }
+            ctx.globalAlpha = 1;
+        }
+
         function drawFlies(dt, glow) {
             const k = dt / 16.7, s = L.u * 1.25, drag = Math.pow(0.985, k);
             for (let i = 0; i < flies.length; i++) {
@@ -1740,7 +1810,8 @@ void main(){
                 f.vx += Math.sin(f.ph * 0.7) * 0.004 * k;
                 f.vy += Math.cos(f.ph * 0.5) * 0.003 * k;
                 const dx = mxp - f.x, dy = myp - f.y, d2 = dx * dx + dy * dy;
-                if (d2 < 40000 && d2 > 1) { const inv = 0.012 / Math.sqrt(d2); f.vx += dx * inv * k; f.vy += dy * inv * k; }
+                const reach = pressed ? 90000 : 40000, pull = pressed ? 0.03 : 0.012;
+                if (d2 < reach && d2 > 1) { const inv = pull / Math.sqrt(d2); f.vx += dx * inv * k; f.vy += dy * inv * k; }
                 f.vx *= drag; f.vy *= drag;
                 f.x += f.vx * k; f.y += f.vy * k;
                 const fade = Math.min(1, f.life / 2, (f.max - f.life) / 2);
@@ -1777,6 +1848,8 @@ void main(){
             drawSepals(bud, open, sway);
             drawBloom(bud, open, breath, now);
             drawFlies(dt, 0.35 + 0.65 * Math.max(grow * 0.5, open));
+            feedTouch(dt);
+            drawTrail(dt);
             ctx.globalCompositeOperation = 'source-over';
         }
 
@@ -1785,7 +1858,7 @@ void main(){
             if (!running) return;
             if (!t0) t0 = now;
             // Au repos (rose éclose, rien ne bouge vite) : 30 i/s suffisent.
-            const calm = (now - t0) / 1000 > GROW_END_S && shiver < 0.02;
+            const calm = (now - t0) / 1000 > GROW_END_S && shiver < 0.02 && !pressed && trailAlive === 0;
             if (!calm || now - lastDraw >= IDLE_FRAME_MS - 1) {
                 const dt = Math.min(64, last ? now - last : 16.7);
                 last = now; lastDraw = now;
@@ -1805,11 +1878,23 @@ void main(){
                 [0.22, rgba(FLY, 0.32)], [0.55, rgba(FLY, 0.06)], [1, rgba(FLY, 0)]]);
             haloSprite = radialSprite(256, [[0, rgba(PETAL, 1)], [1, rgba(PETAL, 0)]]);
             ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+            trail = new Array(TRAIL_MAX);
+            for (let i = 0; i < TRAIL_MAX; i++) trail[i] = { x: 0, y: 0, vx: 0, vy: 0, life: 1, max: 0, r: 1, ph: 0, orbit: 0 };
             resize(); seedFlies();
             onResize = () => { resize(); ctx.lineCap = 'round'; ctx.lineJoin = 'round'; };
-            onMove = e => { mxp = e.clientX; myp = e.clientY; };
-            onLeave = () => { mxp = myp = -1e4; };
+            onMove = e => {
+                mxp = e.clientX; myp = e.clientY;
+                if (pressed) { px = e.clientX; py = e.clientY; }
+            };
+            onLeave = () => { if (!pressed) mxp = myp = -1e4; };
+            onUp = () => {
+                pressed = false;
+                if (mxp > -1e3 && matchMedia('(pointer: coarse)').matches) mxp = myp = -1e4;   // doigt levé
+            };
             onDown = e => {
+                pressed = true; px = lastSpawnX = mxp = e.clientX; py = lastSpawnY = myp = e.clientY; holdAcc = 0;
+                if (cv.setPointerCapture) { try { cv.setPointerCapture(e.pointerId); } catch (_) { /* déjà relâché */ } }
+                schedule();
                 const dx = e.clientX - L.fx, dy = e.clientY - L.fy;
                 if (dx * dx + dy * dy >= (L.u * 14) * (L.u * 14)) return;
                 shiver = 1;
@@ -1828,11 +1913,13 @@ void main(){
             cv[f]('pointermove', onMove);
             cv[f]('pointerleave', onLeave);
             cv[f]('pointerdown', onDown);
+            window[f]('pointerup', onUp);
+            window[f]('pointercancel', onUp);
         }
         function start() {
             init();
             if (running) return;
-            running = true; t0 = 0; last = 0; lastDraw = 0; shiver = 0;
+            running = true; t0 = 0; last = 0; lastDraw = 0; shiver = 0; pressed = false;
             onResize();   // ré-alloue la surface libérée par stop()
             if (reduce) {   // sans animation : rose déjà éclose, une seule image
                 running = false; const now = performance.now(); t0 = now - GROW_END_S * 1000; render(now, 0); return;
@@ -1845,6 +1932,8 @@ void main(){
             running = false;
             if (raf) { cancelAnimationFrame(raf); raf = 0; }
             listen(false);
+            pressed = false; trailAlive = 0;
+            for (let i = 0; i < trail.length; i++) trail[i].life = trail[i].max;
             // Thème quitté : la surface plein écran (~10-25 Mo sur téléphone)
             // est rendue tout de suite au système.
             cv.width = cv.height = 0;
@@ -1853,7 +1942,7 @@ void main(){
         // Libère les surfaces (le canvas plein écran est le plus gros poste mémoire).
         function dispose() {
             stop(); inited = false;
-            flies = []; flySprite = haloSprite = bg = petalFill = null;
+            flies = []; trail = []; flySprite = haloSprite = bg = petalFill = null;
             cv.width = cv.height = 0;
         }
         return { init, start, stop, kick, dispose };
