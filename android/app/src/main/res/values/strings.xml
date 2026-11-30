@@ -164,10 +164,7 @@
     <string name="webapp_icon">Icône de l\'application</string>
     <string name="webapp_name_hint">Nom sur l\'écran d\'accueil</string>
     <string name="webapp_install_note">Elle s\'ouvrira dans sa propre fenêtre, connectée comme dans Nyx (mêmes cookies, mêmes mots de passe). Son adresse reste toujours affichée en haut.</string>
-    <string name="webapp_pin_requested">Confirmez l\'ajout de « %1$s » à l\'écran d\'accueil.</string>
-    <string name="webapp_installed_title">Application installée</string>
     <string name="webapp_no_pin">Votre écran d\'accueil ne permet pas d\'ajouter de raccourci. « %1$s » reste disponible dans Nyx › Réglages › Applications installées.</string>
-    <string name="webapp_open_now">Ouvrir maintenant</string>
     <string name="webapp_open">Ouvrir</string>
     <string name="webapp_open_in_nyx">Ouvrir dans Nyx</string>
     <string name="webapp_uninstall">Désinstaller</string>

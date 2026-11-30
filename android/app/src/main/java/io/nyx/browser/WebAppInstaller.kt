@@ -190,19 +190,52 @@ object WebAppInstaller {
             false
         }
         if (pinned) {
-            Toast.makeText(activity, activity.getString(R.string.webapp_pin_requested, app.label), Toast.LENGTH_LONG).show()
+            // L'appli s'ouvre dès que l'icône est posée : soit au retour de la
+            // fenêtre de confirmation du lanceur (onHostResumed), soit tout de
+            // suite si le lanceur l'ajoute sans demander.
+            pendingLaunch = app.id
+            sawPause = false
+            Handler(Looper.getMainLooper()).postDelayed({
+                if (!sawPause && pendingLaunch == app.id) launchIfPinned(activity)
+            }, AUTO_ADD_CHECK_MS)
             return
         }
-        // Lanceur sans raccourcis épinglés : installée quand même, accessible
-        // depuis les Réglages.
-        MaterialAlertDialogBuilder(activity)
-            .setTitle(R.string.webapp_installed_title)
-            .setMessage(activity.getString(R.string.webapp_no_pin, app.label))
-            .setPositiveButton(R.string.webapp_open_now) { _, _ ->
-                activity.startActivity(WebAppStore.launchIntent(activity, app.id))
-            }
-            .setNegativeButton(R.string.close, null)
-            .show()
+        // Lanceur sans raccourcis épinglés : installée quand même (Réglages),
+        // et ouverte directement.
+        Toast.makeText(activity, activity.getString(R.string.webapp_no_pin, app.label), Toast.LENGTH_LONG).show()
+        activity.startActivity(WebAppStore.launchIntent(activity, app.id))
+    }
+
+    // ── Ouverture après ajout de l'icône ──────────────────────────────────
+
+    private const val AUTO_ADD_CHECK_MS = 1500L
+    private var pendingLaunch: String? = null
+    private var sawPause = false
+
+    /** À appeler depuis onPause de l'activité qui a lancé l'installation. */
+    fun onHostPaused() {
+        if (pendingLaunch != null) sawPause = true
+    }
+
+    /** À appeler depuis onResume : la confirmation du lanceur vient de se fermer. */
+    fun onHostResumed(activity: AppCompatActivity) {
+        if (pendingLaunch != null && sawPause) launchIfPinned(activity)
+    }
+
+    /** Ouvre l'appli si l'utilisateur a bien ajouté l'icône (sinon : rien, il a annulé). */
+    private fun launchIfPinned(activity: AppCompatActivity) {
+        val id = pendingLaunch ?: return
+        pendingLaunch = null
+        val pinned = try {
+            ShortcutManagerCompat.getShortcuts(activity, ShortcutManagerCompat.FLAG_MATCH_PINNED)
+                .any { it.id == WebAppStore.SHORTCUT_PREFIX + id }
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Lecture des raccourcis épinglés impossible", e)
+            false
+        }
+        if (pinned && !activity.isFinishing) {
+            activity.startActivity(WebAppStore.launchIntent(activity, id))
+        }
     }
 
     fun shortcut(activity: AppCompatActivity, app: InstalledApp, adaptive: Bitmap): ShortcutInfoCompat =

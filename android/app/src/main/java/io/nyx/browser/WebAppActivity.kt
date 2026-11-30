@@ -32,11 +32,13 @@ import androidx.core.view.WindowInsetsCompat
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 
 /**
- * Appli web installée : une WebView plein écran, sans barre d'adresse, dans
- * sa propre tâche (icône et nom dans les Récents).
+ * Appli web installée : une WebView plein écran, sans barre ni interface
+ * Nyx, dans sa propre tâche (icône et nom dans les Récents). Seule la barre
+ * d'état prend la couleur de l'appli.
  *
- * Sécurité : une barre fine, toujours visible, affiche le nom de l'appli ET
- * l'origine réellement chargée (signalée si elle sort de la portée).
+ * Sécurité (comme les PWA de Chrome) : dès que la page sort de la portée de
+ * l'appli (connexion OAuth, autre site…), une barre fine apparaît avec
+ * l'origine réellement chargée, signalée ; elle disparaît au retour.
  * Même processus que le navigateur → mêmes cookies : la session reste
  * ouverte. Coffre, capture et pré-remplissage des mots de passe, NyxGuard,
  * téléchargements, fichiers, plein écran et permissions : [WebViewSetup] et
@@ -51,6 +53,9 @@ class WebAppActivity : AppCompatActivity() {
     private lateinit var tab: BrowserTab
     private lateinit var capture: PasswordCapture
     private lateinit var originView: TextView
+    private lateinit var bar: LinearLayout
+    private lateinit var column: LinearLayout
+    private var topInset = 0
     private lateinit var progress: ProgressBar
     private var barColor: Int = 0
     private var barForeground: Int = Color.WHITE
@@ -82,11 +87,13 @@ class WebAppActivity : AppCompatActivity() {
         applyTaskDescription(icon)
 
         val frame = FrameLayout(this)
-        val column = LinearLayout(this).apply {
+        // Fond = couleur de l'appli : c'est elle qui teinte la barre d'état.
+        column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(ContextCompat.getColor(this@WebAppActivity, R.color.nyx_deep))
+            setBackgroundColor(barColor)
         }
-        val bar = buildBar()
+        bar = buildBar()
+        bar.visibility = View.GONE // dans la portée : aucune barre Nyx
         column.addView(bar)
         progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
@@ -109,15 +116,17 @@ class WebAppActivity : AppCompatActivity() {
         setContentView(frame)
         setup.fullscreen = fullscreen
 
-        // Barre tintée jusque sous la barre d'état ; le reste suit les insets.
+        // Contenu sous la barre d'état ; la barre d'origine (hors portée)
+        // prend l'encoche à sa charge quand elle est visible.
         ViewCompat.setOnApplyWindowInsetsListener(column) { v, insets ->
             val bars = insets.getInsets(
                 WindowInsetsCompat.Type.systemBars() or
                     WindowInsetsCompat.Type.displayCutout() or
                     WindowInsetsCompat.Type.ime(),
             )
-            v.setPadding(bars.left, 0, bars.right, bars.bottom)
-            bar.setPadding(bar.paddingLeft, bars.top + NyxUi.dp(this, 2), bar.paddingRight, bar.paddingBottom)
+            topInset = bars.top
+            v.setPadding(bars.left, v.paddingTop, bars.right, bars.bottom)
+            applyTopInset()
             WindowInsetsCompat.CONSUMED
         }
 
@@ -186,7 +195,16 @@ class WebAppActivity : AppCompatActivity() {
         return bar
     }
 
-    /** Origine réellement chargée, toujours visible ; signalée hors portée. */
+    private fun applyTopInset() {
+        if (bar.visibility == View.VISIBLE) {
+            column.setPadding(column.paddingLeft, 0, column.paddingRight, column.paddingBottom)
+            bar.setPadding(bar.paddingLeft, topInset + NyxUi.dp(this, 2), bar.paddingRight, bar.paddingBottom)
+        } else {
+            column.setPadding(column.paddingLeft, topInset, column.paddingRight, column.paddingBottom)
+        }
+    }
+
+    /** Barre d'origine : invisible dans la portée, affichée et signalée hors portée. */
     private fun showOrigin(url: String) {
         val uri = Uri.parse(url)
         val scheme = uri.scheme?.lowercase().orEmpty()
@@ -199,6 +217,11 @@ class WebAppActivity : AppCompatActivity() {
             if (outside) ContextCompat.getColor(this, R.color.nyx_error) else ColorUtils.setAlphaComponent(barForeground, 0xCC),
         )
         if (outside) originView.setBackgroundColor(ContextCompat.getColor(this, R.color.nyx_deep)) else originView.background = null
+        val visibility = if (outside) View.VISIBLE else View.GONE
+        if (bar.visibility != visibility) {
+            bar.visibility = visibility
+            applyTopInset()
+        }
     }
 
     @Suppress("DEPRECATION")

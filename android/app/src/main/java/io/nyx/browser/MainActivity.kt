@@ -623,9 +623,12 @@ class MainActivity : AppCompatActivity() {
         current?.webView?.onResume()
         // Retour dans l'app : synchronisation (Wi-Fi, appareil lié, ≤ 1/min).
         SyncRepo.autoSync(this)
+        // Icône d'appli web tout juste ajoutée → on ouvre l'appli.
+        WebAppInstaller.onHostResumed(this)
     }
 
     override fun onPause() {
+        WebAppInstaller.onHostPaused()
         current?.webView?.onPause()
         CookieManager.getInstance().flush()
         super.onPause()
