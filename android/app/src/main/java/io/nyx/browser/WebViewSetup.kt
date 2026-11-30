@@ -1,0 +1,662 @@
+package io.nyx.browser
+
+import android.Manifest
+import android.app.Activity
+import android.app.DownloadManager
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.util.Log
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.view.inputmethod.InputMethodManager
+import android.webkit.ConsoleMessage
+import android.webkit.CookieManager
+import android.webkit.GeolocationPermissions
+import android.webkit.PermissionRequest
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.URLUtil
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import android.widget.Toast
+import androidx.activity.result.ActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewAssetLoader
+import androidx.webkit.WebViewFeature
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import java.io.ByteArrayInputStream
+import java.net.URISyntaxException
+
+/**
+ * Mise en place commune des WebView de Nyx, partagée par les onglets
+ * ([MainActivity]) et les applis web installées ([WebAppActivity]) :
+ * réglages de sécurité, Version ordinateur, blocage NyxGuard,
+ * téléchargements, envoi de fichiers, plein écran, permissions de site,
+ * liens externes, console.
+ *
+ * Une instance par activité, créée en initialiseur de propriété (les
+ * `registerForActivityResult` doivent précéder `onStart`). [isAlive] dit si
+ * un onglet est toujours ouvert (dialogue de permission répondu trop tard).
+ */
+class WebViewSetup(
+    private val activity: AppCompatActivity,
+    private val isAlive: (BrowserTab) -> Boolean,
+) {
+    /** Conteneur plein écran des vidéos, à fournir après `setContentView`. */
+    lateinit var fullscreen: FrameLayout
+
+    /** Suite d'une demande de permissions Android en cours (une seule à la fois). */
+    private var pendingPermissions: (() -> Unit)? = null
+    private val permissionLauncher =
+        activity.registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+            // Résultat relu via checkSelfPermission : seule source de vérité.
+            val next = pendingPermissions
+            pendingPermissions = null
+            next?.invoke()
+        }
+
+    /** Origines autorisées à lire du contenu protégé (DRM), pour la session. */
+    private val drmOrigins = mutableSetOf<String>()
+
+    /** Vidéo plein écran : vue fournie par la WebView de [customViewTab]. */
+    private var customView: View? = null
+    private var customViewCallback: WebChromeClient.CustomViewCallback? = null
+    private var customViewTab: BrowserTab? = null
+
+    /** Envoi de fichiers (`<input type=file>`) : un seul sélecteur ouvert à la fois. */
+    private var fileCallback: ValueCallback<Array<Uri>>? = null
+    private var fileCallbackTab: BrowserTab? = null
+    private val fileChooser =
+        activity.registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            deliverFiles(result)
+        }
+
+    val fullscreenTab: BrowserTab? get() = customViewTab
+    val isFullscreen: Boolean get() = customView != null
+
+    // ── Réglages ──────────────────────────────────────────────────────────
+
+    /** Réglages de sécurité, UA (mobile / ordinateur), téléchargements. */
+    fun configure(tab: BrowserTab, initialUrl: String?) {
+        val webView = tab.webView
+        webView.setBackgroundColor(ContextCompat.getColor(activity, R.color.nyx_void))
+        val s = webView.settings
+        s.javaScriptEnabled = true
+        s.domStorageEnabled = true
+        s.allowFileAccess = false
+        s.allowContentAccess = false
+        s.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+        s.setSupportMultipleWindows(false)
+        s.javaScriptCanOpenWindowsAutomatically = false
+        s.mediaPlaybackRequiresUserGesture = true
+        s.setSupportZoom(true)
+        s.builtInZoomControls = true
+        s.displayZoomControls = false
+        // Se présenter comme un vrai navigateur (sans « ; wv » ni « Version/4.0 ») :
+        // Google & co servent leur site complet et n'interdisent pas la connexion.
+        tab.desktop = DesktopMode.forUrl(activity, initialUrl.orEmpty())
+        DesktopMode.apply(activity, webView, tab.desktop)
+        // Safe Browsing : laissé à sa valeur par défaut (activé).
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
+            WebSettingsCompat.setAlgorithmicDarkeningAllowed(s, true)
+        }
+        // Même magasin de cookies pour toutes les WebView de l'app : une appli
+        // installée reste connectée comme dans le navigateur.
+        CookieManager.getInstance().apply {
+            setAcceptCookie(true)
+            setAcceptThirdPartyCookies(webView, false)
+        }
+        webView.setDownloadListener { link, userAgent, contentDisposition, mimeType, _ ->
+            startDownload(link, userAgent, contentDisposition, mimeType)
+        }
+    }
+
+    /** Bascule Version ordinateur de l'onglet ; recharge si l'UA change. */
+    fun setDesktop(tab: BrowserTab, desktop: Boolean, reload: Boolean) {
+        tab.desktop = desktop
+        if (DesktopMode.apply(activity, tab.webView, desktop) && reload) tab.webView.reload()
+    }
+
+    /**
+     * Navigation principale vers [url] : si le mode voulu pour ce site
+     * diffère de l'UA courant, l'UA est changé et la navigation relancée
+     * (GET seulement). `true` = navigation reprise ici.
+     */
+    fun followSiteMode(tab: BrowserTab, view: WebView, request: WebResourceRequest): Boolean {
+        val url = request.url.toString()
+        val wanted = DesktopMode.forUrl(activity, url)
+        if (wanted == tab.desktop || !request.method.equals("GET", ignoreCase = true)) return false
+        tab.desktop = wanted
+        if (!DesktopMode.apply(activity, view, wanted)) return false
+        view.loadUrl(url)
+        return true
+    }
+
+    /** Avant un `loadUrl` décidé par l'app (barre d'adresse, favori…). */
+    fun prepareLoad(tab: BrowserTab, url: String) {
+        if (!url.startsWith("http://") && !url.startsWith("https://")) return
+        val wanted = DesktopMode.forUrl(activity, url)
+        if (wanted != tab.desktop) setDesktop(tab, wanted, reload = false)
+    }
+
+    /** Rend la main à la page : aucun callback WebView ne survit à l'onglet. */
+    fun releaseTab(tab: BrowserTab) {
+        if (fileCallbackTab === tab) cancelFileChooser()
+        if (customViewTab === tab) exitFullscreen(notifyPage = true)
+        settlePagePermissions(tab)
+    }
+
+    /** Aucune fuite : détachée du parent, chargement arrêté, puis détruite. */
+    fun destroyWebView(webView: WebView) {
+        (webView.parent as? ViewGroup)?.removeView(webView)
+        webView.stopLoading()
+        webView.setDownloadListener(null)
+        webView.setFindListener(null)
+        webView.webChromeClient = null
+        webView.destroy()
+    }
+
+    private fun hideKeyboard() {
+        val imm = activity.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+        imm.hideSoftInputFromWindow(activity.window.decorView.windowToken, 0)
+    }
+
+    // ── Permissions Android ────────────────────────────────────────────────
+
+    private fun isGranted(permission: String): Boolean =
+        ContextCompat.checkSelfPermission(activity, permission) == PackageManager.PERMISSION_GRANTED
+
+    /**
+     * Demande les permissions manquantes puis rend celles accordées. Une
+     * seule demande à la fois : une seconde, concurrente, reçoit l'état actuel.
+     */
+    private fun withPermissions(permissions: Array<String>, onResult: (Set<String>) -> Unit) {
+        val missing = permissions.filterNot { isGranted(it) }
+        if (missing.isEmpty() || pendingPermissions != null) {
+            onResult(permissions.filter { isGranted(it) }.toSet())
+            return
+        }
+        pendingPermissions = { onResult(permissions.filter { isGranted(it) }.toSet()) }
+        permissionLauncher.launch(missing.toTypedArray())
+    }
+
+    // ── Téléchargements ────────────────────────────────────────────────────
+
+    /**
+     * Confie un téléchargement http(s) au DownloadManager (dossier
+     * Téléchargements, notification à la fin), avec les cookies et l'UA de la
+     * page pour les liens authentifiés. Nom assaini par nyx-core.
+     */
+    private fun startDownload(url: String?, userAgent: String?, contentDisposition: String?, mimeType: String?) {
+        val scheme = url?.let { Uri.parse(it).scheme?.lowercase() }
+        if (url == null || (scheme != "http" && scheme != "https")) {
+            // blob:/data: : il faudrait lire le contenu depuis la page (plus tard).
+            Toast.makeText(activity, R.string.download_unsupported, Toast.LENGTH_SHORT).show()
+            return
+        }
+        val name = NyxCore.safeSanitizeFilename(URLUtil.guessFileName(url, contentDisposition, mimeType))
+        val request = DownloadManager.Request(Uri.parse(url))
+            .setTitle(name)
+            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+        if (!mimeType.isNullOrBlank()) request.setMimeType(mimeType)
+        CookieManager.getInstance().getCookie(url)?.let { request.addRequestHeader("Cookie", it) }
+        if (!userAgent.isNullOrBlank()) request.addRequestHeader("User-Agent", userAgent)
+
+        // API 29+ : écrire dans Téléchargements via DownloadManager ne demande rien.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            enqueueDownload(request, name)
+            return
+        }
+        withPermissions(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE)) { granted ->
+            if (Manifest.permission.WRITE_EXTERNAL_STORAGE in granted) {
+                enqueueDownload(request, name)
+            } else {
+                Toast.makeText(activity, R.string.download_no_storage, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun enqueueDownload(request: DownloadManager.Request, name: String) {
+        try {
+            request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name)
+            val dm = activity.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+            dm.enqueue(request)
+            Toast.makeText(activity, activity.getString(R.string.download_started, name), Toast.LENGTH_SHORT).show()
+        } catch (e: RuntimeException) {
+            // IllegalState (stockage indisponible), Security, IllegalArgument…
+            Log.w(TAG, "Téléchargement refusé", e)
+            Toast.makeText(activity, R.string.download_failed, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    // ── Permissions demandées par les pages ────────────────────────────────
+
+    /**
+     * Hôte d'une origine éligible aux permissions : https uniquement, jamais
+     * la page Nouvel onglet interne. `null` = refus d'office.
+     */
+    private fun permissionHost(origin: Uri?): String? {
+        if (origin == null || origin.scheme?.lowercase() != "https") return null
+        val host = origin.host?.lowercase()
+        return if (host.isNullOrEmpty() || host == NewTabPage.HOST) null else host
+    }
+
+    /** Ressource WebView → permission Android requise (`""` : aucune, `null` : refusée). */
+    private fun androidPermissionFor(resource: String): String? = when (resource) {
+        PermissionRequest.RESOURCE_VIDEO_CAPTURE -> Manifest.permission.CAMERA
+        PermissionRequest.RESOURCE_AUDIO_CAPTURE -> Manifest.permission.RECORD_AUDIO
+        PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID -> ""
+        else -> null
+    }
+
+    private fun resourceLabel(resource: String): String = when (resource) {
+        PermissionRequest.RESOURCE_VIDEO_CAPTURE -> activity.getString(R.string.perm_camera)
+        PermissionRequest.RESOURCE_AUDIO_CAPTURE -> activity.getString(R.string.perm_microphone)
+        else -> activity.getString(R.string.perm_drm)
+    }
+
+    private fun onPagePermissionRequest(tab: BrowserTab, request: PermissionRequest) {
+        val host = permissionHost(request.origin)
+        // Ressources inconnues (MIDI SysEx…) : jamais accordées.
+        val wanted = request.resources.filter { androidPermissionFor(it) != null }
+        if (host == null || wanted.isEmpty() || tab.permissionRequest != null || tab.prompt != null) {
+            request.deny()
+            return
+        }
+        val origin = request.origin.toString()
+        if (wanted.all { it == PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID } && origin in drmOrigins) {
+            request.grant(wanted.toTypedArray())
+            return
+        }
+        tab.permissionRequest = request
+        val what = joinLabels(wanted.map { resourceLabel(it) })
+        askUser(
+            tab,
+            activity.getString(R.string.perm_message, host, what),
+            onAllow = {
+                val needed = wanted.mapNotNull { androidPermissionFor(it) }.filter { it.isNotEmpty() }
+                withPermissions(needed.toTypedArray()) { granted ->
+                    finishPermissionRequest(tab, request, origin, wanted, granted)
+                }
+            },
+            onDeny = {
+                if (tab.permissionRequest === request) {
+                    tab.permissionRequest = null
+                    request.deny()
+                }
+            },
+        )
+    }
+
+    private fun finishPermissionRequest(
+        tab: BrowserTab,
+        request: PermissionRequest,
+        origin: String,
+        wanted: List<String>,
+        granted: Set<String>,
+    ) {
+        // Onglet fermé ou demande annulée entre-temps : déjà soldée.
+        if (tab.permissionRequest !== request) return
+        tab.permissionRequest = null
+        val allowed = wanted.filter {
+            val permission = androidPermissionFor(it)
+            permission != null && (permission.isEmpty() || permission in granted)
+        }
+        if (PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID in allowed) drmOrigins.add(origin)
+        if (allowed.isEmpty()) {
+            request.deny()
+        } else {
+            request.grant(allowed.toTypedArray())
+        }
+        if (allowed.size < wanted.size) {
+            Toast.makeText(activity, R.string.perm_system_denied, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun cancelPagePermission(tab: BrowserTab, request: PermissionRequest) {
+        if (tab.permissionRequest !== request) return
+        tab.permissionRequest = null
+        dismissPrompt(tab)
+    }
+
+    private fun onGeolocationPrompt(tab: BrowserTab, origin: String, callback: GeolocationPermissions.Callback) {
+        val host = permissionHost(Uri.parse(origin))
+        if (host == null || tab.geoCallback != null || tab.prompt != null) {
+            callback.invoke(origin, false, false)
+            return
+        }
+        tab.geoCallback = callback
+        tab.geoOrigin = origin
+        askUser(
+            tab,
+            activity.getString(R.string.perm_message, host, activity.getString(R.string.perm_location)),
+            onAllow = {
+                val location = arrayOf(
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION,
+                )
+                withPermissions(location) { granted ->
+                    finishGeolocation(tab, callback, granted.isNotEmpty())
+                    if (granted.isEmpty()) {
+                        Toast.makeText(activity, R.string.perm_system_denied, Toast.LENGTH_SHORT).show()
+                    }
+                }
+            },
+            onDeny = { finishGeolocation(tab, callback, false) },
+        )
+    }
+
+    /** `retain = false` : la décision ne vaut que pour cette demande. */
+    private fun finishGeolocation(tab: BrowserTab, callback: GeolocationPermissions.Callback, allowed: Boolean) {
+        if (tab.geoCallback !== callback) return
+        val origin = tab.geoOrigin
+        tab.geoCallback = null
+        tab.geoOrigin = null
+        if (origin != null) callback.invoke(origin, allowed, false)
+    }
+
+    private fun onGeolocationHidden(tab: BrowserTab) {
+        val callback = tab.geoCallback ?: return
+        finishGeolocation(tab, callback, false)
+        dismissPrompt(tab)
+    }
+
+    /** Dialogue « <hôte> veut utiliser … » ; fermé sans choix = refus. */
+    private fun askUser(tab: BrowserTab, message: String, onAllow: () -> Unit, onDeny: () -> Unit) {
+        var allowed = false
+        val dialog = MaterialAlertDialogBuilder(activity)
+            .setTitle(R.string.perm_title)
+            .setMessage(message)
+            .setPositiveButton(R.string.perm_allow) { _, _ -> allowed = true }
+            .setNegativeButton(R.string.perm_deny, null)
+            .create()
+        dialog.setOnDismissListener {
+            if (tab.prompt === dialog) tab.prompt = null
+            if (allowed && isAlive(tab)) onAllow() else onDeny()
+        }
+        tab.prompt = dialog
+        dialog.show()
+    }
+
+    private fun dismissPrompt(tab: BrowserTab) {
+        val dialog = tab.prompt ?: return
+        tab.prompt = null
+        dialog.dismiss()
+    }
+
+    /** Fermeture d'onglet : tout ce qui est en attente est refusé. */
+    private fun settlePagePermissions(tab: BrowserTab) {
+        tab.permissionRequest?.let {
+            tab.permissionRequest = null
+            it.deny()
+        }
+        tab.geoCallback?.let { finishGeolocation(tab, it, false) }
+        dismissPrompt(tab)
+    }
+
+    private fun joinLabels(labels: List<String>): String = when (labels.size) {
+        0 -> ""
+        1 -> labels[0]
+        else -> labels.dropLast(1).joinToString(", ") + activity.getString(R.string.perm_and) + labels.last()
+    }
+
+    // ── Plein écran ────────────────────────────────────────────────────────
+
+    private fun enterFullscreen(tab: BrowserTab, view: View, callback: WebChromeClient.CustomViewCallback) {
+        if (customView != null) {
+            // Déjà en plein écran : on refuse la seconde vue.
+            callback.onCustomViewHidden()
+            return
+        }
+        hideKeyboard()
+        customView = view
+        customViewCallback = callback
+        customViewTab = tab
+        fullscreen.addView(
+            view,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
+        )
+        fullscreen.visibility = View.VISIBLE
+        WindowCompat.getInsetsController(activity.window, activity.window.decorView).apply {
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            hide(WindowInsetsCompat.Type.systemBars())
+        }
+        activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+    }
+
+    /**
+     * Quitte le plein écran. `notifyPage` : sortie décidée par l'app (retour,
+     * onglet fermé) — la page doit en être informée ; inutile quand c'est elle
+     * qui l'a demandée (`onHideCustomView`).
+     */
+    fun exitFullscreen(notifyPage: Boolean) {
+        val view = customView ?: return
+        val callback = customViewCallback
+        customView = null
+        customViewCallback = null
+        customViewTab = null
+        fullscreen.removeView(view)
+        fullscreen.visibility = View.GONE
+        WindowCompat.getInsetsController(activity.window, activity.window.decorView)
+            .show(WindowInsetsCompat.Type.systemBars())
+        activity.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        if (notifyPage) callback?.onCustomViewHidden()
+    }
+
+    // ── Envoi de fichiers ──────────────────────────────────────────────────
+
+    private fun showFileChooser(
+        tab: BrowserTab,
+        callback: ValueCallback<Array<Uri>>,
+        params: WebChromeClient.FileChooserParams,
+    ): Boolean {
+        cancelFileChooser()
+        val intent = try {
+            params.createIntent()
+        } catch (e: RuntimeException) {
+            callback.onReceiveValue(null)
+            return true
+        }
+        if (params.mode == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE) {
+            intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        }
+        fileCallback = callback
+        fileCallbackTab = tab
+        try {
+            fileChooser.launch(intent)
+        } catch (e: ActivityNotFoundException) {
+            cancelFileChooser()
+            Toast.makeText(activity, R.string.no_file_picker, Toast.LENGTH_SHORT).show()
+        }
+        return true
+    }
+
+    private fun deliverFiles(result: ActivityResult) {
+        val callback = fileCallback ?: return
+        fileCallback = null
+        fileCallbackTab = null
+        val data = result.data
+        val clip = data?.clipData
+        val uris: Array<Uri>? = if (result.resultCode == Activity.RESULT_OK && clip != null && clip.itemCount > 0) {
+            // Sélection multiple : ClipData (parseResult ne lit que `data`).
+            (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).uri }.toTypedArray()
+        } else {
+            WebChromeClient.FileChooserParams.parseResult(result.resultCode, data)
+        }
+        callback.onReceiveValue(uris)
+    }
+
+    /** La page attend toujours une réponse : `null` = annulé. */
+    private fun cancelFileChooser() {
+        val callback = fileCallback ?: return
+        fileCallback = null
+        fileCallbackTab = null
+        callback.onReceiveValue(null)
+    }
+
+    // ── Navigation externe ─────────────────────────────────────────────────
+
+    /**
+     * Confie `intent:`, `market:`, `tel:`, `mailto:` à Android. L'intent est
+     * assaini (catégorie BROWSABLE, ni composant ni sélecteur explicites)
+     * pour qu'une page ne puisse viser qu'une activité publique navigable.
+     */
+    fun launchExternal(view: WebView, url: String) {
+        val intent = try {
+            if (url.startsWith("intent:", ignoreCase = true)) {
+                Intent.parseUri(url, Intent.URI_INTENT_SCHEME)
+            } else {
+                Intent(Intent.ACTION_VIEW, Uri.parse(url))
+            }
+        } catch (e: URISyntaxException) {
+            return
+        }
+        intent.addCategory(Intent.CATEGORY_BROWSABLE)
+        intent.component = null
+        intent.selector = null
+        try {
+            activity.startActivity(intent)
+        } catch (e: ActivityNotFoundException) {
+            val fallback = intent.getStringExtra("browser_fallback_url")
+            if (fallback != null && (fallback.startsWith("https://") || fallback.startsWith("http://"))) {
+                view.loadUrl(fallback)
+            } else {
+                Toast.makeText(activity, R.string.no_app, Toast.LENGTH_SHORT).show()
+            }
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Intent refusé", e)
+        }
+    }
+
+    // ── Clients WebView de base ────────────────────────────────────────────
+
+    /**
+     * Politique de navigation commune : schemes, NyxGuard, pages internes,
+     * Version ordinateur par site. Les sous-classes réagissent aux
+     * événements de page (barre, historique, capture).
+     */
+    open class Client(
+        protected val setup: WebViewSetup,
+        protected val tab: BrowserTab,
+        private val assetLoader: WebViewAssetLoader?,
+    ) : WebViewClient() {
+
+        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+            val uri = request.url
+            return when (uri.scheme?.lowercase()) {
+                "http", "https" -> request.isForMainFrame && onMainFrameNavigation(view, request)
+                "intent", "market", "tel", "mailto" -> {
+                    setup.launchExternal(view, uri.toString())
+                    true
+                }
+                // Jamais depuis une page : système de fichiers, content providers, JS.
+                "file", "content", "javascript" -> true
+                // about:blank, blob:, data: dans les iframes — laissés au moteur.
+                else -> request.isForMainFrame
+            }
+        }
+
+        /** Navigation principale http(s) ; `true` = prise en charge ici. */
+        protected open fun onMainFrameNavigation(view: WebView, request: WebResourceRequest): Boolean =
+            setup.followSiteMode(tab, view, request)
+
+        /** Thread réseau : aucun appel aux méthodes de WebView ici. */
+        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+            val uri = request.url
+            if (assetLoader != null && NewTabPage.isAppAssets(uri)) {
+                return assetLoader.shouldInterceptRequest(uri) ?: NewTabPage.notFound()
+            }
+            if (request.isForMainFrame) return null
+            val scheme = uri.scheme?.lowercase()
+            if (scheme != "http" && scheme != "https") return null
+            val headers = request.requestHeaders
+            val accept = headers["Accept"] ?: headers["accept"] ?: ""
+            return if (NyxCore.safeShouldBlock(uri.toString(), tab.pageUrl, accept)) blockedResponse() else null
+        }
+
+        /** Le renderer est mort : la WebView est inutilisable. */
+        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+            view.post { onRendererGone() }
+            return true
+        }
+
+        protected open fun onRendererGone() = Unit
+    }
+
+    /** Plein écran, permissions, fichiers, console : communs à toutes les WebView. */
+    open class Chrome(
+        protected val setup: WebViewSetup,
+        protected val tab: BrowserTab,
+    ) : WebChromeClient() {
+
+        override fun onShowCustomView(view: View, callback: WebChromeClient.CustomViewCallback) {
+            setup.enterFullscreen(tab, view, callback)
+        }
+
+        override fun onHideCustomView() {
+            if (setup.customViewTab === tab) setup.exitFullscreen(notifyPage = false)
+        }
+
+        override fun onPermissionRequest(request: PermissionRequest) {
+            setup.onPagePermissionRequest(tab, request)
+        }
+
+        override fun onPermissionRequestCanceled(request: PermissionRequest) {
+            setup.cancelPagePermission(tab, request)
+        }
+
+        override fun onGeolocationPermissionsShowPrompt(
+            origin: String?,
+            callback: GeolocationPermissions.Callback?,
+        ) {
+            if (origin == null || callback == null) return
+            setup.onGeolocationPrompt(tab, origin, callback)
+        }
+
+        override fun onGeolocationPermissionsHidePrompt() {
+            setup.onGeolocationHidden(tab)
+        }
+
+        override fun onShowFileChooser(
+            webView: WebView,
+            filePathCallback: ValueCallback<Array<Uri>>,
+            fileChooserParams: WebChromeClient.FileChooserParams,
+        ): Boolean = setup.showFileChooser(tab, filePathCallback, fileChooserParams)
+
+        /** Gardé pour « Console (lecture seule) » ; rien dans logcat. */
+        override fun onConsoleMessage(consoleMessage: ConsoleMessage): Boolean {
+            tab.console.add(consoleMessage)
+            return true
+        }
+    }
+
+    companion object {
+        private const val TAG = "NyxWebView"
+
+        fun blockedResponse(): WebResourceResponse =
+            WebResourceResponse(
+                "text/plain", "utf-8", 403, "Blocked by NyxGuard",
+                emptyMap(), ByteArrayInputStream(ByteArray(0)),
+            )
+    }
+}

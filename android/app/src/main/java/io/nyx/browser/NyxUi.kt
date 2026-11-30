@@ -1,6 +1,7 @@
 package io.nyx.browser
 
 import android.app.Activity
+import android.content.Context
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
@@ -15,6 +16,22 @@ import androidx.core.view.WindowInsetsCompat
 
 /** Briques d'interface programmatiques, style Nyx sombre (écrans secondaires). */
 object NyxUi {
+    /**
+     * Colonne dont la largeur ne dépasse pas [maxWidth] px (tablette,
+     * paysage) : centrée par son parent, jamais étirée sur tout l'écran.
+     */
+    class MaxWidthLinearLayout(context: Context, private val maxWidth: Int) : LinearLayout(context) {
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val size = MeasureSpec.getSize(widthMeasureSpec)
+            val spec = if (maxWidth in 1 until size) {
+                MeasureSpec.makeMeasureSpec(maxWidth, MeasureSpec.EXACTLY)
+            } else {
+                widthMeasureSpec
+            }
+            super.onMeasure(spec, heightMeasureSpec)
+        }
+    }
+
     fun dp(activity: Activity, value: Int): Int = (value * activity.resources.displayMetrics.density).toInt()
 
     fun color(activity: Activity, id: Int): Int = ContextCompat.getColor(activity, id)

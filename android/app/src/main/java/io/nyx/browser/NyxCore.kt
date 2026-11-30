@@ -30,6 +30,21 @@ object NyxCore {
     @JvmStatic external fun renderPage(template: String): String?
     @JvmStatic external fun sanitizeFilename(name: String): String?
 
+    // Applis web (PWA), code source, Version ordinateur (crate nyx-ffi, webapp_api).
+    @JvmStatic external fun canInstallWebApp(url: String): Boolean
+    @JvmStatic external fun webAppFromManifest(
+        manifest: String,
+        manifestUrl: String,
+        pageUrl: String,
+        title: String,
+        pageIcon: String,
+    ): String?
+    @JvmStatic external fun webAppFromPage(pageUrl: String, title: String, pageIcon: String): String?
+    @JvmStatic external fun webAppInScope(scope: String, url: String): Boolean
+    @JvmStatic external fun iconKind(bytes: ByteArray): String?
+    @JvmStatic external fun desktopUserAgent(mobileUa: String): String?
+    @JvmStatic external fun highlightHtml(source: String): IntArray?
+
     /** Barre d'adresse → URL ; `""` si l'entrée est refusée. */
     fun safeResolveInput(text: String): String {
         if (loaded) return resolveInput(text) ?: ""
@@ -57,6 +72,23 @@ object NyxCore {
             .trim().trimEnd('.', ' ')
         return if (last.isEmpty() || last == "..") "download" else last.take(200)
     }
+
+    /** Page installable comme appli (https, ou http en réseau local) ? */
+    fun safeCanInstall(url: String): Boolean = loaded && canInstallWebApp(url)
+
+    /** Portée d'une appli installée ; sans la lib : même préfixe exact. */
+    fun safeInScope(scope: String, url: String): Boolean =
+        if (loaded) webAppInScope(scope, url) else url.startsWith(scope)
+
+    /** UA « ordinateur » dérivé de l'UA mobile de la WebView. */
+    fun safeDesktopUserAgent(mobileUa: String): String {
+        if (loaded) desktopUserAgent(mobileUa)?.takeIf { it.isNotEmpty() }?.let { return it }
+        return mobileUa.replace(Regex("\\(Linux; Android[^)]*\\)"), "(X11; Linux x86_64)").replace(" Mobile", "")
+    }
+
+    /** Spans de coloration `[début, fin, type]*` (vide sans la lib). */
+    fun safeHighlight(source: String): IntArray =
+        if (loaded) highlightHtml(source) ?: IntArray(0) else IntArray(0)
 
     fun safeRenderPage(template: String): String =
         if (loaded) renderPage(template) ?: template else template
