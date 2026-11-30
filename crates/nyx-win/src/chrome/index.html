@@ -26,7 +26,10 @@
   <button class="btn" data-open="nyx://history" title="Historique" aria-label="Historique">&#x231B;</button>
   <button id="downloads" class="btn" title="Téléchargements" aria-label="Téléchargements">&#x2913;</button>
   <button class="btn" data-open="nyx://settings" title="Paramètres" aria-label="Paramètres">&#x2699;</button>
+  <button id="more" class="btn" title="Plus d'options" aria-label="Plus d'options"
+          aria-haspopup="menu" aria-expanded="false" aria-controls="menu">&#x22EE;</button>
 </header>
+<div id="menu" role="menu" aria-label="Plus d'options" hidden></div>
 <div id="prompt" role="alertdialog" aria-live="polite" hidden>
   <span id="prompt-text"></span>
   <button id="prompt-yes" class="pill primary">Oui</button>

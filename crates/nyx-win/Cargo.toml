@@ -37,12 +37,20 @@ webview2-com = "=0.39.1"
 windows      = { version = "0.62", features = [
     # DPAPI (clé d'appareil du coffre, module `dpapi`).
     "Win32_Foundation",
+    # Région du chrome pendant que le menu ⋮ est ouvert (module `webview2`).
+    "Win32_Graphics_Gdi",
     "Win32_Security",
     "Win32_Security_Cryptography",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",
 ] }
 image        = { version = "0.25", default-features = false, features = ["png"] }
+
+# Tests seulement : empreinte CSP du script « Copier » du visualiseur de
+# source (`source::SOURCE_CSP`), recalculée et comparée. Déjà dans l'arbre.
+[dev-dependencies]
+sha2   = "0.10"
+base64 = "=0.22.1"
 
 [target.'cfg(windows)'.build-dependencies]
 winresource = "=0.1.34"

@@ -41,6 +41,8 @@ impl App {
     // ── Panneaux plein écran ────────────────────────────────────────────
 
     pub(super) fn set_overlay(&mut self, overlay: Option<Overlay>) {
+        // Un panneau remplace le menu ⋮ (layout ci-dessous rétablit le chrome).
+        self.menu_open &= overlay.is_none();
         self.overlay = overlay;
         self.layout();
         self.push_state();
@@ -477,6 +479,7 @@ impl App {
                 }
             }
             Action::Devices(url) => self.on_devices_action(&url),
+            Action::ClearConsole(target, filter) => self.clear_console(tab, target, filter),
         }
         self.push_state();
     }

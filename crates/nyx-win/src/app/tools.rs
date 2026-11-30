@@ -1,0 +1,132 @@
+//! Menu ⋮ et outils de page en lecture seule : code source (instantané du
+//! DOM), console (tampon DevTools), zoom. Le modèle du menu est pur
+//! (`crate::menu`) ; ici, seulement l'exécution sur le thread UI.
+
+use super::{App, UserEvent};
+use crate::console::{self, Filter, Log};
+use crate::menu::{self, MenuCmd, MenuView};
+use crate::protocol::{self, Asset, Dynamic};
+use crate::tabs::TabId;
+use crate::{chrome, nav, source, webview2};
+
+use super::Responder;
+
+impl App {
+    /// Menu ouvert tel qu'affiché (`None` : fermé).
+    pub(super) fn menu_view(&self) -> Option<MenuView> {
+        if !self.menu_open {
+            return None;
+        }
+        let tab = self.tabs.active();
+        let url = tab.map_or("", |t| t.url.as_str());
+        Some(menu::view(url, tab.map_or(1.0, |t| webview2::zoom_factor(&t.view))))
+    }
+
+    /// Ouvre / ferme le menu. Jamais par-dessus un panneau ni coffre fermé.
+    pub(super) fn set_menu(&mut self, open: bool) {
+        let open = open && self.vault.is_some() && self.overlay.is_none();
+        if open != self.menu_open {
+            self.menu_open = open;
+            self.layout();
+        }
+        self.push_state();
+    }
+
+    /// Découpe du chrome : barre (+ question) et rectangle du menu, en
+    /// pixels physiques ; aucune découpe menu fermé.
+    pub(super) fn apply_menu_region(&self) {
+        let rects = self.menu_view().map(|view| {
+            let size = self.window_size();
+            let scale = self.window.scale_factor();
+            let px = |x: f64, y: f64, w: f64, h: f64| {
+                let (x0, y0) = ((x * scale).floor() as i32, (y * scale).floor() as i32);
+                let (x1, y1) = (((x + w) * scale).ceil() as i32, ((y + h) * scale).ceil() as i32);
+                (x0, y0, x1 - x0, y1 - y0)
+            };
+            let (mx, my, mw, mh) = menu::rect(&view, size.width, chrome::HEIGHT);
+            [px(0.0, 0.0, size.width, self.chrome_height()), px(mx, my, mw, mh)]
+        });
+        webview2::set_chrome_region(&self.chrome, rects.as_ref().map(|r| &r[..]));
+    }
+
+    pub(super) fn on_menu_item(&mut self, item: MenuCmd) {
+        if self.vault.is_none() || self.overlay.is_some() {
+            return;
+        }
+        if !item.keeps_open() {
+            self.set_menu(false);
+        }
+        let Some(tab) = self.tabs.active() else { return };
+        let (id, inspect) = (tab.id, menu::can_inspect(&tab.url));
+        match item {
+            MenuCmd::ViewSource if inspect => {
+                let proxy = self.proxy.clone();
+                let sent = tab.view.evaluate_script_with_callback(source::SNAPSHOT_JS, move |json| {
+                    let _ = proxy.send_event(UserEvent::Snapshot { tab: id, json });
+                });
+                if sent.is_err() {
+                    self.toast("Code source indisponible");
+                }
+            }
+            MenuCmd::Console if inspect => self.open_viewer(&console::url(id, Filter::All)),
+            MenuCmd::ZoomOut | MenuCmd::ZoomReset | MenuCmd::ZoomIn => {
+                if let Some(factor) = menu::zoom_after(item, webview2::zoom_factor(&tab.view)) {
+                    let _ = tab.view.zoom(factor);
+                }
+                self.push_state();
+            }
+            MenuCmd::Settings => {
+                let _ = tab.view.load_url(nav::SETTINGS_URL);
+                let _ = tab.view.focus();
+            }
+            MenuCmd::ViewSource | MenuCmd::Console => {}
+        }
+    }
+
+    /// Instantané reçu : gardé en mémoire, affiché dans un nouvel onglet.
+    pub(super) fn on_snapshot(&mut self, tab: TabId, json: &str) {
+        let Some(url) = self.tabs.get(tab).map(|t| t.url.clone()) else { return };
+        let time = chrono::Local::now().format("%H:%M:%S").to_string();
+        match source::parse_snapshot(json, tab, &url, &time) {
+            Some(snap) => {
+                self.snapshots.put(snap);
+                self.open_viewer(&nav::source_url(tab));
+            }
+            None => self.toast("Code source indisponible"),
+        }
+    }
+
+    fn open_viewer(&mut self, url: &str) {
+        if self.open_tab(url, true).is_err() {
+            self.toast("Impossible d'ouvrir un onglet");
+        }
+    }
+
+    /// « Effacer » : vide le tampon de Nyx (jamais la page), réaffiche.
+    pub(super) fn clear_console(&mut self, from: TabId, target: TabId, filter: Filter) {
+        if let Some(log) = self.consoles.get_mut(&target) {
+            log.clear();
+        }
+        if let Some(t) = self.tabs.get(from) {
+            let _ = t.view.load_url(&console::url(target, filter));
+        }
+    }
+
+    /// Pages des visualiseurs (lecture seule, CSP propres).
+    pub(super) fn serve_viewer(&self, page: Dynamic, responder: Responder) {
+        let empty = Log::default();
+        let asset = match (&self.vault, page) {
+            (None, _) | (_, Dynamic::Page(_)) => Asset::not_found(),
+            (Some(_), Dynamic::Source(tab)) => {
+                Asset::page_with_csp(source::page_html(self.snapshots.get(tab)), source::SOURCE_CSP)
+            }
+            (Some(_), Dynamic::Console(tab, filter)) => {
+                let target = self.tabs.get(tab);
+                let url = target.map(|t| nav::display_url(&t.url)).unwrap_or_default();
+                let log = target.map(|_| self.consoles.get(&tab).unwrap_or(&empty));
+                Asset::page_with_csp(console::page_html(tab, &url, log, filter), console::CONSOLE_CSP)
+            }
+        };
+        responder.0.respond(protocol::to_response(asset));
+    }
+}

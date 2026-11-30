@@ -7,7 +7,8 @@
 //!
 //! Modules purs (compilés et testés partout) : `ipc`, `content_ipc`, `tabs`,
 //! `nav`, `protocol`, `pages`, `adblock`, `downloads`, `keys`, `chrome`,
-//! `secret`, `paths`.
+//! `secret`, `paths`, `menu` (menu ⋮, zoom), `source` (visualiseur du code
+//! source), `console` (console en lecture seule).
 //! Coffre (phase 2, testés partout avec de vrais coffres SQLCipher) :
 //! `store` (favoris/réglages), `capture`, `autofill`, `history`, `migrate`
 //! (capsule WSL), `import_chrome`.
@@ -27,6 +28,7 @@ mod adblock;
 mod autofill;
 mod capture;
 mod chrome;
+mod console;
 mod content_ipc;
 mod devices;
 mod downloads;
@@ -34,6 +36,7 @@ mod history;
 mod import_chrome;
 mod ipc;
 mod keys;
+mod menu;
 mod migrate;
 mod nav;
 mod pages;
@@ -41,6 +44,7 @@ mod paths;
 mod protocol;
 mod qr;
 mod secret;
+mod source;
 mod store;
 mod sync_service;
 mod tabs;

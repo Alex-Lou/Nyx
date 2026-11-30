@@ -7,11 +7,11 @@
 //! couvre toute la fenêtre (écran de déverrouillage) et aucun onglet n'existe.
 
 mod sync;
+mod tools;
 mod vault;
 
 use std::path::PathBuf;
 
-use nyx_core::security::Page;
 use nyx_core::state::bookmarks::{self as bookmarks_state, Bookmarks};
 use nyx_core::state::settings::{self as settings_state, Settings};
 use tao::dpi::{LogicalPosition, LogicalSize};
@@ -57,7 +57,11 @@ pub enum UserEvent {
     /// Identifiants soumis sur `host` (origine déjà vérifiée).
     Credential { host: String, username: String, password: Secret },
     /// Page interne à rendre puis servir.
-    Serve { page: Page, responder: Responder },
+    Serve { page: protocol::Dynamic, responder: Responder },
+    /// Message de console de l'onglet (protocole DevTools, déjà borné).
+    Console { tab: TabId, entry: crate::console::Entry },
+    /// Résultat JSON du script d'instantané du DOM ("Voir le code source").
+    Snapshot { tab: TabId, json: String },
     /// Résultat d'une sonde de la capsule WSL.
     Capsule(Capsule),
     /// Événement du service de synchronisation (appareils liés).
@@ -103,6 +107,12 @@ struct App {
     overlay: Option<Overlay>,
     /// Dernière sonde de la capsule (`None` = en cours).
     capsule: Option<Capsule>,
+    /// Menu ⋮ ouvert (le chrome passe alors devant le contenu, découpé).
+    menu_open: bool,
+    /// Console en lecture seule : tampon par onglet.
+    consoles: std::collections::HashMap<TabId, crate::console::Log>,
+    /// Derniers instantanés du DOM (« Voir le code source »).
+    snapshots: crate::source::Snapshots,
 }
 
 /// Lance Nyx. Ne rend la main qu'en cas d'erreur d'initialisation.
@@ -146,6 +156,9 @@ pub fn run() -> Result<(), String> {
         // Écran plein (vide) jusqu'à la décision de `start_vault`.
         overlay: Some(Overlay::Unlock { notice: String::new(), error: String::new() }),
         capsule: None,
+        menu_open: false,
+        consoles: std::collections::HashMap::new(),
+        snapshots: crate::source::Snapshots::default(),
     };
     app.layout();
     app.start_vault();
@@ -221,7 +234,7 @@ fn build_chrome(
         .with_default_context_menus(false)
         .with_custom_protocol("nyxui".into(), |_, request| {
             let asset = match protocol::target(&request) {
-                Some((host, path)) => protocol::chrome_asset(&host, &path),
+                Some((host, path, _)) => protocol::chrome_asset(&host, &path),
                 None => protocol::method_not_allowed(),
             };
             protocol::to_response(asset)
@@ -269,7 +282,10 @@ impl App {
 
     fn layout(&self) {
         let size = self.window_size();
-        let _ = self.chrome.set_bounds(rect(0.0, 0.0, size.width, self.chrome_height()));
+        // Menu ⋮ : chrome sur toute la fenêtre, découpé à la barre + au menu.
+        let chrome_height = if self.menu_open { size.height } else { self.chrome_height() };
+        let _ = self.chrome.set_bounds(rect(0.0, 0.0, size.width, chrome_height));
+        self.apply_menu_region();
         let bounds = self.content_bounds();
         for tab in self.tabs.iter() {
             let _ = tab.view.set_bounds(bounds);
@@ -309,6 +325,7 @@ impl App {
         // La WebView rendue est détruite ici : processus de rendu libéré.
         drop(self.tabs.close(id));
         self.recorder.forget(id);
+        self.consoles.remove(&id);
         if self.tabs.is_empty() {
             self.new_tab();
             return;
@@ -368,7 +385,12 @@ impl App {
             UserEvent::Shortcut(s) => self.on_shortcut(s),
             UserEvent::Action { tab, action } => self.on_action(tab, action),
             UserEvent::Credential { host, username, password } => self.on_credential(host, username, password),
-            UserEvent::Serve { page, responder } => self.serve(page, responder),
+            UserEvent::Serve { page, responder } => match page {
+                protocol::Dynamic::Page(page) => self.serve(page, responder),
+                viewer => self.serve_viewer(viewer, responder),
+            },
+            UserEvent::Console { tab, entry } => self.consoles.entry(tab).or_default().push(entry),
+            UserEvent::Snapshot { tab, json } => self.on_snapshot(tab, &json),
             UserEvent::Capsule(status) => self.on_capsule_probed(status),
             UserEvent::Sync(event) => self.on_sync_event(event),
         }
@@ -430,6 +452,8 @@ impl App {
             ChromeMsg::PairAnswer { yes } => self.on_pair_answer(yes),
             ChromeMsg::ConfirmRevoke { id } => self.on_confirm_revoke(id),
             ChromeMsg::Quit => return self.vault.is_some(),
+            ChromeMsg::Menu { open } => self.set_menu(open),
+            ChromeMsg::MenuItem { item } => self.on_menu_item(item),
         }
         true
     }
@@ -438,6 +462,7 @@ impl App {
         if self.vault.is_none() || self.overlay.is_some() {
             return;
         }
+        self.set_menu(false);
         match shortcut {
             Shortcut::NewTab => self.new_tab(),
             Shortcut::CloseTab => {
@@ -482,6 +507,7 @@ impl App {
             can_bookmark: self.vault.is_some() && history::recordable(url),
             prompt: self.prompt.as_ref().map(|p| ipc::PromptView { id: p.id, text: p.text.clone() }),
             overlay: self.overlay.clone(),
+            menu: self.menu_view(),
             capsule_cmd: paths::START_CAPSULE_CMD,
         };
         if self.last_state.as_ref() == Some(&state) {

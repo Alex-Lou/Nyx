@@ -13,6 +13,9 @@ use nyx_core::security::{self, MasterOp, Page, Verdict};
 use nyx_core::state::settings::AppSettings;
 use nyx_core::url;
 
+use crate::console::Filter;
+use crate::tabs::TabId;
+
 /// Origine des pages internes (contenu). Toujours en minuscules : Chromium
 /// normalise scheme et hôte.
 pub const INTERNAL_ORIGIN: &str = "https://nyx.localhost/";
@@ -54,6 +57,58 @@ pub enum Action {
     MasterPassword(MasterOp),
     /// Appareils liés (`nyx://devices/…`, analysé par `devices::DeviceOp`).
     Devices(String),
+    /// « Effacer » de la console (`nyx://console/clear?tab=n&level=…`) :
+    /// vide le tampon de Nyx pour cet onglet, puis réaffiche la console.
+    /// Décidé ici (page propre à Windows), même règle : émetteur interne.
+    ClearConsole(TabId, Filter),
+}
+
+/// Visualiseurs en lecture seule propres à la coquille Windows.
+pub const SOURCE_PATH: &str = "source";
+pub const CONSOLE_PATH: &str = "console";
+const CONSOLE_CLEAR_PATH: &str = "console/clear";
+
+/// Valeur du paramètre `key` d'une query (`a=1&b=2`), sans décodage : les
+/// paramètres attendus ici sont numériques ou des identifiants ASCII.
+pub fn query_param<'a>(query: &'a str, key: &str) -> Option<&'a str> {
+    query.split('&').find_map(|kv| kv.split_once('=').filter(|(k, _)| *k == key).map(|(_, v)| v))
+}
+
+/// Paramètre `tab` (identifiant d'onglet).
+pub fn tab_param(query: &str) -> Option<TabId> {
+    query_param(query, "tab").and_then(|t| t.parse().ok())
+}
+
+/// URL du visualiseur de source de l'onglet `tab`.
+pub fn source_url(tab: TabId) -> String {
+    format!("{INTERNAL_ORIGIN}{SOURCE_PATH}?tab={tab}")
+}
+
+/// Pages et action propres à Windows (hors `security::decide`, qui les
+/// renverrait vers Nouvel onglet) : visualiseurs lisibles depuis partout
+/// (lecture seule, comme les autres pages internes), « Effacer » réservé
+/// aux pages internes.
+fn local_decide(target: &str, current: &str) -> Option<Nav> {
+    if !is_internal(target) {
+        return None;
+    }
+    let rest = target[INTERNAL_ORIGIN.len()..].split('#').next().unwrap_or("");
+    let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
+    match path.trim_end_matches('/') {
+        SOURCE_PATH | CONSOLE_PATH => Some(Nav::Allow),
+        CONSOLE_CLEAR_PATH => {
+            if !is_internal(current) {
+                nyx_core::sec_log::emit(
+                    nyx_core::sec_log::Level::Block,
+                    "nyx://console/clear from remote page",
+                );
+                return Some(Nav::Deny);
+            }
+            let filter = Filter::parse(query_param(query, "level").unwrap_or(""));
+            Some(tab_param(query).map_or(Nav::Deny, |tab| Nav::Action(Action::ClearConsole(tab, filter))))
+        }
+        _ => None,
+    }
 }
 
 /// URL moteur canonique d'une page interne.
@@ -155,6 +210,12 @@ fn action_of(verdict: Verdict, policy_url: &str) -> Option<Action> {
 /// Action interne demandée par `target` depuis la page `current` (canal
 /// natif des pages internes) — `None` si ce n'est pas une action autorisée.
 pub fn internal_action(target: &str, current: &str, guard: &NyxGuard) -> Option<Action> {
+    if let Some(nav) = local_decide(&to_engine_url(target), current) {
+        return match nav {
+            Nav::Action(action) => Some(action),
+            _ => None,
+        };
+    }
     let policy = to_policy_url(target);
     if url::scheme_of(&policy).as_deref() != Some("nyx") {
         return None;
@@ -166,6 +227,9 @@ pub fn internal_action(target: &str, current: &str, guard: &NyxGuard) -> Option<
 /// Toute la politique vit dans `nyx_core::security::decide` ; ici on ne fait
 /// que traduire le verdict.
 pub fn decide(target: &str, current: &str, guard: &NyxGuard) -> Nav {
+    if let Some(nav) = local_decide(target, current) {
+        return nav;
+    }
     let policy = to_policy_url(target);
     match security::decide(&policy, is_internal(current), guard) {
         Verdict::Allow => Nav::Allow,
@@ -328,6 +392,33 @@ mod tests {
         // Le reste est inchangé.
         assert_eq!(decide_main("https://a.org/", HISTORY_URL, "https://evil.example/", &g()), Nav::Allow);
         assert_eq!(decide_main("nyx://settings", "", "", &g()), Nav::Redirect(SETTINGS_URL));
+    }
+
+    #[test]
+    fn viewer_pages_and_console_clear() {
+        let remote = "https://evil.example/";
+        let console = "https://nyx.localhost/console?tab=3&level=all";
+        assert_eq!(decide(&source_url(3), remote, &g()), Nav::Allow);
+        assert_eq!(decide(console, NEWTAB_URL, &g()), Nav::Allow);
+        assert_eq!(decide("https://nyx.localhost/source/?tab=1#x", "", &g()), Nav::Allow);
+        let clear = "https://nyx.localhost/console/clear?tab=3&level=errors";
+        assert_eq!(decide_main(clear, console, console, &g()), Nav::Action(Action::ClearConsole(3, Filter::Errors)));
+        // Depuis le web, ou redirigé depuis le web : refusé.
+        assert_eq!(decide(clear, remote, &g()), Nav::Deny);
+        assert_eq!(decide_main(clear, console, remote, &g()), Nav::Deny);
+        assert_eq!(decide("https://nyx.localhost/console/clear?tab=x", console, &g()), Nav::Deny);
+        assert_eq!(
+            internal_action("nyx://console/clear?tab=7", console, &g()),
+            Some(Action::ClearConsole(7, Filter::All))
+        );
+        assert_eq!(internal_action("nyx://console/clear?tab=7", remote, &g()), None);
+        assert_eq!(internal_action("nyx://source?tab=7", console, &g()), None, "page, pas action");
+        // Les sous-chemins inconnus suivent la politique commune.
+        assert_eq!(decide("https://nyx.localhost/sourcex", remote, &g()), Nav::Redirect(NEWTAB_URL));
+        assert!(!is_internal("https://nyx.localhost.evil.com/source?tab=1"));
+        assert_eq!(query_param("tab=1&level=errors", "level"), Some("errors"));
+        assert_eq!(query_param("xtab=1", "tab"), None);
+        assert_eq!(tab_param("tab=-1"), None);
     }
 
     #[test]

@@ -6,6 +6,10 @@
 //! • `DownloadStarting` SANS masquer l'UI native (SmartScreen, MOTW) ;
 //! • `HistoryChanged` / `SourceChanged`, précédent/suivant/arrêt, titre ;
 //! • raccourcis clavier (`AcceleratorKeyPressed`) ;
+//! • console en lecture seule (événements du protocole DevTools : seuls
+//!   `Runtime.enable` / `Log.enable` sont appelés, jamais d'évaluation) ;
+//! • facteur de zoom courant ;
+//! • découpe (région Win32) du chrome pendant que le menu ⋮ est ouvert ;
 //! • boîte d'erreur fatale.
 //!
 //! SÛRETÉ : chaque appel COM porte sur une interface obtenue de wry (ou d'un
@@ -22,18 +26,23 @@ use std::rc::Rc;
 use tao::event_loop::EventLoopProxy;
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
-    take_pwstr, AcceleratorKeyPressedEventHandler, DownloadStartingEventHandler,
-    HistoryChangedEventHandler, SourceChangedEventHandler, WebResourceRequestedEventHandler,
+    take_pwstr, AcceleratorKeyPressedEventHandler, CallDevToolsProtocolMethodCompletedHandler,
+    DevToolsProtocolEventReceivedEventHandler, DownloadStartingEventHandler, HistoryChangedEventHandler,
+    SourceChangedEventHandler, WebResourceRequestedEventHandler,
 };
 use windows::core::{w, Interface, BOOL, HSTRING, PWSTR};
+use windows::Win32::Foundation::HWND;
+use windows::Win32::Graphics::Gdi::{CombineRgn, CreateRectRgn, DeleteObject, SetWindowRgn, RGN_OR};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_SHIFT};
-use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
+use windows::Win32::UI::WindowsAndMessaging::{
+    MessageBoxW, SetWindowPos, HWND_TOP, MB_ICONERROR, MB_OK, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+};
 use wry::{WebView, WebViewExtWindows};
 
 use crate::app::UserEvent;
 use crate::downloads::{self, Plan};
 use crate::tabs::TabId;
-use crate::{adblock, keys};
+use crate::{adblock, console, keys};
 
 /// État d'un onglet partagé entre les handlers wry et COM (thread UI).
 #[derive(Debug, Default)]
@@ -232,6 +241,85 @@ pub fn open_downloads(view: &WebView) {
             .cast::<ICoreWebView2_9>()
             .and_then(|c| c.OpenDefaultDownloadDialog())
     };
+}
+
+/// Facteur de zoom courant (1.0 = 100 %), y compris après Ctrl+molette.
+pub fn zoom_factor(view: &WebView) -> f64 {
+    let mut factor = 1.0;
+    match unsafe { view.controller().ZoomFactor(&mut factor) } {
+        Ok(()) => factor,
+        Err(_) => 1.0,
+    }
+}
+
+/// Console en lecture seule : abonnement natif au protocole DevTools de
+/// l'onglet (jamais de script injecté dans la page, aucune commande autre
+/// que `*.enable`). Chaque événement est converti par `console::parse_event`
+/// sur le thread UI, puis posté à la boucle principale.
+pub fn install_console(view: &WebView, tab: TabId, proxy: EventLoopProxy<UserEvent>) -> windows::core::Result<()> {
+    let core = view.webview();
+    let mut token = 0i64;
+    unsafe {
+        for event in console::EVENTS {
+            let receiver = core.GetDevToolsProtocolEventReceiver(&HSTRING::from(event))?;
+            let proxy = proxy.clone();
+            receiver.add_DevToolsProtocolEventReceived(
+                &DevToolsProtocolEventReceivedEventHandler::create(Box::new(move |_, args| {
+                    let Some(args) = args else { return Ok(()) };
+                    let mut json = PWSTR::null();
+                    args.ParameterObjectAsJson(&mut json)?;
+                    let json = take_pwstr(json);
+                    let time = chrono::Local::now().format("%H:%M:%S").to_string();
+                    if let Some(entry) = console::parse_event(event, &json, &time) {
+                        let _ = proxy.send_event(UserEvent::Console { tab, entry });
+                    }
+                    Ok(())
+                })),
+                &mut token,
+            )?;
+        }
+        for method in console::ENABLE {
+            core.CallDevToolsProtocolMethod(
+                &HSTRING::from(method),
+                w!("{}"),
+                &CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_, _| Ok(()))),
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// Menu ⋮ : découpe la WebView du chrome aux rectangles donnés (pixels
+/// physiques, relatifs au chrome) et la place devant les onglets ; `None`
+/// retire la découpe. Le système devient propriétaire de la région passée
+/// à `SetWindowRgn` (libérée par nous seulement en cas d'échec).
+pub fn set_chrome_region(view: &WebView, rects: Option<&[(i32, i32, i32, i32)]>) {
+    let mut hwnd = HWND::default();
+    if unsafe { view.controller().ParentWindow(&mut hwnd) }.is_err() || hwnd.is_invalid() {
+        return;
+    }
+    unsafe {
+        let Some(rects) = rects else {
+            SetWindowRgn(hwnd, None, true);
+            return;
+        };
+        let region = CreateRectRgn(0, 0, 0, 0);
+        if region.is_invalid() {
+            return;
+        }
+        for &(x, y, w, h) in rects {
+            let part = CreateRectRgn(x, y, x + w, y + h);
+            if !part.is_invalid() {
+                CombineRgn(Some(region), Some(region), Some(part), RGN_OR);
+                let _ = DeleteObject(part.into());
+            }
+        }
+        if SetWindowRgn(hwnd, Some(region), true) == 0 {
+            let _ = DeleteObject(region.into());
+            return;
+        }
+        let _ = SetWindowPos(hwnd, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
 }
 
 /// Boîte d'erreur modale (le binaire n'a pas de console).

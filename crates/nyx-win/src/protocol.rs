@@ -16,7 +16,9 @@ use std::sync::LazyLock;
 use nyx_core::security::Page;
 use nyx_core::theme;
 
-use crate::chrome;
+use crate::console::Filter;
+use crate::tabs::TabId;
+use crate::{chrome, nav};
 
 const NEWTAB_TEMPLATE: &str = include_str!("../../../assets/newtab.html");
 
@@ -48,7 +50,12 @@ impl Asset {
 
     /// Page interne rendue dynamiquement.
     pub fn page(html: String) -> Self {
-        Self { status: 200, mime: "text/html; charset=utf-8", csp: Some(PAGE_CSP), body: Cow::Owned(html) }
+        Self::page_with_csp(html, PAGE_CSP)
+    }
+
+    /// Page interne avec sa propre CSP (visualiseurs : plus stricte).
+    pub fn page_with_csp(html: String, csp: &'static str) -> Self {
+        Self { status: 200, mime: "text/html; charset=utf-8", csp: Some(csp), body: Cow::Owned(html) }
     }
 
     pub fn not_found() -> Self {
@@ -56,27 +63,44 @@ impl Asset {
     }
 }
 
+/// Page rendue par l'app (thread UI).
+#[derive(Debug, PartialEq, Eq)]
+pub enum Dynamic {
+    /// Page commune lisant le coffre (réglages, favoris, historique).
+    Page(Page),
+    /// Instantané du DOM de l'onglet (`nyx://source?tab=n`).
+    Source(TabId),
+    /// Console en lecture seule de l'onglet (`nyx://console?tab=n&level=…`).
+    Console(TabId, Filter),
+}
+
 /// Routage du protocole `nyx`.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Route {
     /// Réponse immédiate (Nouvel onglet, 404).
     Static(Asset),
-    /// Page lisant le coffre : rendue par l'app.
-    Dynamic(Page),
+    /// Page rendue par l'app.
+    Dynamic(Dynamic),
 }
 
-/// Protocole `nyx` : pages internes.
-pub fn internal_route(host: &str, path: &str) -> Route {
+/// Protocole `nyx` : pages internes (`query` sans le `?`).
+pub fn internal_route(host: &str, path: &str, query: &str) -> Route {
     if host != "localhost" {
         return Route::Static(Asset::not_found());
     }
-    match path.trim_end_matches('/') {
-        "" | "/newtab" => Route::Static(Asset::ok("text/html; charset=utf-8", NEWTAB.as_str())),
-        "/settings" => Route::Dynamic(Page::Settings),
-        "/bookmarks" => Route::Dynamic(Page::Bookmarks),
-        "/history" => Route::Dynamic(Page::History),
-        _ => Route::Static(Asset::not_found()),
-    }
+    let tab = nav::tab_param(query);
+    let route = match (path.trim_end_matches('/').trim_start_matches('/'), tab) {
+        ("" | "newtab", _) => return Route::Static(Asset::ok("text/html; charset=utf-8", NEWTAB.as_str())),
+        ("settings", _) => Dynamic::Page(Page::Settings),
+        ("bookmarks", _) => Dynamic::Page(Page::Bookmarks),
+        ("history", _) => Dynamic::Page(Page::History),
+        (nav::SOURCE_PATH, Some(tab)) => Dynamic::Source(tab),
+        (nav::CONSOLE_PATH, Some(tab)) => {
+            Dynamic::Console(tab, Filter::parse(nav::query_param(query, "level").unwrap_or("")))
+        }
+        _ => return Route::Static(Asset::not_found()),
+    };
+    Route::Dynamic(route)
 }
 
 /// Protocole `nyxui` : fichiers du chrome.
@@ -94,12 +118,13 @@ pub fn chrome_asset(host: &str, path: &str) -> Asset {
     asset
 }
 
-/// Requête wry → (hôte, chemin) si GET, sinon `None` (405).
+/// Requête wry → (hôte, chemin, query) si GET, sinon `None` (405).
 #[cfg(windows)]
-pub fn target(request: &wry::http::Request<Vec<u8>>) -> Option<(String, String)> {
+pub fn target(request: &wry::http::Request<Vec<u8>>) -> Option<(String, String, String)> {
     let uri = request.uri();
-    (request.method() == wry::http::Method::GET)
-        .then(|| (uri.host().unwrap_or("").to_string(), uri.path().to_string()))
+    (request.method() == wry::http::Method::GET).then(|| {
+        (uri.host().unwrap_or("").to_string(), uri.path().to_string(), uri.query().unwrap_or("").to_string())
+    })
 }
 
 /// Adaptation wry : `Asset` → réponse HTTP.
@@ -142,22 +167,33 @@ mod tests {
     #[test]
     fn newtab_routes() {
         for path in ["/", "", "/newtab", "/newtab/"] {
-            let a = body(internal_route("localhost", path));
+            let a = body(internal_route("localhost", path, ""));
             assert_eq!(a.status, 200, "{path}");
             assert!(a.body.contains("--nyx-aurora"), "palette injectée");
             assert!(!a.body.contains("{{TOKENS}}"));
         }
-        assert_eq!(body(internal_route("evil.com", "/newtab")).status, 404);
-        assert_eq!(body(internal_route("localhost", "/../../etc/passwd")).status, 404);
-        assert_eq!(body(internal_route("localhost", "/history/clear")).status, 404, "action ≠ page");
+        assert_eq!(body(internal_route("evil.com", "/newtab", "")).status, 404);
+        assert_eq!(body(internal_route("localhost", "/../../etc/passwd", "")).status, 404);
+        assert_eq!(body(internal_route("localhost", "/history/clear", "")).status, 404, "action ≠ page");
     }
 
     #[test]
     fn dynamic_routes() {
-        assert_eq!(internal_route("localhost", "/settings"), Route::Dynamic(Page::Settings));
-        assert_eq!(internal_route("localhost", "/bookmarks/"), Route::Dynamic(Page::Bookmarks));
-        assert_eq!(internal_route("localhost", "/history"), Route::Dynamic(Page::History));
-        assert_eq!(body(internal_route("localhost.evil", "/settings")).status, 404);
+        assert_eq!(internal_route("localhost", "/settings", ""), Route::Dynamic(Dynamic::Page(Page::Settings)));
+        assert_eq!(internal_route("localhost", "/bookmarks/", ""), Route::Dynamic(Dynamic::Page(Page::Bookmarks)));
+        assert_eq!(internal_route("localhost", "/history", ""), Route::Dynamic(Dynamic::Page(Page::History)));
+        assert_eq!(body(internal_route("localhost.evil", "/settings", "")).status, 404);
+        assert_eq!(internal_route("localhost", "/source", "tab=4"), Route::Dynamic(Dynamic::Source(4)));
+        assert_eq!(
+            internal_route("localhost", "/console", "tab=2&level=warnings"),
+            Route::Dynamic(Dynamic::Console(2, Filter::Warnings))
+        );
+        assert_eq!(internal_route("localhost", "/console", "tab=2"), Route::Dynamic(Dynamic::Console(2, Filter::All)));
+        for (path, query) in [("/source", ""), ("/source", "tab=x"), ("/console", "level=all"), ("/console/clear", "tab=1")] {
+            assert_eq!(body(internal_route("localhost", path, query)).status, 404, "{path}?{query}");
+        }
+        let viewer = Asset::page_with_csp(String::new(), crate::source::SOURCE_CSP);
+        assert_eq!(viewer.csp, Some(crate::source::SOURCE_CSP));
         let page = Asset::page("<p>x</p>".into());
         assert!(page.csp.is_some_and(|c| c.contains("default-src 'none'") && c.contains("frame-ancestors 'none'")));
     }

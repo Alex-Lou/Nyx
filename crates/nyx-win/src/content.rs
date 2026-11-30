@@ -128,7 +128,7 @@ pub fn build(
     let page_proxy = Mutex::new(proxy.clone());
     let on_protocol = move |_: wry::WebViewId<'_>, request: wry::http::Request<Vec<u8>>, responder: wry::RequestAsyncResponder| {
         let route = match protocol::target(&request) {
-            Some((host, path)) => protocol::internal_route(&host, &path),
+            Some((host, path, query)) => protocol::internal_route(&host, &path, &query),
             None => Route::Static(protocol::method_not_allowed()),
         };
         match route {
@@ -165,6 +165,10 @@ pub fn build(
     if let Err(err) = webview2::install_content_hooks(&view, id, shared, proxy.clone()) {
         // Sans ces hooks l'onglet fonctionne, mais sans blocage : on le dit.
         nyx_core::sec_log::emit(nyx_core::sec_log::Level::Warn, &format!("hooks WebView2 : {err}"));
+    }
+    if let Err(err) = webview2::install_console(&view, id, proxy.clone()) {
+        // Onglet utilisable ; seule la console (lecture seule) restera vide.
+        nyx_core::sec_log::emit(nyx_core::sec_log::Level::Warn, &format!("console WebView2 : {err}"));
     }
     Ok(view)
 }

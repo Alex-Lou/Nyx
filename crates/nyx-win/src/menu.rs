@@ -1,0 +1,202 @@
+//! Menu « ⋮ » de la barre d'outils — modèle pur, testé sur l'hôte.
+//!
+//! Le chrome n'affiche que ce que Rust lui envoie ([`MenuView`]) et renvoie
+//! une [`MenuCmd`] fermée. La géométrie (largeur, hauteurs de ligne) est
+//! partagée avec `chrome.css` : la WebView du chrome est découpée (région
+//! Win32) à la barre + au rectangle du menu, pour passer devant le contenu
+//! sans le masquer ailleurs.
+
+use serde::{Deserialize, Serialize};
+
+use crate::nav;
+
+/// Largeur logique du menu (px CSS, `#menu` dans chrome.css).
+pub const WIDTH: f64 = 248.0;
+/// Hauteur d'une entrée (`.menu-item`).
+pub const ITEM_HEIGHT: f64 = 32.0;
+/// Hauteur d'un séparateur (`.menu-sep`).
+pub const SEPARATOR_HEIGHT: f64 = 9.0;
+/// Marge intérieure verticale totale (haut + bas) du menu.
+pub const PADDING: f64 = 12.0;
+/// Marge droite du menu (aligné sous le bouton ⋮).
+pub const RIGHT_MARGIN: f64 = 8.0;
+
+/// Paliers de zoom (en %), comme Chromium.
+pub const ZOOM_STEPS: [u16; 17] = [25, 33, 50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300, 400, 500];
+
+/// Commande choisie dans le menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MenuCmd {
+    ViewSource,
+    Console,
+    ZoomOut,
+    ZoomReset,
+    ZoomIn,
+    Settings,
+}
+
+impl MenuCmd {
+    /// Le menu reste ouvert après la commande (réglage du zoom).
+    pub fn keeps_open(self) -> bool {
+        matches!(self, Self::ZoomOut | Self::ZoomReset | Self::ZoomIn)
+    }
+}
+
+/// Entrée affichée.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MenuEntry {
+    pub cmd: MenuCmd,
+    pub label: &'static str,
+    pub enabled: bool,
+}
+
+/// Menu ouvert tel qu'envoyé au chrome.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MenuView {
+    /// Entrées du haut (outils de la page).
+    pub items: Vec<MenuEntry>,
+    /// Ligne Zoom : −, valeur (réinitialiser), +.
+    pub zoom: Vec<MenuEntry>,
+    /// Valeur affichée, en %.
+    pub zoom_percent: u16,
+    /// Entrées sous le séparateur.
+    pub footer: Vec<MenuEntry>,
+}
+
+/// Page dont on peut afficher le code / la console : http(s) hors pages
+/// internes (déjà connues de Nyx), et rien sans onglet.
+pub fn can_inspect(url: &str) -> bool {
+    let lower = url.get(..8).unwrap_or(url).to_ascii_lowercase();
+    (lower.starts_with("https://") || lower.starts_with("http://")) && !nav::is_internal(url)
+}
+
+/// Construit le menu pour l'onglet actif (`url` vide = aucun onglet).
+pub fn view(url: &str, zoom: f64) -> MenuView {
+    let percent = zoom_percent(zoom);
+    let inspect = can_inspect(url);
+    let tab = !url.is_empty();
+    let entry = |cmd, label, enabled| MenuEntry { cmd, label, enabled };
+    MenuView {
+        items: vec![
+            entry(MenuCmd::ViewSource, "Voir le code source", inspect),
+            entry(MenuCmd::Console, "Console (lecture seule)", inspect),
+        ],
+        zoom: vec![
+            entry(MenuCmd::ZoomOut, "−", tab && percent > ZOOM_STEPS[0]),
+            entry(MenuCmd::ZoomReset, "100 %", tab && percent != 100),
+            entry(MenuCmd::ZoomIn, "+", tab && percent < ZOOM_STEPS[ZOOM_STEPS.len() - 1]),
+        ],
+        zoom_percent: percent,
+        footer: vec![entry(MenuCmd::Settings, "Paramètres", true)],
+    }
+}
+
+/// Hauteur logique du menu : entrées + ligne zoom + séparateur + pied.
+pub fn height(view: &MenuView) -> f64 {
+    let rows = view.items.len() + 1 + view.footer.len();
+    PADDING + rows as f64 * ITEM_HEIGHT + SEPARATOR_HEIGHT
+}
+
+/// Rectangle logique `(x, y, w, h)` du menu dans une fenêtre de largeur
+/// `window_width`, sous la barre (`top`).
+pub fn rect(view: &MenuView, window_width: f64, top: f64) -> (f64, f64, f64, f64) {
+    let w = WIDTH.min(window_width);
+    ((window_width - w - RIGHT_MARGIN).max(0.0), top, w, height(view))
+}
+
+/// Facteur WebView2 → pourcentage affiché (arrondi).
+pub fn zoom_percent(factor: f64) -> u16 {
+    if !factor.is_finite() || factor <= 0.0 {
+        return 100;
+    }
+    (factor * 100.0).round().clamp(1.0, 1000.0) as u16
+}
+
+/// Nouveau facteur après la commande (`None` : pas une commande de zoom).
+/// Palier suivant / précédent par rapport à la valeur courante (même si
+/// elle n'est pas un palier, p. ex. après Ctrl+molette).
+pub fn zoom_after(cmd: MenuCmd, factor: f64) -> Option<f64> {
+    let current = zoom_percent(factor);
+    let next = match cmd {
+        MenuCmd::ZoomReset => 100,
+        MenuCmd::ZoomIn => ZOOM_STEPS.iter().copied().find(|&s| s > current).unwrap_or(ZOOM_STEPS[ZOOM_STEPS.len() - 1]),
+        MenuCmd::ZoomOut => ZOOM_STEPS.iter().rev().copied().find(|&s| s < current).unwrap_or(ZOOM_STEPS[0]),
+        _ => return None,
+    };
+    Some(f64::from(next) / 100.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn entries_follow_the_page() {
+        let web = view("https://example.com/a", 1.0);
+        assert!(web.items.iter().all(|e| e.enabled));
+        assert_eq!(web.items[0].label, "Voir le code source");
+        assert_eq!(web.items[1].label, "Console (lecture seule)");
+        assert_eq!(web.footer, vec![MenuEntry { cmd: MenuCmd::Settings, label: "Paramètres", enabled: true }]);
+        // 100 % : seul le bouton « 100 % » est inactif.
+        assert_eq!(web.zoom.iter().map(|e| e.enabled).collect::<Vec<_>>(), [true, false, true]);
+        assert_eq!(web.zoom_percent, 100);
+
+        for url in [nav::NEWTAB_URL, nav::SETTINGS_URL, "about:blank", "file:///C:/x.html", "data:text/html,x"] {
+            assert!(view(url, 1.0).items.iter().all(|e| !e.enabled), "{url}");
+        }
+        let none = view("", 1.0);
+        assert!(none.zoom.iter().all(|e| !e.enabled));
+        assert!(none.footer[0].enabled, "Paramètres toujours accessible");
+        assert!(can_inspect("HTTP://LAN.local/"));
+        assert!(!can_inspect("https://nyx.localhost/source?tab=1"));
+    }
+
+    #[test]
+    fn zoom_bounds_disable_buttons() {
+        let min = view("https://a.b/", 0.25);
+        assert_eq!(min.zoom.iter().map(|e| e.enabled).collect::<Vec<_>>(), [false, true, true]);
+        let max = view("https://a.b/", 5.0);
+        assert_eq!(max.zoom.iter().map(|e| e.enabled).collect::<Vec<_>>(), [true, true, false]);
+    }
+
+    #[test]
+    fn zoom_steps() {
+        assert_eq!(zoom_after(MenuCmd::ZoomIn, 1.0), Some(1.1));
+        assert_eq!(zoom_after(MenuCmd::ZoomOut, 1.0), Some(0.9));
+        assert_eq!(zoom_after(MenuCmd::ZoomReset, 2.5), Some(1.0));
+        // Valeur hors palier (Ctrl+molette) : palier voisin.
+        assert_eq!(zoom_after(MenuCmd::ZoomIn, 1.04), Some(1.1));
+        assert_eq!(zoom_after(MenuCmd::ZoomOut, 1.04), Some(1.0));
+        // Bornes.
+        assert_eq!(zoom_after(MenuCmd::ZoomIn, 5.0), Some(5.0));
+        assert_eq!(zoom_after(MenuCmd::ZoomOut, 0.25), Some(0.25));
+        assert_eq!(zoom_after(MenuCmd::Settings, 1.0), None);
+        assert_eq!(zoom_percent(f64::NAN), 100);
+        assert_eq!(zoom_percent(0.0), 100);
+        assert_eq!(zoom_percent(1.249_999), 125);
+        assert!(MenuCmd::ZoomIn.keeps_open() && !MenuCmd::ViewSource.keeps_open());
+    }
+
+    #[test]
+    fn geometry_matches_css() {
+        let v = view("https://a.b/", 1.0);
+        assert_eq!(height(&v), 12.0 + 4.0 * 32.0 + 9.0);
+        assert_eq!(rect(&v, 1000.0, 80.0), (1000.0 - 248.0 - 8.0, 80.0, 248.0, height(&v)));
+        assert_eq!(rect(&v, 100.0, 80.0).0, 0.0, "fenêtre étroite");
+        let css = crate::chrome::CSS;
+        for rule in ["width: 248px", "height: 32px", "height: 9px", "padding: 6px 0", "right: 8px"] {
+            assert!(css.contains(rule), "chrome.css doit contenir « {rule} »");
+        }
+    }
+
+    #[test]
+    fn parses_and_serializes() {
+        assert_eq!(serde_json::from_str::<MenuCmd>(r#""viewSource""#).ok(), Some(MenuCmd::ViewSource));
+        assert!(serde_json::from_str::<MenuCmd>(r#""installApp""#).is_err());
+        let js = crate::ipc::js_literal(&view("https://a.b/", 1.0));
+        assert!(js.contains(r#""zoomPercent":100"#) && js.contains(r#""cmd":"zoomIn""#), "{js}");
+    }
+}

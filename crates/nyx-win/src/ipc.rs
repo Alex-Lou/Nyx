@@ -12,6 +12,7 @@
 use nyx_core::security::MasterOp;
 use serde::{Deserialize, Serialize};
 
+use crate::menu::{MenuCmd, MenuView};
 use crate::secret::Secret;
 use crate::tabs::TabId;
 
@@ -80,6 +81,10 @@ pub enum ChromeMsg {
     ConfirmRevoke { id: String },
     /// Quitter Nyx (écran de déverrouillage).
     Quit,
+    /// Menu ⋮ ouvert / fermé (Échap, clic à côté, perte du focus).
+    Menu { open: bool },
+    /// Entrée du menu ⋮ choisie.
+    MenuItem { item: MenuCmd },
 }
 
 impl ChromeMsg {
@@ -244,6 +249,8 @@ pub struct ChromeState {
     pub can_bookmark: bool,
     pub prompt: Option<PromptView>,
     pub overlay: Option<Overlay>,
+    /// Menu ⋮ ouvert (`None` : fermé).
+    pub menu: Option<MenuView>,
     /// Commande à lancer si la capsule est injoignable.
     pub capsule_cmd: &'static str,
 }
@@ -344,6 +351,16 @@ mod tests {
         );
         assert!(!ChromeMsg::PairAnswer { yes: true }.allowed_while_locked());
         assert!(ChromeMsg::parse(r#"{"cmd":"pairAnswer"}"#).is_none());
+        assert_eq!(ChromeMsg::parse(r#"{"cmd":"menu","open":true}"#), Some(ChromeMsg::Menu { open: true }));
+        assert_eq!(
+            ChromeMsg::parse(r#"{"cmd":"menuItem","item":"zoomIn"}"#),
+            Some(ChromeMsg::MenuItem { item: MenuCmd::ZoomIn })
+        );
+        for bad in [r#"{"cmd":"menu"}"#, r#"{"cmd":"menuItem","item":"eval"}"#, r#"{"cmd":"menuItem","item":1}"#] {
+            assert!(ChromeMsg::parse(bad).is_none(), "{bad}");
+        }
+        assert!(!ChromeMsg::Menu { open: true }.allowed_while_locked());
+        assert!(!ChromeMsg::MenuItem { item: MenuCmd::Settings }.allowed_while_locked());
         assert!(ChromeMsg::parse(r#"{"cmd":"confirmRevoke","id":1}"#).is_none());
         for bare in ["retryCapsule", "closeOverlay", "quit"] {
             assert!(ChromeMsg::parse(&format!(r#"{{"cmd":"{bare}"}}"#)).is_some(), "{bare}");

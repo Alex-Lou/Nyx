@@ -297,6 +297,97 @@
         }, extra));
     }
 
+    // Menu ⋮ : entrées décidées par Rust (src/menu.rs), rendues ici.
+    const more = $('more');
+    const menu = $('menu');
+    let menuOpen = false;
+
+    function menuButton(e, text, extraClass) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'menu-item' + (extraClass ? ' ' + extraClass : '');
+        b.setAttribute('role', 'menuitem');
+        b.dataset.cmd = String(e.cmd);
+        b.textContent = text;
+        b.disabled = !e.enabled;
+        b.addEventListener('click', () => send('menuItem', { item: String(e.cmd) }));
+        return b;
+    }
+
+    function renderMenu(m) {
+        const wasOpen = menuOpen;
+        const focused = document.activeElement && menu.contains(document.activeElement)
+            ? document.activeElement.dataset.cmd : '';
+        menuOpen = Boolean(m);
+        more.setAttribute('aria-expanded', String(menuOpen));
+        menu.hidden = !menuOpen;
+        if (!menuOpen) {
+            menu.replaceChildren();
+            if (wasOpen && menu.contains(document.activeElement)) more.focus();
+            return;
+        }
+        const rows = (m.items || []).map((e) => menuButton(e, String(e.label)));
+        const zoom = document.createElement('div');
+        zoom.className = 'menu-row';
+        zoom.setAttribute('role', 'group');
+        zoom.setAttribute('aria-label', 'Zoom');
+        const label = document.createElement('span');
+        label.className = 'label';
+        label.textContent = 'Zoom';
+        const [out, reset, inn] = m.zoom || [];
+        const value = menuButton(reset, `${Number(m.zoomPercent)} %`, 'zoom-value');
+        value.title = 'Rétablir 100 %';
+        const minus = menuButton(out, '−');
+        minus.title = 'Zoom arrière';
+        const plus = menuButton(inn, '+');
+        plus.title = 'Zoom avant';
+        zoom.append(label, minus, value, plus);
+        const sep = document.createElement('div');
+        sep.className = 'menu-sep';
+        sep.setAttribute('role', 'separator');
+        const footer = (m.footer || []).map((e) => menuButton(e, String(e.label)));
+        menu.replaceChildren(...rows, zoom, sep, ...footer);
+        const again = focused && menu.querySelector(`[data-cmd="${focused}"]:not(:disabled)`);
+        if (again) again.focus();
+        else if (!wasOpen || focused) {
+            const first = menu.querySelector('.menu-item:not(:disabled)');
+            if (first) first.focus();
+        }
+    }
+
+    const closeMenu = () => { if (menuOpen) send('menu', { open: false }); };
+    more.addEventListener('click', () => send('menu', { open: !menuOpen }));
+    more.addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowDown' && !menuOpen) {
+            e.preventDefault();
+            send('menu', { open: true });
+        }
+    });
+    menu.addEventListener('keydown', (e) => {
+        const items = Array.from(menu.querySelectorAll('.menu-item:not(:disabled)'));
+        const i = items.indexOf(document.activeElement);
+        let next = null;
+        if (e.key === 'ArrowDown') next = items[(i + 1) % items.length];
+        else if (e.key === 'ArrowUp') next = items[(i - 1 + items.length) % items.length];
+        else if (e.key === 'Home') next = items[0];
+        else if (e.key === 'End') next = items[items.length - 1];
+        else if (e.key === 'Escape' || e.key === 'Tab') {
+            e.preventDefault();
+            more.focus();
+            closeMenu();
+            return;
+        }
+        if (next) {
+            e.preventDefault();
+            next.focus();
+        }
+    });
+    document.addEventListener('mousedown', (e) => {
+        if (menuOpen && !menu.contains(e.target) && !more.contains(e.target)) closeMenu();
+    });
+    // Clic dans la page (hors de la WebView du chrome) : le chrome perd le focus.
+    window.addEventListener('blur', closeMenu);
+
     window.nyx = Object.freeze({
         update(s) {
             if (!s || !Array.isArray(s.tabs)) return;
@@ -324,6 +415,7 @@
             capsuleCommand = String(s.capsuleCmd || '');
             renderLock(fresh);
             renderPair(fresh);
+            renderMenu(s.menu || null);
         },
         toast(text) {
             toastEl.textContent = String(text);
