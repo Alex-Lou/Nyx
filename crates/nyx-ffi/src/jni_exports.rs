@@ -18,6 +18,8 @@ use jni::JNIEnv;
 /// `io.nyx.browser.NyxVault` (coffre SQLCipher).
 mod sync;
 mod vault;
+/// `io.nyx.browser.NyxCore` : applis web, code source, Version ordinateur.
+mod webapp;
 
 fn read_string(env: &mut JNIEnv, s: &JString) -> String {
     if s.is_null() {

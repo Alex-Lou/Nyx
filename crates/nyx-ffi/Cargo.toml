@@ -21,6 +21,8 @@ anyhow = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 jni = { version = "0.21", default-features = false }
+# Origine des applis web (déjà tirée par nyx-core, même version).
+url = "2"
 
 # Lints propres à cette crate (PAS `workspace = true`) : le workspace met
 # `unsafe_code = "forbid"`, qui ne peut pas être levé localement. Or
