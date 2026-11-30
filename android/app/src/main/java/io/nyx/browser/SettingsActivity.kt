@@ -25,7 +25,8 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
  * bloqueur, enregistrement des mots de passe, mot de passe principal,
  * accès aux appareils liés ([DevicesActivity]). Hors coffre (préférences
  * locales, jamais synchronisées) : Version ordinateur par défaut et
- * applis web installées ([WebAppStore]).
+ * applis web installées ([WebAppStore]), mises à jour intégrées
+ * ([UpdateChecker], section « À propos »).
  * Chaque changement est enregistré aussitôt ; Rust l'applique à la barre
  * d'adresse et au bloqueur.
  */
@@ -68,14 +69,19 @@ class SettingsActivity : AppCompatActivity() {
     /** Réglages reçus d'un autre appareil : écran relu. */
     private val onSynced: (SyncRepo.Last) -> Unit = { if (it.changed) refresh() }
 
+    /** Vérification / téléchargement de mise à jour : section relue. */
+    private val onUpdate: () -> Unit = { renderAbout() }
+
     override fun onStart() {
         super.onStart()
         SyncRepo.addListener(onSynced)
+        UpdateChecker.addListener(onUpdate)
         refresh()
     }
 
     override fun onStop() {
         SyncRepo.removeListener(onSynced)
+        UpdateChecker.removeListener(onUpdate)
         super.onStop()
     }
 
@@ -175,6 +181,12 @@ class SettingsActivity : AppCompatActivity() {
                 LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
             )
         })
+
+        content.addView(NyxUi.section(this, getString(R.string.settings_about)))
+        content.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            tag = ABOUT_TAG
+        })
     }
 
     private fun addSwitch(label: String): SwitchCompat {
@@ -211,6 +223,71 @@ class SettingsActivity : AppCompatActivity() {
         renderMaster(open, s.master)
         renderDesktop()
         renderApps()
+        renderAbout()
+    }
+
+    /** Version, « Vérifier les mises à jour », « Vérifier maintenant », état. */
+    private fun renderAbout() {
+        val box = content.findViewWithTag<LinearLayout>(ABOUT_TAG) ?: return
+        box.removeAllViews()
+        val pad = NyxUi.dp(this, 16)
+        val note: (String) -> TextView = { text ->
+            TextView(this).apply {
+                this.text = text
+                textSize = 13f
+                setTextColor(NyxUi.color(this@SettingsActivity, R.color.nyx_dim))
+                setPadding(pad, 0, pad, pad / 2)
+            }
+        }
+        box.addView(NyxUi.row(this).apply {
+            addView(
+                NyxUi.twoLines(this@SettingsActivity, getString(R.string.settings_version), UpdateChecker.currentVersion(this@SettingsActivity)),
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+            )
+        })
+        if (!UpdateChecker.enabled()) {
+            box.addView(note(getString(R.string.settings_update_disabled)))
+            return
+        }
+        box.addView(
+            SwitchCompat(this).apply {
+                text = getString(R.string.settings_update_auto)
+                textSize = 15f
+                setTextColor(NyxUi.color(this@SettingsActivity, R.color.nyx_text))
+                setPadding(pad, pad / 2, pad, 0)
+                isChecked = UpdateChecker.autoCheck(this@SettingsActivity)
+                setOnCheckedChangeListener { _, checked -> UpdateChecker.setAutoCheck(this@SettingsActivity, checked) }
+            },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+        )
+        box.addView(note(getString(R.string.settings_update_auto_desc)))
+        val status = when (val s = UpdateChecker.state) {
+            is UpdateChecker.State.Checking -> getString(R.string.settings_update_checking)
+            is UpdateChecker.State.Available -> getString(R.string.update_available, s.release.version)
+            is UpdateChecker.State.Downloading -> getString(R.string.update_downloading, s.release.version, s.percent)
+            is UpdateChecker.State.Installing -> getString(R.string.update_installing, s.release.version)
+            is UpdateChecker.State.Failed -> getString(R.string.settings_update_failed, s.message)
+            is UpdateChecker.State.Idle -> {
+                val last = UpdateChecker.lastCheck(this)
+                if (last <= 0L) {
+                    getString(R.string.settings_update_never)
+                } else {
+                    val format = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT)
+                    getString(R.string.settings_update_last, format.format(java.util.Date(last)))
+                }
+            }
+        }
+        box.addView(note(status))
+        val action = when (UpdateChecker.state) {
+            is UpdateChecker.State.Available, is UpdateChecker.State.Failed ->
+                NyxUi.textButton(this, getString(R.string.update_install)) { UpdateChecker.startUpdate(this) }
+            is UpdateChecker.State.Idle ->
+                NyxUi.textButton(this, getString(R.string.settings_update_now)) {
+                    UpdateChecker.checkNow(this, manual = true)
+                }
+            else -> null
+        }
+        if (action != null) box.addView(action.apply { gravity = Gravity.START })
     }
 
     /** Explication du défaut + oubli des choix retenus par site. */
@@ -357,6 +434,7 @@ class SettingsActivity : AppCompatActivity() {
         const val MASTER_TAG = "master"
         const val DESKTOP_TAG = "desktop"
         const val APPS_TAG = "webapps"
+        const val ABOUT_TAG = "about"
         val ENGINES = listOf("ddg" to "DuckDuckGo", "brave" to "Brave Search", "ecosia" to "Ecosia")
     }
 }

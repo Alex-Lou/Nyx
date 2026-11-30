@@ -9,6 +9,8 @@ on:
       - "crates/nyx-core/**"
       - "crates/nyx-ffi/**"
       - "crates/vault/**"
+      - "crates/nyx-update/**"
+      - "assets/update-pubkey.txt"
       - "assets/newtab.html"
       - "assets/password_capture.js"
       - "assets/filterlists/**"

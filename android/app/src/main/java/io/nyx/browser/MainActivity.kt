@@ -625,6 +625,8 @@ class MainActivity : AppCompatActivity() {
         SyncRepo.autoSync(this)
         // Icône d'appli web tout juste ajoutée → on ouvre l'appli.
         WebAppInstaller.onHostResumed(this)
+        // Mises à jour intégrées : au plus une vérification par 24 h.
+        UpdateChecker.onResume(this, root)
     }
 
     override fun onPause() {

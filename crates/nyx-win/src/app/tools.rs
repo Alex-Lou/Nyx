@@ -19,7 +19,7 @@ impl App {
         }
         let tab = self.tabs.active();
         let url = tab.map_or("", |t| t.url.as_str());
-        Some(menu::view(url, tab.map_or(1.0, |t| webview2::zoom_factor(&t.view))))
+        Some(menu::view(url, tab.map_or(1.0, |t| webview2::zoom_factor(&t.view)), self.updater.menu_label()))
     }
 
     /// Ouvre / ferme le menu. Jamais par-dessus un panneau ni coffre fermé.
@@ -56,6 +56,9 @@ impl App {
         if !item.keeps_open() {
             self.set_menu(false);
         }
+        if item == MenuCmd::Update {
+            return self.on_update_menu();
+        }
         let Some(tab) = self.tabs.active() else { return };
         let (id, inspect) = (tab.id, menu::can_inspect(&tab.url));
         match item {
@@ -79,7 +82,7 @@ impl App {
                 let _ = tab.view.load_url(nav::SETTINGS_URL);
                 let _ = tab.view.focus();
             }
-            MenuCmd::ViewSource | MenuCmd::Console => {}
+            MenuCmd::ViewSource | MenuCmd::Console | MenuCmd::Update => {}
         }
     }
 

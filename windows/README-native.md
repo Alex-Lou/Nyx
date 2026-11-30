@@ -195,6 +195,20 @@ des clients » (Wi-Fi invité) empêchent les appareils de se voir.
   - **Zoom − / 100 % / +** (paliers de Chromium, Ctrl+molette toujours
     disponible) et **Paramètres**.
 
+## Mises à jour intégrées
+
+Après déverrouillage du coffre, au plus une fois par 24 h (Paramètres ›
+**À propos** › « Vérifier les mises à jour », actif par défaut), Nyx lit
+`latest.json` sur la page de téléchargement et vérifie sa **signature
+Ed25519** avec la clé publique compilée (`assets/update-pubkey.txt`).
+Nouvelle version → bandeau « Nyx vX est disponible — Mettre à jour / Plus
+tard » (aussi dans le menu ⋮). Le fichier est téléchargé dans
+`%LOCALAPPDATA%\Nyx\update\`, son SHA-256 vérifié, puis « Redémarrer pour
+mettre à jour » remplace l'exe (l'ancien devient `Nyx.old.exe`, effacé au
+lancement suivant). Dossier non modifiable (Program Files) → explication +
+page de téléchargement. Sans clé compilée : désactivé, aucun appel réseau.
+Modèle de menace, création et rotation de la clé : `docs/updates.md`.
+
 ## Hors périmètre (pour l'instant)
 
 - Mots de passe Chrome (chiffrés DPAPI) : non importés ; passer par

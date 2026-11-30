@@ -61,12 +61,16 @@ pub enum Action {
     /// vide le tampon de Nyx pour cet onglet, puis réaffiche la console.
     /// Décidé ici (page propre à Windows), même règle : émetteur interne.
     ClearConsole(TabId, Filter),
+    /// Mises à jour (`nyx://update/check|install|auto?on=0|1`, section
+    /// « À propos » des Paramètres). Même règle : émetteur interne.
+    Update(crate::update::UpdateOp),
 }
 
 /// Visualiseurs en lecture seule propres à la coquille Windows.
 pub const SOURCE_PATH: &str = "source";
 pub const CONSOLE_PATH: &str = "console";
 const CONSOLE_CLEAR_PATH: &str = "console/clear";
+const UPDATE_PREFIX: &str = "update/";
 
 /// Valeur du paramètre `key` d'une query (`a=1&b=2`), sans décodage : les
 /// paramètres attendus ici sont numériques ou des identifiants ASCII.
@@ -106,6 +110,13 @@ fn local_decide(target: &str, current: &str) -> Option<Nav> {
             }
             let filter = Filter::parse(query_param(query, "level").unwrap_or(""));
             Some(tab_param(query).map_or(Nav::Deny, |tab| Nav::Action(Action::ClearConsole(tab, filter))))
+        }
+        p if p.starts_with(UPDATE_PREFIX) => {
+            if !is_internal(current) {
+                nyx_core::sec_log::emit(nyx_core::sec_log::Level::Block, "nyx://update from remote page");
+                return Some(Nav::Deny);
+            }
+            Some(crate::update::UpdateOp::parse(p, query).map_or(Nav::Deny, |op| Nav::Action(Action::Update(op))))
         }
         _ => None,
     }
@@ -392,6 +403,29 @@ mod tests {
         // Le reste est inchangé.
         assert_eq!(decide_main("https://a.org/", HISTORY_URL, "https://evil.example/", &g()), Nav::Allow);
         assert_eq!(decide_main("nyx://settings", "", "", &g()), Nav::Redirect(SETTINGS_URL));
+    }
+
+    #[test]
+    fn update_actions_are_internal_only() {
+        use crate::update::UpdateOp;
+        let remote = "https://evil.example/";
+        assert_eq!(internal_action("nyx://update/check", SETTINGS_URL, &g()), Some(Action::Update(UpdateOp::Check)));
+        assert_eq!(
+            internal_action("nyx://update/auto?on=0", SETTINGS_URL, &g()),
+            Some(Action::Update(UpdateOp::Auto(false)))
+        );
+        assert_eq!(
+            decide_main("https://nyx.localhost/update/install", SETTINGS_URL, SETTINGS_URL, &g()),
+            Nav::Action(Action::Update(UpdateOp::Install))
+        );
+        for op in ["update/check", "update/install", "update/auto?on=1"] {
+            assert_eq!(internal_action(&format!("nyx://{op}"), remote, &g()), None, "{op}");
+            assert_eq!(decide(&format!("{INTERNAL_ORIGIN}{op}"), remote, &g()), Nav::Deny, "{op}");
+            assert_eq!(decide(&format!("{INTERNAL_ORIGIN}{op}"), "", &g()), Nav::Deny, "{op}");
+            assert_eq!(decide_main(&format!("{INTERNAL_ORIGIN}{op}"), SETTINGS_URL, remote, &g()), Nav::Deny, "{op}");
+        }
+        assert_eq!(decide("https://nyx.localhost/update/run", SETTINGS_URL, &g()), Nav::Deny);
+        assert_eq!(internal_action("nyx://update/auto?on=x", SETTINGS_URL, &g()), None);
     }
 
     #[test]

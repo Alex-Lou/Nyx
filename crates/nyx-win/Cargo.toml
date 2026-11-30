@@ -21,6 +21,9 @@ nyx-sync   = { path = "../nyx-sync" }
 # QR de l'offre d'appairage, rendu localement en SVG (aucun réseau, aucun
 # CDN). Pur Rust, sans dépendance avec ces features. Version épinglée.
 qrcode     = { version = "=0.15.0", default-features = false, features = ["std", "svg"] }
+# Mises à jour intégrées : vérification du manifeste signé (Ed25519),
+# anti-retour arrière, SHA-256 (pur, testé partout).
+nyx-update = { path = "../nyx-update" }
 anyhow     = { workspace = true }
 chrono     = { workspace = true }
 serde      = { workspace = true }
@@ -45,6 +48,12 @@ windows      = { version = "0.62", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 image        = { version = "0.25", default-features = false, features = ["png"] }
+# Mises à jour intégrées (module `app::update`, thread dédié) : client HTTP
+# bloquant, petit et maintenu, TLS rustls (pur Rust hors primitives `ring`,
+# racines Mozilla `webpki-roots` embarquées : aucun OpenSSL/schannel). Sans
+# gzip, cookies ni JSON. TLS n'est qu'une défense en profondeur : la
+# confiance vient de la signature Ed25519 du manifeste (crate nyx-update).
+ureq         = { version = "=3.5.2", default-features = false, features = ["rustls"] }
 
 # Tests seulement : empreinte CSP du script « Copier » du visualiseur de
 # source (`source::SOURCE_CSP`), recalculée et comparée. Déjà dans l'arbre.

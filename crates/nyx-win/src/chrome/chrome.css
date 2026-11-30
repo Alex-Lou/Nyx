@@ -257,6 +257,26 @@ html, body {
 #prompt[hidden] { display: none; }
 #prompt-text { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 
+/* ── Bandeau de mise à jour (hauteur = chrome::BANNER_HEIGHT) ──────── */
+
+#update {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 40px;
+    padding: 0 12px;
+    background: color-mix(in srgb, var(--nyx-aurora) 8%, var(--nyx-surface));
+    border-bottom: 1px solid var(--nyx-border);
+    color: var(--nyx-star);
+}
+
+#update[hidden] { display: none; }
+#update-text { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#update-text.error { color: var(--nyx-twilight); }
+#update-bar { width: 140px; height: 4px; border-radius: 2px; background: var(--nyx-border); overflow: hidden; }
+#update-bar[hidden] { display: none; }
+#update-fill { height: 100%; width: 0; background: var(--nyx-aurora); transition: width .2s ease; }
+
 .pill {
     height: 28px;
     padding: 0 14px;

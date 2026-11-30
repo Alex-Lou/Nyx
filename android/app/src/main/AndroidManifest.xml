@@ -8,6 +8,10 @@
          découverte seulement). Aucune n'est « dangereuse ». -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <!-- Mises à jour intégrées (UpdateChecker) : session PackageInstaller.
+         Android demande toujours la confirmation de l'utilisateur, et
+         l'autorisation « Installer des applis inconnues » pour Nyx. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- Téléchargements vers Download/ : inutile à partir d'Android 10 (API 29). -->
     <uses-permission
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
@@ -94,6 +98,12 @@
             android:taskAffinity="io.nyx.browser.webapp"
             android:theme="@style/Theme.Nyx"
             android:windowSoftInputMode="adjustResize" />
+
+        <!-- Statut des installations de mise à jour (PendingIntent explicite
+             de Nyx). Jamais exporté. -->
+        <receiver
+            android:name=".UpdateReceiver"
+            android:exported="false" />
 
         <!-- Scanner QR (zxing-android-embedded) : portrait autorisé (la
              bibliothèque impose le paysage par défaut). -->

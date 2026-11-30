@@ -171,6 +171,9 @@ input:checked + .chip {
             <button type="button" class="preset" data-action="nyx://import/capsule">Importer la capsule</button>
         </div>
     </section>
+
+    <!-- À propos : version, mises à jour intégrées (actions nyx://update/…). -->
+    {{ABOUT}}
 </div>
 
 <script>
@@ -198,6 +201,9 @@ input:checked + .chip {
     form.querySelectorAll('input').forEach((el) => el.addEventListener('change', save));
     document.querySelectorAll('[data-action]').forEach((btn) =>
         btn.addEventListener('click', () => nyxAction(btn.dataset.action)));
+    // Interrupteurs hors formulaire : action + « 1 » / « 0 ».
+    document.querySelectorAll('[data-toggle]').forEach((el) =>
+        el.addEventListener('change', () => nyxAction(el.dataset.toggle + (el.checked ? '1' : '0'))));
 
     // Appareils liés : renommer cet appareil (Nyx revalide et tronque).
     const devname = document.getElementById('devname');

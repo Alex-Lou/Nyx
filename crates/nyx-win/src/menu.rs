@@ -34,6 +34,8 @@ pub enum MenuCmd {
     ZoomReset,
     ZoomIn,
     Settings,
+    /// Mise à jour disponible (entrée présente seulement dans ce cas).
+    Update,
 }
 
 impl MenuCmd {
@@ -48,7 +50,7 @@ impl MenuCmd {
 #[serde(rename_all = "camelCase")]
 pub struct MenuEntry {
     pub cmd: MenuCmd,
-    pub label: &'static str,
+    pub label: std::borrow::Cow<'static, str>,
     pub enabled: bool,
 }
 
@@ -73,12 +75,17 @@ pub fn can_inspect(url: &str) -> bool {
     (lower.starts_with("https://") || lower.starts_with("http://")) && !nav::is_internal(url)
 }
 
-/// Construit le menu pour l'onglet actif (`url` vide = aucun onglet).
-pub fn view(url: &str, zoom: f64) -> MenuView {
+/// Construit le menu pour l'onglet actif (`url` vide = aucun onglet) ;
+/// `update` : libellé de l'entrée « Mettre à jour Nyx (vX) », si disponible.
+pub fn view(url: &str, zoom: f64, update: Option<String>) -> MenuView {
     let percent = zoom_percent(zoom);
     let inspect = can_inspect(url);
     let tab = !url.is_empty();
-    let entry = |cmd, label, enabled| MenuEntry { cmd, label, enabled };
+    let entry = |cmd, label: &'static str, enabled| MenuEntry { cmd, label: label.into(), enabled };
+    let mut footer = vec![entry(MenuCmd::Settings, "Paramètres", true)];
+    if let Some(label) = update {
+        footer.push(MenuEntry { cmd: MenuCmd::Update, label: label.into(), enabled: true });
+    }
     MenuView {
         items: vec![
             entry(MenuCmd::ViewSource, "Voir le code source", inspect),
@@ -90,7 +97,7 @@ pub fn view(url: &str, zoom: f64) -> MenuView {
             entry(MenuCmd::ZoomIn, "+", tab && percent < ZOOM_STEPS[ZOOM_STEPS.len() - 1]),
         ],
         zoom_percent: percent,
-        footer: vec![entry(MenuCmd::Settings, "Paramètres", true)],
+        footer,
     }
 }
 
@@ -135,19 +142,23 @@ mod tests {
 
     #[test]
     fn entries_follow_the_page() {
-        let web = view("https://example.com/a", 1.0);
+        let web = view("https://example.com/a", 1.0, None);
         assert!(web.items.iter().all(|e| e.enabled));
         assert_eq!(web.items[0].label, "Voir le code source");
         assert_eq!(web.items[1].label, "Console (lecture seule)");
-        assert_eq!(web.footer, vec![MenuEntry { cmd: MenuCmd::Settings, label: "Paramètres", enabled: true }]);
+        assert_eq!(web.footer, vec![MenuEntry { cmd: MenuCmd::Settings, label: "Paramètres".into(), enabled: true }]);
+        let upd = view("https://example.com/a", 1.0, Some("Mettre à jour Nyx (v0.4.0)".into()));
+        assert_eq!(upd.footer.len(), 2);
+        assert_eq!((upd.footer[1].cmd, upd.footer[1].label.as_ref()), (MenuCmd::Update, "Mettre à jour Nyx (v0.4.0)"));
+        assert_eq!(height(&upd), height(&web) + ITEM_HEIGHT);
         // 100 % : seul le bouton « 100 % » est inactif.
         assert_eq!(web.zoom.iter().map(|e| e.enabled).collect::<Vec<_>>(), [true, false, true]);
         assert_eq!(web.zoom_percent, 100);
 
         for url in [nav::NEWTAB_URL, nav::SETTINGS_URL, "about:blank", "file:///C:/x.html", "data:text/html,x"] {
-            assert!(view(url, 1.0).items.iter().all(|e| !e.enabled), "{url}");
+            assert!(view(url, 1.0, None).items.iter().all(|e| !e.enabled), "{url}");
         }
-        let none = view("", 1.0);
+        let none = view("", 1.0, None);
         assert!(none.zoom.iter().all(|e| !e.enabled));
         assert!(none.footer[0].enabled, "Paramètres toujours accessible");
         assert!(can_inspect("HTTP://LAN.local/"));
@@ -156,9 +167,9 @@ mod tests {
 
     #[test]
     fn zoom_bounds_disable_buttons() {
-        let min = view("https://a.b/", 0.25);
+        let min = view("https://a.b/", 0.25, None);
         assert_eq!(min.zoom.iter().map(|e| e.enabled).collect::<Vec<_>>(), [false, true, true]);
-        let max = view("https://a.b/", 5.0);
+        let max = view("https://a.b/", 5.0, None);
         assert_eq!(max.zoom.iter().map(|e| e.enabled).collect::<Vec<_>>(), [true, true, false]);
     }
 
@@ -182,7 +193,7 @@ mod tests {
 
     #[test]
     fn geometry_matches_css() {
-        let v = view("https://a.b/", 1.0);
+        let v = view("https://a.b/", 1.0, None);
         assert_eq!(height(&v), 12.0 + 4.0 * 32.0 + 9.0);
         assert_eq!(rect(&v, 1000.0, 80.0), (1000.0 - 248.0 - 8.0, 80.0, 248.0, height(&v)));
         assert_eq!(rect(&v, 100.0, 80.0).0, 0.0, "fenêtre étroite");
@@ -196,7 +207,7 @@ mod tests {
     fn parses_and_serializes() {
         assert_eq!(serde_json::from_str::<MenuCmd>(r#""viewSource""#).ok(), Some(MenuCmd::ViewSource));
         assert!(serde_json::from_str::<MenuCmd>(r#""installApp""#).is_err());
-        let js = crate::ipc::js_literal(&view("https://a.b/", 1.0));
+        let js = crate::ipc::js_literal(&view("https://a.b/", 1.0, None));
         assert!(js.contains(r#""zoomPercent":100"#) && js.contains(r#""cmd":"zoomIn""#), "{js}");
     }
 }
