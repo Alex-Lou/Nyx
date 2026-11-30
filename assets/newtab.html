@@ -1529,144 +1529,157 @@ void main(){
         if (!cv) return { init() {}, start() {}, stop() {}, kick() {}, dispose() {} };
         const ctx = cv.getContext('2d');
 
+        // ── Budget perf (téléphone) ─────────────────────────────────────────
+        // · Zéro allocation par image : pas de Path2D, de dégradé ni de chaîne
+        //   de couleur créés dans la boucle (tout est pré-calculé au resize).
+        // · Densité de pixels plafonnée à 1.5 (les traits néon restent nets).
+        // · 60 i/s pendant la pousse et les interactions, 30 i/s au repos.
+        // · Arrêt complet onglet caché / thème quitté (listeners retirés).
         const TAU = Math.PI * 2;
+        const DPR_MAX = 1.5, IDLE_FRAME_MS = 33, GROW_END_S = 11;
         const PETAL = [255, 79, 163], PETAL_CORE = [255, 214, 234];
         const STEM = [56, 242, 192], FLY = [255, 233, 168];
         const rgba = (c, a) => 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',' + a + ')';
+        const light = c => [Math.min(255, c[0] + 90), Math.min(255, c[1] + 90), Math.min(255, c[2] + 90)];
+        // Styles néon pré-calculés : halo / lueur / cœur ; l'intensité passe
+        // par globalAlpha (aucune chaîne construite par image).
+        const neonStyle = c => ({ halo: rgba(c, 0.07), glow: rgba(c, 0.28), core: rgba(light(c), 0.95) });
+        const S_PETAL = neonStyle(PETAL), S_STEM = neonStyle(STEM), S_CORE = neonStyle(PETAL_CORE);
+        const LEAF_FILL = rgba(STEM, 0.06);
         const clamp01 = v => (v < 0 ? 0 : v > 1 ? 1 : v);
         const ease = t => { t = clamp01(t); return t * t * (3 - 2 * t); };
         const easeOut = t => { t = clamp01(t); return 1 - Math.pow(1 - t, 3); };
-        // Fenêtre de temps (s) → 0..1 lissé.
         const span = (t, a, b) => ease((t - a) / (b - a));
 
         let W = 0, H = 0, dpr = 1, raf = 0, running = false, inited = false, listening = false;
-        let t0 = 0, last = 0, mxp = -1e4, myp = -1e4, shiver = 0;
-        let L = null;            // géométrie (resize)
-        let flies = [], sprite = null, bg = null;
+        let t0 = 0, last = 0, lastDraw = 0, mxp = -1e4, myp = -1e4, shiver = 0;
+        let L = null;                                   // géométrie (resize)
+        let flies = [], flySprite = null, haloSprite = null, bg = null, petalFill = null;
         let onResize = null, onMove = null, onLeave = null, onDown = null;
+        const pt = { x: 0, y: 0 }, pt2 = { x: 0, y: 0 };  // tampons réutilisés
 
-        function buildSprite() {
-            const S = 64, c = document.createElement('canvas');
-            c.width = c.height = S;
+        function radialSprite(size, stops) {
+            const c = document.createElement('canvas');
+            c.width = c.height = size;
             const g = c.getContext('2d');
-            const gr = g.createRadialGradient(S / 2, S / 2, 0, S / 2, S / 2, S / 2);
-            gr.addColorStop(0, 'rgba(255,250,232,1)');
-            gr.addColorStop(0.08, 'rgba(255,244,210,0.95)');
-            gr.addColorStop(0.22, rgba(FLY, 0.32));
-            gr.addColorStop(0.55, rgba(FLY, 0.06));
-            gr.addColorStop(1, rgba(FLY, 0));
-            g.fillStyle = gr; g.fillRect(0, 0, S, S);
+            const gr = g.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+            for (const [o, col] of stops) gr.addColorStop(o, col);
+            g.fillStyle = gr; g.fillRect(0, 0, size, size);
             return c;
         }
 
-        // Mise en page : à droite sur grand écran (le centre reste au logo et à
-        // la recherche), centrée en bas sur téléphone.
+        // À droite sur grand écran (centre réservé au logo et à la recherche),
+        // centrée sous la recherche sur téléphone.
         function layout() {
             const wide = W >= 900;
-            const u = Math.min(W, H) * (wide ? 0.0105 : 0.0095);   // unité de taille
+            const u = Math.min(W, H) * (wide ? 0.0105 : 0.0095);
             const fx = wide ? W * 0.78 : W * 0.5;
             const fy = wide ? H * 0.40 : H * 0.70;
-            L = { u, fx, fy, bx: fx - u * 6, by: H + u * 2, wide };
+            L = { u, fx, fy, bx: fx - u * 6, by: H + u * 2 };
         }
 
         function resize() {
-            dpr = Math.min(window.devicePixelRatio || 1, 2);
+            dpr = Math.min(window.devicePixelRatio || 1, DPR_MAX);
             W = innerWidth; H = innerHeight;
             cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
             ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
             layout();
             bg = ctx.createLinearGradient(0, 0, 0, H);
             bg.addColorStop(0, '#07060d'); bg.addColorStop(1, '#05070b');
+            // Dégradé de remplissage commun à tous les pétales (même centre).
+            petalFill = ctx.createRadialGradient(L.fx, L.fy, 0, L.fx, L.fy, L.u * 10);
+            petalFill.addColorStop(0, rgba(PETAL_CORE, 0.16));
+            petalFill.addColorStop(1, rgba(PETAL, 0.05));
         }
 
         function seedFlies() {
             const n = Math.round(Math.min(38, Math.max(16, W * H / 34000)));
-            flies = Array.from({ length: n }, () => newFly(true));
+            flies = new Array(n);
+            for (let i = 0; i < n; i++) flies[i] = resetFly({}, true);
         }
-        function newFly(anywhere) {
+        // Réinitialise une luciole EN PLACE (pas de nouvel objet par cycle).
+        function resetFly(f, anywhere) {
             const near = !anywhere && Math.random() < 0.7;
-            return {
-                x: near ? L.fx + (Math.random() - 0.5) * L.u * 30 : Math.random() * W,
-                y: near ? L.fy + (Math.random() - 0.3) * L.u * 30 : Math.random() * H,
-                vx: (Math.random() - 0.5) * 0.15, vy: -0.05 - Math.random() * 0.12,
-                ph: Math.random() * TAU, sp: 0.6 + Math.random() * 1.4,
-                r: 0.55 + Math.random() * 0.9, life: 0, max: 9 + Math.random() * 14,
-            };
+            f.x = near ? L.fx + (Math.random() - 0.5) * L.u * 30 : Math.random() * W;
+            f.y = near ? L.fy + (Math.random() - 0.3) * L.u * 30 : Math.random() * H;
+            f.vx = (Math.random() - 0.5) * 0.15; f.vy = -0.05 - Math.random() * 0.12;
+            f.ph = Math.random() * TAU; f.sp = 0.6 + Math.random() * 1.4;
+            f.r = 0.55 + Math.random() * 0.9; f.life = 0; f.max = 9 + Math.random() * 14;
+            return f;
         }
 
-        // Trait néon : halo large, lueur, cœur clair.
-        function neon(path, col, w, a) {
-            ctx.strokeStyle = rgba(col, 0.07 * a); ctx.lineWidth = w * 6; ctx.stroke(path);
-            ctx.strokeStyle = rgba(col, 0.28 * a); ctx.lineWidth = w * 2.4; ctx.stroke(path);
-            ctx.strokeStyle = rgba([Math.min(255, col[0] + 90), Math.min(255, col[1] + 90), Math.min(255, col[2] + 90)], 0.95 * a);
-            ctx.lineWidth = w; ctx.stroke(path);
+        // Trace le chemin courant en néon : halo large, lueur, cœur clair.
+        function neon(st, w, a) {
+            if (a <= 0.003) return;
+            ctx.globalAlpha = a;
+            ctx.strokeStyle = st.halo; ctx.lineWidth = w * 6; ctx.stroke();
+            ctx.strokeStyle = st.glow; ctx.lineWidth = w * 2.4; ctx.stroke();
+            ctx.strokeStyle = st.core; ctx.lineWidth = w; ctx.stroke();
+            ctx.globalAlpha = 1;
         }
 
-        // Point sur la tige (Bézier cubique, ondulée par le vent).
-        function stemPoint(s, sway) {
+        // Point de la tige (Bézier cubique ondulée) écrit dans `out`.
+        function stemPoint(s, sway, out) {
             const { bx, by, fx, fy, u } = L;
             const ex = fx, ey = fy + u * 2.2;
             const c1x = bx + u * 9 + sway * 0.4, c1y = by - (by - ey) * 0.35;
             const c2x = ex - u * 7 + sway, c2y = by - (by - ey) * 0.75;
-            const m = 1 - s;
-            return [
-                m * m * m * bx + 3 * m * m * s * c1x + 3 * m * s * s * c2x + s * s * s * ex,
-                m * m * m * by + 3 * m * m * s * c1y + 3 * m * s * s * c2y + s * s * s * ey,
-            ];
+            const m = 1 - s, a = m * m * m, b = 3 * m * m * s, c = 3 * m * s * s, d = s * s * s;
+            out.x = a * bx + b * c1x + c * c2x + d * ex;
+            out.y = a * by + b * c1y + c * c2y + d * ey;
+            return out;
         }
 
         function drawStem(grow, sway) {
             if (grow <= 0) return;
-            const p = new Path2D(), N = 64;
+            const N = 56;
+            ctx.beginPath();
             for (let i = 0; i <= N; i++) {
-                const q = stemPoint((i / N) * grow, sway);
-                i ? p.lineTo(q[0], q[1]) : p.moveTo(q[0], q[1]);
+                stemPoint((i / N) * grow, sway, pt);
+                i ? ctx.lineTo(pt.x, pt.y) : ctx.moveTo(pt.x, pt.y);
             }
-            neon(p, STEM, 1.3, 1);
+            neon(S_STEM, 1.3, 1);
         }
 
-        // Feuille en amande, attachée à la tige à `s`, côté `side`.
+        // Feuille en amande attachée à la tige en `s`, côté `side`.
         function drawLeaf(s, side, open, sway) {
             if (open <= 0) return;
-            const [x, y] = stemPoint(s, sway), [x2, y2] = stemPoint(s + 0.02, sway);
-            const ang = Math.atan2(y2 - y, x2 - x) + side * (0.9 + 0.25 * open);
+            stemPoint(s, sway, pt); stemPoint(s + 0.02, sway, pt2);
+            const x = pt.x, y = pt.y;
+            const ang = Math.atan2(pt2.y - y, pt2.x - x) + side * (0.9 + 0.25 * open);
             const len = L.u * 7 * easeOut(open), wid = len * 0.32;
             const ca = Math.cos(ang), sa = Math.sin(ang);
-            const P = (a, b) => [x + a * ca - b * sa, y + a * sa + b * ca];
-            const tip = P(len, 0), l1 = P(len * 0.45, wid), l2 = P(len * 0.45, -wid);
-            const p = new Path2D();
-            p.moveTo(x, y);
-            p.quadraticCurveTo(l1[0], l1[1], tip[0], tip[1]);
-            p.quadraticCurveTo(l2[0], l2[1], x, y);
-            ctx.fillStyle = rgba(STEM, 0.06 * open); ctx.fill(p);
-            neon(p, STEM, 1, open);
-            const vein = new Path2D(); vein.moveTo(x, y); vein.lineTo(tip[0], tip[1]);
-            neon(vein, STEM, 0.5, 0.6 * open);
+            const tx = x + len * ca, ty = y + len * sa;
+            const ax = len * 0.45 * ca, ay = len * 0.45 * sa, wx = -wid * sa, wy = wid * ca;
+            ctx.beginPath();
+            ctx.moveTo(x, y);
+            ctx.quadraticCurveTo(x + ax + wx, y + ay + wy, tx, ty);
+            ctx.quadraticCurveTo(x + ax - wx, y + ay - wy, x, y);
+            ctx.globalAlpha = open; ctx.fillStyle = LEAF_FILL; ctx.fill(); ctx.globalAlpha = 1;
+            neon(S_STEM, 1, open);
+            ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(tx, ty);
+            neon(S_STEM, 0.5, 0.6 * open);
         }
 
-        // Un pétale : base au cœur, s'ouvre de « vers le haut » (bourgeon)
-        // à son angle final (fleur), longueur et largeur croissantes.
-        function petal(cx, cy, angle, len, wid, alpha, fill) {
-            const ca = Math.cos(angle), sa = Math.sin(angle);
-            const P = (a, b) => [cx + a * ca - b * sa, cy + a * sa + b * ca];
-            const a1 = P(len * 0.15, wid * 1.25), a2 = P(len * 1.12, wid * 1.05);
-            const b1 = P(len * 1.12, -wid * 1.05), b2 = P(len * 0.15, -wid * 1.25);
-            const tip = P(len, 0), notch = P(len * 0.88, 0);
-            const p = new Path2D();
-            p.moveTo(cx, cy);
-            p.bezierCurveTo(a1[0], a1[1], a2[0], a2[1], tip[0], tip[1]);
-            p.quadraticCurveTo(notch[0], notch[1], tip[0], tip[1]);
-            p.bezierCurveTo(b1[0], b1[1], b2[0], b2[1], cx, cy);
-            if (fill > 0) {
-                const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, len);
-                g.addColorStop(0, rgba(PETAL_CORE, 0.16 * fill));
-                g.addColorStop(1, rgba(PETAL, 0.05 * fill));
-                ctx.fillStyle = g; ctx.fill(p);
+        // Pétale : base au cœur, bord arrondi (cupule), légère encoche au bout.
+        function petal(cx, cy, ang, len, wid, alpha, fill) {
+            const ca = Math.cos(ang), sa = Math.sin(ang);
+            // Repère local (a le long du pétale, b en travers) → écran.
+            const X = (a, b) => cx + a * ca - b * sa, Y = (a, b) => cy + a * sa + b * ca;
+            ctx.beginPath();
+            ctx.moveTo(cx, cy);
+            ctx.bezierCurveTo(X(len * 0.15, wid * 1.25), Y(len * 0.15, wid * 1.25),
+                X(len * 1.12, wid * 1.05), Y(len * 1.12, wid * 1.05), X(len, 0), Y(len, 0));
+            ctx.quadraticCurveTo(X(len * 0.88, 0), Y(len * 0.88, 0), X(len, 0), Y(len, 0));
+            ctx.bezierCurveTo(X(len * 1.12, -wid * 1.05), Y(len * 1.12, -wid * 1.05),
+                X(len * 0.15, -wid * 1.25), Y(len * 0.15, -wid * 1.25), cx, cy);
+            if (fill > 0.003) {
+                ctx.globalAlpha = fill; ctx.fillStyle = petalFill; ctx.fill(); ctx.globalAlpha = 1;
             }
-            neon(p, PETAL, 1.1, alpha);
+            neon(S_PETAL, 1.1, alpha);
         }
 
-        // Rose : 3 couronnes (5 + 5 + 3 pétales) + spirale du cœur.
+        // Rose : 4 couronnes de pétales larges qui se chevauchent + cœur en spirale.
         const LAYERS = [
             { n: 5, len: 9.8, wid: 5.4, rot: 0, delay: 0.3 },
             { n: 5, len: 7.6, wid: 4.4, rot: Math.PI / 5, delay: 0.18 },
@@ -1675,76 +1688,73 @@ void main(){
         ];
         function drawBloom(bud, open, breath, now) {
             if (bud <= 0) return;
-            const { fx, fy, u } = L;
-            const UP = -Math.PI / 2;
-            for (const ly of LAYERS) {
-                const o = easeOut((open - ly.delay) / (1 - ly.delay));
+            const { fx, fy, u } = L, UP = -Math.PI / 2;
+            for (let l = 0; l < LAYERS.length; l++) {
+                const ly = LAYERS[l], o = easeOut((open - ly.delay) / (1 - ly.delay));
                 for (let i = 0; i < ly.n; i++) {
                     const fin = ly.rot + (i * TAU) / ly.n - Math.PI / 2;
-                    // Bourgeon : pétales serrés vers le haut, éventail de ±0.35 rad.
-                    const budAng = UP + (i - (ly.n - 1) / 2) * (0.7 / ly.n);
-                    let ang = budAng + (fin - budAng) * o;
-                    ang += Math.sin(now * 0.0007 + i + ly.n) * 0.02 * o + shiver * Math.sin(now * 0.02 + i) * 0.05;
+                    const budAng = UP + (i - (ly.n - 1) / 2) * (0.7 / ly.n);   // bourgeon serré
+                    const ang = budAng + (fin - budAng) * o
+                        + Math.sin(now * 0.0007 + i + ly.n) * 0.02 * o
+                        + (shiver > 0.01 ? shiver * Math.sin(now * 0.02 + i) * 0.05 : 0);
                     const len = u * ly.len * (0.42 + 0.58 * o) * bud * (1 + breath * 0.03);
                     const wid = u * ly.wid * (0.55 + 0.45 * o) * bud;
                     petal(fx, fy, ang, len, wid, bud, o);
                 }
             }
-            // Cœur en spirale, qui se déroule avec l'éclosion.
             if (open > 0.15) {
-                const sp = new Path2D(), turns = 3 * ease((open - 0.15) / 0.85), R = u * 1.9;
-                for (let k = 0; k <= 48; k++) {
-                    const a = (k / 48) * turns * TAU, r = R * (k / 48);
-                    const x = fx + Math.cos(a + now * 0.0003) * r, y = fy + Math.sin(a + now * 0.0003) * r;
-                    k ? sp.lineTo(x, y) : sp.moveTo(x, y);
+                const k = ease((open - 0.15) / 0.85), turns = 3 * k, R = u * 1.9, rot = now * 0.0003;
+                ctx.beginPath();
+                for (let j = 0; j <= 48; j++) {
+                    const f = j / 48, a = f * turns * TAU + rot, r = R * f;
+                    const x = fx + Math.cos(a) * r, y = fy + Math.sin(a) * r;
+                    j ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
                 }
-                neon(sp, PETAL_CORE, 1, ease((open - 0.15) / 0.85));
+                neon(S_CORE, 1, k);
             }
         }
 
-        // Sépales : trois petites pointes vertes qui tiennent la corolle.
+        // Sépales : trois pointes vertes qui tiennent la corolle.
         function drawSepals(bud, open, sway) {
             if (bud <= 0) return;
-            const { fx, fy, u } = L;
-            const y = fy + u * 2.2;
-            for (const side of [-1, 0, 1]) {
-                const ang = Math.PI / 2 + side * (0.55 + 0.5 * open) + Math.PI; // vers le haut, écartées
+            const { fx, fy, u } = L, y = fy + u * 2.2;
+            for (let side = -1; side <= 1; side++) {
+                const ang = Math.PI * 1.5 + side * (0.55 + 0.5 * open);
                 const len = u * (side ? 4.2 : 3) * bud;
-                const p = new Path2D();
                 const tx = fx + Math.cos(ang) * len + sway * 0.05, ty = y + Math.sin(ang) * len * 0.6;
-                p.moveTo(fx - u * 0.6, y);
-                p.quadraticCurveTo((fx + tx) / 2 + side * u, (y + ty) / 2 + u, tx, ty);
-                p.quadraticCurveTo((fx + tx) / 2, (y + ty) / 2 + u * 1.6, fx + u * 0.6, y);
-                neon(p, STEM, 0.8, 0.8 * bud);
+                ctx.beginPath();
+                ctx.moveTo(fx - u * 0.6, y);
+                ctx.quadraticCurveTo((fx + tx) / 2 + side * u, (y + ty) / 2 + u, tx, ty);
+                ctx.quadraticCurveTo((fx + tx) / 2, (y + ty) / 2 + u * 1.6, fx + u * 0.6, y);
+                neon(S_STEM, 0.8, 0.8 * bud);
             }
         }
 
         function drawFlies(dt, glow) {
-            const k = dt / 16.7, s = L.u * 1.25;
+            const k = dt / 16.7, s = L.u * 1.25, drag = Math.pow(0.985, k);
             for (let i = 0; i < flies.length; i++) {
                 const f = flies[i];
                 f.life += dt / 1000;
-                if (f.life > f.max || f.y < -20 || f.x < -20 || f.x > W + 20) { flies[i] = newFly(false); continue; }
+                if (f.life > f.max || f.y < -20 || f.x < -20 || f.x > W + 20) { resetFly(f, false); continue; }
                 f.ph += 0.02 * f.sp * k;
                 f.vx += Math.sin(f.ph * 0.7) * 0.004 * k;
                 f.vy += Math.cos(f.ph * 0.5) * 0.003 * k;
-                // Attirées doucement par le pointeur.
                 const dx = mxp - f.x, dy = myp - f.y, d2 = dx * dx + dy * dy;
                 if (d2 < 40000 && d2 > 1) { const inv = 0.012 / Math.sqrt(d2); f.vx += dx * inv * k; f.vy += dy * inv * k; }
-                f.vx *= 0.985; f.vy *= 0.985;
+                f.vx *= drag; f.vy *= drag;
                 f.x += f.vx * k; f.y += f.vy * k;
                 const fade = Math.min(1, f.life / 2, (f.max - f.life) / 2);
-                const tw = 0.55 + 0.45 * Math.sin(f.ph * 2.1);
-                ctx.globalAlpha = clamp01(fade * tw * glow);
+                const a = clamp01(fade * (0.55 + 0.45 * Math.sin(f.ph * 2.1)) * glow);
+                if (a < 0.01) continue;
+                ctx.globalAlpha = a;
                 const r = s * f.r;
-                ctx.drawImage(sprite, f.x - r, f.y - r, r * 2, r * 2);
+                ctx.drawImage(flySprite, f.x - r, f.y - r, r * 2, r * 2);
             }
             ctx.globalAlpha = 1;
         }
 
         function render(now, dt) {
             const t = (now - t0) / 1000;
-            // Chronologie (s) : tige, feuilles, bourgeon, éclosion.
             const grow = span(t, 0.2, 3.4);
             const leaf1 = span(t, 1.8, 3.6), leaf2 = span(t, 2.5, 4.3);
             const bud = span(t, 3.0, 5.0), open = span(t, 5.2, 10.5);
@@ -1754,15 +1764,13 @@ void main(){
 
             ctx.globalCompositeOperation = 'source-over';
             ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
-            // Halo rose qui s'épanouit avec la fleur.
-            const haloA = 0.05 + 0.16 * open + 0.03 * breath * open;
+            // Halo rose : sprite pré-rendu, taille et intensité suivent l'éclosion.
             const hr = L.u * (12 + 16 * open);
-            const halo = ctx.createRadialGradient(L.fx, L.fy, 0, L.fx, L.fy, hr);
-            halo.addColorStop(0, rgba(PETAL, haloA)); halo.addColorStop(1, rgba(PETAL, 0));
-            ctx.fillStyle = halo; ctx.fillRect(L.fx - hr, L.fy - hr, hr * 2, hr * 2);
+            ctx.globalAlpha = 0.05 + 0.16 * open + 0.03 * breath * open;
+            ctx.drawImage(haloSprite, L.fx - hr, L.fy - hr, hr * 2, hr * 2);
+            ctx.globalAlpha = 1;
 
             ctx.globalCompositeOperation = 'lighter';
-            ctx.lineCap = 'round'; ctx.lineJoin = 'round';
             drawStem(grow, sway);
             drawLeaf(0.42, 1, leaf1, sway);
             drawLeaf(0.62, -1, leaf2, sway);
@@ -1776,8 +1784,13 @@ void main(){
             raf = 0;
             if (!running) return;
             if (!t0) t0 = now;
-            const dt = Math.min(64, last ? now - last : 16.7); last = now;
-            render(now, dt);
+            // Au repos (rose éclose, rien ne bouge vite) : 30 i/s suffisent.
+            const calm = (now - t0) / 1000 > GROW_END_S && shiver < 0.02;
+            if (!calm || now - lastDraw >= IDLE_FRAME_MS - 1) {
+                const dt = Math.min(64, last ? now - last : 16.7);
+                last = now; lastDraw = now;
+                render(now, dt);
+            }
             if (!document.hidden) raf = requestAnimationFrame(tick);
         }
         function schedule() {
@@ -1788,21 +1801,22 @@ void main(){
         function init() {
             if (inited) return;
             inited = true;
-            sprite = buildSprite();
+            flySprite = radialSprite(64, [[0, 'rgba(255,250,232,1)'], [0.08, 'rgba(255,244,210,0.95)'],
+                [0.22, rgba(FLY, 0.32)], [0.55, rgba(FLY, 0.06)], [1, rgba(FLY, 0)]]);
+            haloSprite = radialSprite(256, [[0, rgba(PETAL, 1)], [1, rgba(PETAL, 0)]]);
+            ctx.lineCap = 'round'; ctx.lineJoin = 'round';
             resize(); seedFlies();
-            onResize = () => { resize(); };
+            onResize = () => { resize(); ctx.lineCap = 'round'; ctx.lineJoin = 'round'; };
             onMove = e => { mxp = e.clientX; myp = e.clientY; };
             onLeave = () => { mxp = myp = -1e4; };
             onDown = e => {
                 const dx = e.clientX - L.fx, dy = e.clientY - L.fy;
-                if (dx * dx + dy * dy < (L.u * 14) * (L.u * 14)) {
-                    shiver = 1;
-                    for (let i = 0; i < 10; i++) {
-                        const f = newFly(false);
-                        f.x = L.fx + (Math.random() - 0.5) * L.u * 6; f.y = L.fy + (Math.random() - 0.5) * L.u * 6;
-                        f.vx = (Math.random() - 0.5) * 0.9; f.vy = -0.4 - Math.random() * 0.6; f.max = 4 + Math.random() * 4;
-                        flies[(Math.random() * flies.length) | 0] = f;
-                    }
+                if (dx * dx + dy * dy >= (L.u * 14) * (L.u * 14)) return;
+                shiver = 1;
+                for (let i = 0; i < 10; i++) {   // envol : on recycle 10 lucioles existantes
+                    const f = resetFly(flies[(Math.random() * flies.length) | 0], false);
+                    f.x = L.fx + (Math.random() - 0.5) * L.u * 6; f.y = L.fy + (Math.random() - 0.5) * L.u * 6;
+                    f.vx = (Math.random() - 0.5) * 0.9; f.vy = -0.4 - Math.random() * 0.6; f.max = 4 + Math.random() * 4;
                 }
             };
         }
@@ -1818,11 +1832,10 @@ void main(){
         function start() {
             init();
             if (running) return;
-            running = true; t0 = 0; last = 0; shiver = 0;
-            if (W !== innerWidth || H !== innerHeight) resize();
-            if (reduce) {
-                // Pas d'animation : la rose déjà éclose, lucioles figées.
-                running = false; const now = performance.now(); t0 = now - 12000; render(now, 0); return;
+            running = true; t0 = 0; last = 0; lastDraw = 0; shiver = 0;
+            onResize();   // ré-alloue la surface libérée par stop()
+            if (reduce) {   // sans animation : rose déjà éclose, une seule image
+                running = false; const now = performance.now(); t0 = now - GROW_END_S * 1000; render(now, 0); return;
             }
             seedFlies();
             listen(true);
@@ -1832,9 +1845,17 @@ void main(){
             running = false;
             if (raf) { cancelAnimationFrame(raf); raf = 0; }
             listen(false);
+            // Thème quitté : la surface plein écran (~10-25 Mo sur téléphone)
+            // est rendue tout de suite au système.
+            cv.width = cv.height = 0;
         }
         function kick() { schedule(); }
-        function dispose() { stop(); inited = false; }
+        // Libère les surfaces (le canvas plein écran est le plus gros poste mémoire).
+        function dispose() {
+            stop(); inited = false;
+            flies = []; flySprite = haloSprite = bg = petalFill = null;
+            cv.width = cv.height = 0;
+        }
         return { init, start, stop, kick, dispose };
     })();
 })();
