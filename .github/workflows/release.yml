@@ -72,8 +72,13 @@ jobs:
           openssl pkey -in "$key" -pubout -out "$RUNNER_TEMP/update-pub.pem"
           pub="$(openssl pkey -in "$key" -pubout -outform DER | tail -c 32 | base64 -w0)"
           embedded="$(grep -v '^[[:space:]]*#' assets/update-pubkey.txt | tr -d '[:space:]' || true)"
+          # Rotation (docs/updates.md) : version de transition qui embarque la
+          # NOUVELLE clé publique mais reste signée par l'ANCIENNE.
+          previous="$(grep -sv '^[[:space:]]*#' assets/update-pubkey.previous.txt | tr -d '[:space:]' || true)"
           if [ -z "$embedded" ]; then
             echo "::warning::assets/update-pubkey.txt est vide : cette version n'active pas encore les mises à jour intégrées (clé publique du secret : $pub)."
+          elif [ -n "$previous" ] && [ "$previous" = "$pub" ]; then
+            echo "::notice::Rotation de clé : version signée par l'ancienne clé, qui embarque la nouvelle."
           elif [ "$embedded" != "$pub" ]; then
             echo "::error::La clé du secret UPDATE_SIGNING_KEY ne correspond pas à assets/update-pubkey.txt (rotation ? voir docs/updates.md)."
             exit 1

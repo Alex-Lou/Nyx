@@ -142,7 +142,17 @@ historique, ni capture, ni pré-remplissage (déjà prévu côté Rust).
    Play Protect peut afficher un avertissement (application non publiée sur
    le Play Store) : choisir **Installer quand même**.
 
-Pour mettre à jour : installer le nouvel APK par-dessus l'ancien. L'APK
+**Mises à jour intégrées** (APK signé par la clé permanente) : au
+démarrage ou au retour dans l'appli, au plus une fois par 24 h
+(Paramètres › **À propos** › « Vérifier les mises à jour »), Nyx lit le
+manifeste signé (Ed25519, clé publique compilée), propose « Mettre à
+jour », télécharge l'APK, vérifie son SHA-256 **et** que son certificat de
+signature est celui de l'appli installée, puis l'installe via
+`PackageInstaller` (Android demande d'autoriser Nyx à installer des
+applications, puis une confirmation). Détails et modèle de menace :
+`docs/updates.md`.
+
+Pour mettre à jour à la main : installer le nouvel APK par-dessus l'ancien. L'APK
 de debug est signé avec la clé de debug du runner CI ; si la clé change
 (nouveau runner sans cache), Android refuse la mise à jour : désinstaller
 Nyx puis réinstaller.
