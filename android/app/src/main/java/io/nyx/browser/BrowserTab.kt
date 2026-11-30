@@ -1,6 +1,7 @@
 package io.nyx.browser
 
 import android.app.Dialog
+import android.webkit.ConsoleMessage
 import android.webkit.GeolocationPermissions
 import android.webkit.PermissionRequest
 import android.webkit.WebView
@@ -19,6 +20,12 @@ class BrowserTab(val webView: WebView) {
     /** Dernière URL inscrite à l'historique par cet onglet (pas de doublon consécutif). */
     var lastRecorded: String = ""
 
+    /** UA « ordinateur » actuellement appliqué à la WebView (cf. [DesktopMode]). */
+    var desktop: Boolean = false
+
+    /** Console de la page (lecture seule, cf. [ConsoleLog]). */
+    val console = ConsoleLog()
+
     /**
      * Demandes de la page en attente de réponse (dialogue ou permission
      * Android). Toujours soldées — accord ou refus — puis oubliées, au plus
@@ -28,4 +35,50 @@ class BrowserTab(val webView: WebView) {
     var geoCallback: GeolocationPermissions.Callback? = null
     var geoOrigin: String? = null
     var prompt: Dialog? = null
+}
+
+/**
+ * Messages de console d'un onglet (`WebChromeClient.onConsoleMessage`) :
+ * anneau de [CAPACITY] entrées, messages tronqués à [MAX_MESSAGE]
+ * caractères. Lecture seule — aucune évaluation de code. Thread UI.
+ */
+class ConsoleLog {
+    enum class Level { ERROR, WARNING, INFO, DEBUG }
+
+    data class Entry(val level: Level, val message: String, val source: String, val time: Long)
+
+    private val entries = ArrayDeque<Entry>()
+
+    fun add(message: ConsoleMessage) {
+        val level = when (message.messageLevel()) {
+            ConsoleMessage.MessageLevel.ERROR -> Level.ERROR
+            ConsoleMessage.MessageLevel.WARNING -> Level.WARNING
+            ConsoleMessage.MessageLevel.DEBUG -> Level.DEBUG
+            else -> Level.INFO // LOG, TIP
+        }
+        val text = message.message().orEmpty()
+        val sourceId = message.sourceId().orEmpty().let { if (it.length > 300) it.take(300) + "…" else it }
+        add(
+            Entry(
+                level,
+                if (text.length > MAX_MESSAGE) text.take(MAX_MESSAGE) + "…" else text,
+                if (sourceId.isEmpty()) "" else "$sourceId:${message.lineNumber()}",
+                System.currentTimeMillis(),
+            ),
+        )
+    }
+
+    fun add(entry: Entry) {
+        while (entries.size >= CAPACITY) entries.removeFirst()
+        entries.addLast(entry)
+    }
+
+    fun snapshot(): List<Entry> = entries.toList()
+
+    fun clear() = entries.clear()
+
+    companion object {
+        const val CAPACITY = 500
+        const val MAX_MESSAGE = 4096
+    }
 }

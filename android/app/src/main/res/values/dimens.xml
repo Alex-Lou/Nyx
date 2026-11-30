@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Téléphone (défaut). Tablette : values-sw600dp/dimens.xml. -->
+<resources>
+    <dimen name="toolbar_button">46dp</dimen>
+    <dimen name="toolbar_menu_width">36dp</dimen>
+    <dimen name="address_height">44dp</dimen>
+    <dimen name="address_text">15sp</dimen>
+    <dimen name="toolbar_padding_h">4dp</dimen>
+    <!-- Largeur maximale des écrans de réglages (au-delà : colonne centrée). -->
+    <dimen name="content_max_width">720dp</dimen>
+    <dimen name="code_text_size">12sp</dimen>
+</resources>

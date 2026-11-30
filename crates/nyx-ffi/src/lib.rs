@@ -17,6 +17,9 @@
 //! Appareils liés : module [`sync_api`] (appairage en deux temps,
 //! synchronisation sur connexion dédiée) + `jni_exports::sync`
 //! (`Java_io_nyx_browser_NyxSync_*`) ; le protocole vit dans `nyx-sync`.
+//!
+//! Applis web, code source, Version ordinateur : module [`webapp_api`]
+//! (helpers purs) + `jni_exports::webapp` (méthodes de `NyxCore`).
 
 use std::sync::{OnceLock, RwLock};
 
@@ -29,6 +32,7 @@ use nyx_core::{theme, url};
 mod jni_exports;
 pub mod sync_api;
 pub mod vault_api;
+pub mod webapp_api;
 
 static FILTER: OnceLock<AdFilter> = OnceLock::new();
 static GUARD: OnceLock<NyxGuard> = OnceLock::new();

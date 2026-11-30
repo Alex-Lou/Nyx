@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Tablette (sw600dp+) : cibles tactiles et texte plus grands, marges plus
+     larges ; les écrans secondaires restent bornés à content_max_width. -->
+<resources>
+    <dimen name="toolbar_button">52dp</dimen>
+    <dimen name="toolbar_menu_width">48dp</dimen>
+    <dimen name="address_height">48dp</dimen>
+    <dimen name="address_text">16sp</dimen>
+    <dimen name="toolbar_padding_h">12dp</dimen>
+    <dimen name="code_text_size">13sp</dimen>
+</resources>

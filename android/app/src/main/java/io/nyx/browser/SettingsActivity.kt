@@ -2,10 +2,13 @@ package io.nyx.browser
 
 import android.content.Intent
 import android.os.Bundle
+import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.RadioButton
 import android.widget.RadioGroup
@@ -14,12 +17,15 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.SwitchCompat
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 
 /**
  * Réglages Android, persistés dans le coffre (clé `app_settings`, même
  * format que Windows et le desktop) : moteur de recherche, page d'accueil,
  * bloqueur, enregistrement des mots de passe, mot de passe principal,
- * accès aux appareils liés ([DevicesActivity]).
+ * accès aux appareils liés ([DevicesActivity]). Hors coffre (préférences
+ * locales, jamais synchronisées) : Version ordinateur par défaut et
+ * applis web installées ([WebAppStore]).
  * Chaque changement est enregistré aussitôt ; Rust l'applique à la barre
  * d'adresse et au bloqueur.
  */
@@ -32,14 +38,27 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var home: EditText
     private lateinit var adblock: SwitchCompat
     private lateinit var savePasswords: SwitchCompat
+    private lateinit var desktopDefault: SwitchCompat
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val root = NyxUi.root(this)
         root.addView(NyxUi.header(this, getString(R.string.settings_title)))
-        content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        // Tablette : colonne centrée, largeur bornée (pas de lignes étirées).
+        content = NyxUi.MaxWidthLinearLayout(this, resources.getDimensionPixelSize(R.dimen.content_max_width)).apply {
+            orientation = LinearLayout.VERTICAL
+        }
         root.addView(
-            ScrollView(this).apply { addView(content) },
+            ScrollView(this).apply {
+                addView(
+                    content,
+                    FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        Gravity.CENTER_HORIZONTAL,
+                    ),
+                )
+            },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f),
         )
         setContentView(root)
@@ -111,6 +130,29 @@ class SettingsActivity : AppCompatActivity() {
         adblock = addSwitch(getString(R.string.settings_adblock))
         savePasswords = addSwitch(getString(R.string.settings_save_passwords))
 
+        content.addView(NyxUi.section(this, getString(R.string.settings_browsing)))
+        desktopDefault = SwitchCompat(this).apply {
+            text = getString(R.string.settings_desktop_default)
+            textSize = 15f
+            setTextColor(NyxUi.color(this@SettingsActivity, R.color.nyx_text))
+            val pad = NyxUi.dp(this@SettingsActivity, 16)
+            setPadding(pad, pad / 2, pad, 0)
+            setOnCheckedChangeListener { _, checked ->
+                if (!applying) DesktopMode.setDefault(this@SettingsActivity, checked)
+            }
+        }
+        content.addView(desktopDefault, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        content.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            tag = DESKTOP_TAG
+        })
+
+        content.addView(NyxUi.section(this, getString(R.string.settings_webapps)))
+        content.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            tag = APPS_TAG
+        })
+
         content.addView(NyxUi.section(this, getString(R.string.settings_master)))
         content.addView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -164,8 +206,83 @@ class SettingsActivity : AppCompatActivity() {
         adblock.isEnabled = open
         savePasswords.isChecked = s.savePasswords
         savePasswords.isEnabled = open
+        desktopDefault.isChecked = DesktopMode.defaultOn(this)
         applying = false
         renderMaster(open, s.master)
+        renderDesktop()
+        renderApps()
+    }
+
+    /** Explication du défaut + oubli des choix retenus par site. */
+    private fun renderDesktop() {
+        val box = content.findViewWithTag<LinearLayout>(DESKTOP_TAG) ?: return
+        box.removeAllViews()
+        val pad = NyxUi.dp(this, 16)
+        box.addView(TextView(this).apply {
+            text = getString(
+                if (DesktopMode.isTablet(this@SettingsActivity)) R.string.settings_desktop_tablet else R.string.settings_desktop_phone,
+            )
+            textSize = 13f
+            setTextColor(NyxUi.color(this@SettingsActivity, R.color.nyx_dim))
+            setPadding(pad, 0, pad, 0)
+        })
+        val count = DesktopMode.rememberedCount(this)
+        if (count > 0) {
+            box.addView(
+                NyxUi.textButton(this, resources.getQuantityString(R.plurals.settings_desktop_forget, count, count)) {
+                    DesktopMode.forgetAll(this)
+                    renderDesktop()
+                }.apply { gravity = Gravity.START },
+            )
+        }
+    }
+
+    /** Applis web installées : Ouvrir / Désinstaller. */
+    private fun renderApps() {
+        val box = content.findViewWithTag<LinearLayout>(APPS_TAG) ?: return
+        box.removeAllViews()
+        val apps = WebAppStore.all(this)
+        if (apps.isEmpty()) {
+            box.addView(TextView(this).apply {
+                text = getString(R.string.settings_webapps_empty)
+                textSize = 13f
+                setTextColor(NyxUi.color(this@SettingsActivity, R.color.nyx_dim))
+                val pad = NyxUi.dp(this@SettingsActivity, 16)
+                setPadding(pad, 0, pad, pad / 2)
+            })
+            return
+        }
+        for (app in apps) {
+            box.addView(NyxUi.row(this).apply {
+                val size = NyxUi.dp(this@SettingsActivity, 36)
+                addView(
+                    ImageView(this@SettingsActivity).apply {
+                        val icon = WebAppStore.loadIcon(this@SettingsActivity, app.id)
+                        if (icon != null) setImageBitmap(icon) else setImageResource(R.mipmap.ic_launcher)
+                        contentDescription = null
+                    },
+                    LinearLayout.LayoutParams(size, size).apply { marginEnd = NyxUi.dp(this@SettingsActivity, 12) },
+                )
+                addView(
+                    NyxUi.twoLines(this@SettingsActivity, app.label, app.origin),
+                    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+                )
+                addView(NyxUi.textButton(this@SettingsActivity, getString(R.string.webapp_open)) {
+                    startActivity(WebAppStore.launchIntent(this@SettingsActivity, app.id))
+                })
+                addView(NyxUi.textButton(this@SettingsActivity, getString(R.string.webapp_uninstall)) {
+                    MaterialAlertDialogBuilder(this@SettingsActivity)
+                        .setTitle(getString(R.string.webapp_uninstall_title, app.label))
+                        .setMessage(R.string.webapp_uninstall_message)
+                        .setPositiveButton(R.string.webapp_uninstall) { _, _ ->
+                            WebAppStore.uninstall(this@SettingsActivity, app.id)
+                            renderApps()
+                        }
+                        .setNegativeButton(R.string.cancel, null)
+                        .show()
+                })
+            })
+        }
     }
 
     private fun renderMaster(open: Boolean, master: Boolean) {
@@ -238,6 +355,8 @@ class SettingsActivity : AppCompatActivity() {
 
     private companion object {
         const val MASTER_TAG = "master"
+        const val DESKTOP_TAG = "desktop"
+        const val APPS_TAG = "webapps"
         val ENGINES = listOf("ddg" to "DuckDuckGo", "brave" to "Brave Search", "ecosia" to "Ecosia")
     }
 }

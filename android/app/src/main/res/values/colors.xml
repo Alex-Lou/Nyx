@@ -14,4 +14,10 @@
     <color name="nyx_text">#DDE4FF</color>
     <color name="nyx_dim">#7078A8</color>
     <color name="nyx_error">#FF6B8A</color>
+    <!-- Code source (coloration) et console. -->
+    <color name="code_tag">#9D6EF7</color>
+    <color name="code_attr">#4AF2C8</color>
+    <color name="code_value">#FFC47A</color>
+    <color name="code_comment">#7078A8</color>
+    <color name="console_warning">#FFC47A</color>
 </resources>

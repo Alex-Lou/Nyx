@@ -144,4 +144,65 @@
     <string name="devices_never_synced">Jamais synchronisé</string>
     <string name="devices_last_sync">Dernière synchronisation : %1$s — %2$s</string>
     <string name="devices_no_wifi">Pas de Wi-Fi : la synchronisation ne fonctionne que sur le réseau local.</string>
+
+    <!-- Menu ⋮ : Version ordinateur, appli web, code source, console -->
+    <string name="cancel">Annuler</string>
+    <string name="close">Fermer</string>
+    <string name="menu_desktop">Version ordinateur</string>
+    <string name="menu_install">Installer l\'application…</string>
+    <string name="menu_source">Voir le code source</string>
+    <string name="menu_console">Console (lecture seule)</string>
+    <string name="desktop_on">Version ordinateur activée pour ce site</string>
+    <string name="desktop_off">Version mobile rétablie pour ce site</string>
+
+    <!-- Applis web installées -->
+    <string name="webapp_reading">Lecture de l\'application…</string>
+    <string name="webapp_read_failed">Impossible de lire la page. Réessayez une fois le chargement terminé.</string>
+    <string name="webapp_not_installable">Cette page ne peut pas être installée (HTTPS ou réseau local requis).</string>
+    <string name="webapp_install_title">Installer l\'application</string>
+    <string name="webapp_install">Installer</string>
+    <string name="webapp_icon">Icône de l\'application</string>
+    <string name="webapp_name_hint">Nom sur l\'écran d\'accueil</string>
+    <string name="webapp_install_note">Elle s\'ouvrira dans sa propre fenêtre, connectée comme dans Nyx (mêmes cookies, mêmes mots de passe). Son adresse reste toujours affichée en haut.</string>
+    <string name="webapp_pin_requested">Confirmez l\'ajout de « %1$s » à l\'écran d\'accueil.</string>
+    <string name="webapp_installed_title">Application installée</string>
+    <string name="webapp_no_pin">Votre écran d\'accueil ne permet pas d\'ajouter de raccourci. « %1$s » reste disponible dans Nyx › Réglages › Applications installées.</string>
+    <string name="webapp_open_now">Ouvrir maintenant</string>
+    <string name="webapp_open">Ouvrir</string>
+    <string name="webapp_open_in_nyx">Ouvrir dans Nyx</string>
+    <string name="webapp_uninstall">Désinstaller</string>
+    <string name="webapp_uninstall_title">Désinstaller « %1$s » ?</string>
+    <string name="webapp_uninstall_message">Le raccourci est désactivé. Vos cookies et mots de passe pour ce site restent dans Nyx.</string>
+    <string name="webapp_uninstalled">Application désinstallée</string>
+    <string name="webapp_missing">Cette application n\'est plus installée.</string>
+    <string name="webapp_outside">⚠ %1$s (hors de l\'application)</string>
+
+    <!-- Code source, console -->
+    <string name="source_title">Code source</string>
+    <string name="source_copy">Copier</string>
+    <string name="source_copied">Code source copié</string>
+    <string name="source_copied_partial">Copié : les %1$d premiers caractères</string>
+    <string name="source_copy_failed">Copie impossible</string>
+    <string name="source_failed">Code source indisponible pour cette page</string>
+    <string name="source_size">%1$d caractères (instantané du DOM)</string>
+    <string name="source_truncated">tronqué à 2 Mio</string>
+    <string name="console_all">Tout</string>
+    <string name="console_errors">Erreurs</string>
+    <string name="console_warnings">Avertissements</string>
+    <string name="console_infos">Infos</string>
+    <string name="console_clear">Effacer</string>
+    <string name="console_empty">Aucun message</string>
+    <string name="console_note">Lecture seule — %1$d derniers messages de cet onglet, les plus récents en haut.</string>
+
+    <!-- Réglages : navigation, applis -->
+    <string name="settings_browsing">Navigation</string>
+    <string name="settings_desktop_default">Version ordinateur par défaut</string>
+    <string name="settings_desktop_tablet">Tablette : activée par défaut. Le choix fait dans le menu ⋮ est retenu pour chaque site.</string>
+    <string name="settings_desktop_phone">Téléphone : désactivée par défaut. Le choix fait dans le menu ⋮ est retenu pour chaque site.</string>
+    <plurals name="settings_desktop_forget">
+        <item quantity="one">Oublier le choix retenu (%1$d site)</item>
+        <item quantity="other">Oublier les choix retenus (%1$d sites)</item>
+    </plurals>
+    <string name="settings_webapps">Applications installées</string>
+    <string name="settings_webapps_empty">Aucune. Menu ⋮ › « Installer l\'application… » sur un site.</string>
 </resources>
