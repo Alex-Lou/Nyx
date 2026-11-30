@@ -17,6 +17,9 @@ serde_json = { workspace = true }
 # threads réseau d'Android). Cf. `adfilter.rs`.
 adblock   = { version = "0.12", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
 flate2    = "1.0"
+# Résolution d'URL relatives (manifestes d'applis web) : déjà dans l'arbre
+# via adblock, implémentation WHATWG de référence.
+url       = "2"
 
 [lints]
 workspace = true

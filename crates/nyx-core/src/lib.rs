@@ -22,3 +22,4 @@ pub mod state;
 pub mod theme;
 pub mod url;
 pub mod vault_autofill;
+pub mod webapp;
