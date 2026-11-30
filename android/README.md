@@ -29,9 +29,43 @@ même Wi-Fi (Réglages › Appareils liés ; guide : `docs/sync.md`).
   autres valent pour une seule demande.
 - **Rechercher dans la page** : menu ⋮, ou appui long sur le compteur
   d'onglets.
-- **Menu ⋮** : ajouter / retirer la page des favoris (étoile), nouvel
-  onglet, rechercher, **Favoris**, **Historique**, **Mots de passe**,
-  **Réglages**.
+- **Menu ⋮** (à droite du compteur d'onglets) : ajouter / retirer la page
+  des favoris (étoile), nouvel onglet, rechercher, **Version
+  ordinateur**, **Installer l'application…**, **Voir le code source**,
+  **Console (lecture seule)**, **Favoris**, **Historique**, **Mots de
+  passe**, **Réglages**.
+- **Version ordinateur** : UA de bureau (`(X11; Linux x86_64)`, sans
+  `Mobile`, dérivé par `NyxCore.desktopUserAgent`) + vue large. Activée par
+  défaut sur **tablette** (`smallestScreenWidthDp ≥ 600`), désactivée sur
+  téléphone (Réglages › Navigation). Le choix fait dans le menu ⋮ est
+  retenu **par site** (500 derniers hôtes, préférences locales, jamais
+  synchronisé) et s'applique aussi aux applis installées.
+- **Applis web (PWA)** : « Installer l'application… » (https, ou http en
+  réseau local) lit le manifeste *dans la page* (mêmes cookies, ≤ 64 Kio),
+  Rust l'analyse (`nyx_core::webapp` : portée, `start_url`, couleurs,
+  icône ≥ 192 px) ; l'icône est téléchargée par la page (≤ 1 Mio, type
+  vérifié par magic bytes : PNG/JPEG/GIF/WebP), centrée sur la couleur de
+  l'appli (icône adaptative). Dialogue : aperçu, nom modifiable, origine.
+  Puis raccourci épinglé (`ShortcutManagerCompat.requestPinShortcut`) ;
+  si le lanceur ne le permet pas, l'appli reste ouverte depuis **Réglages ›
+  Applications installées** (Ouvrir / Désinstaller). Chaque appli
+  (`WebAppActivity`) est sa propre tâche dans les Récents (nom, icône,
+  couleur), plein écran sans barre d'adresse mais avec une barre fine qui
+  affiche **toujours** son nom et l'**origine** chargée (signalée hors
+  portée). Même processus et mêmes cookies que le navigateur : on reste
+  connecté ; coffre, capture et pré-remplissage des mots de passe
+  identiques aux onglets. Un lien suivi hors de la portée s'ouvre dans
+  Nyx ; une redirection (connexion OAuth) reste dans l'appli. Liste locale
+  (`nyx_webapps`), jamais synchronisée.
+- **Code source** : instantané en lecture seule du DOM (≤ 2 Mio), numéros
+  de ligne, défilement horizontal, coloration calculée par Rust
+  (`NyxCore.highlightHtml`), « Copier ». **Console** : messages
+  `console.*` de l'onglet (500 derniers, 4 Kio max chacun), filtres Tout /
+  Erreurs / Avertissements / Infos, « Effacer ». Aucune évaluation de code.
+- **Tablette** : barre d'outils et cibles tactiles agrandies
+  (`values-sw600dp`), écrans de réglages en colonne centrée (720 dp max),
+  paysage et multi-fenêtre (`resizeableActivity`), aucune orientation
+  imposée.
 
 ## Coffre chiffré
 
@@ -143,8 +177,8 @@ par chaque push sur `develop` qui touche `android/`, `crates/nyx-core/`,
 | `crates/nyx-core` | Logique pure partagée avec le desktop : résolution de la barre d'adresse, règles NyxGuard, moteur EasyList (`adfilter`), palette des pages (`theme`). |
 | `crates/vault` | Coffre SQLCipher partagé avec le PC (schéma, clés, rechiffrement). |
 | `crates/nyx-sync` | Appairage QR (Noise XXpsk3) et synchronisation LAN (Noise KK, mDNS) partagés avec le PC. |
-| `crates/nyx-ffi` | Pont JNI mince (`io.nyx.browser.NyxCore`, `io.nyx.browser.NyxVault`, `io.nyx.browser.NyxSync`) : helpers purs testés sur l'hôte (`vault_api`, `sync_api`) + marshalling. État global en `OnceLock` / `Mutex`, sûr entre threads ; listes en JSON. |
-| `android/app` | Interface Kotlin : `MainActivity` (onglets, barre, menu, retour, téléchargements, fichiers, plein écran, permissions, recherche), `NewTabPage` (page servie par `WebViewAssetLoader` sur `https://appassets.androidplatform.net/`), `NyxApp` (chargement des listes en arrière-plan), `VaultRepo` + `KeyStoreWrap` (coffre, clé d'appareil), `VaultDialogs` (bienvenue, déverrouillage, mot de passe principal), `PasswordCapture` (capture, pré-remplissage), `LibraryActivity` (Favoris / Historique / Mots de passe), `SettingsActivity`, `NyxSync` + `SyncRepo` + `DevicesActivity` (appareils liés). |
+| `crates/nyx-ffi` | Pont JNI mince (`io.nyx.browser.NyxCore`, `io.nyx.browser.NyxVault`, `io.nyx.browser.NyxSync`) : helpers purs testés sur l'hôte (`vault_api`, `sync_api`, `webapp_api`) + marshalling. État global en `OnceLock` / `Mutex`, sûr entre threads ; listes en JSON. |
+| `android/app` | Interface Kotlin : `MainActivity` (onglets, barre, menu, retour, recherche), `WebViewSetup` (WebView communes aux onglets et aux applis : sécurité, NyxGuard, téléchargements, fichiers, plein écran, permissions, console), `DesktopMode` (Version ordinateur), `WebAppInstaller` + `WebAppStore` + `WebAppActivity` (applis web), `SourceActivity` + `PageTools` (code source, console), `NewTabPage` (page servie par `WebViewAssetLoader` sur `https://appassets.androidplatform.net/`), `NyxApp` (chargement des listes en arrière-plan), `VaultRepo` + `KeyStoreWrap` (coffre, clé d'appareil), `VaultDialogs` (bienvenue, déverrouillage, mot de passe principal), `PasswordCapture` (capture, pré-remplissage), `LibraryActivity` (Favoris / Historique / Mots de passe), `SettingsActivity`, `NyxSync` + `SyncRepo` + `DevicesActivity` (appareils liés). |
 
 Les fichiers `assets/newtab.html`, `assets/password_capture.js` et
 `assets/filterlists/*.txt.gz` du dépôt
