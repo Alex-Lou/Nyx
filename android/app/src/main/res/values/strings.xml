@@ -213,6 +213,10 @@
     <!-- Mises à jour intégrées -->
     <string name="update_available">Nyx %1$s est disponible</string>
     <string name="update_install">Mettre à jour</string>
+    <string name="update_later">Plus tard</string>
+    <string name="update_dialog_title">Nyx %1$s est disponible</string>
+    <string name="update_dialog_message">Une nouvelle version de Nyx est prête (vous avez la %1$s). La mise à jour garde vos onglets, favoris et mots de passe.</string>
+    <string name="update_dialog_message_notes">Une nouvelle version de Nyx est prête (vous avez la %1$s).\n\nNouveautés :\n%2$s</string>
     <string name="update_downloading">Téléchargement de Nyx %1$s… %2$d %%</string>
     <string name="update_installing">Installation de Nyx %1$s…</string>
     <string name="update_up_to_date">Nyx est à jour (%1$s)</string>

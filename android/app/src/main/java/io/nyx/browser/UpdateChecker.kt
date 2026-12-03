@@ -18,7 +18,6 @@ import android.provider.Settings
 import android.util.Log
 import android.view.View
 import android.widget.Toast
-import com.google.android.material.snackbar.Snackbar
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -66,7 +65,8 @@ object UpdateChecker {
     private const val MAX_MANIFEST = 16 * 1024
     private const val MAX_SIGNATURE = 1024
     private const val MAX_APK = 300L * 1024 * 1024
-    private const val INTERVAL_MS = 24L * 60 * 60 * 1000
+    /** Retour dans l'app : au plus une vérification par heure. Le lancement vérifie toujours. */
+    private const val INTERVAL_MS = 60L * 60 * 1000
     private const val CONNECT_TIMEOUT_MS = 15_000
     private const val READ_TIMEOUT_MS = 30_000
 
@@ -107,8 +107,11 @@ object UpdateChecker {
     var state: State = State.Idle
         private set
 
-    /** Bandeau déjà montré pour cette version pendant cette session. */
+    /** Proposition déjà faite pour cette version pendant cette session (« Plus tard »). */
     private var bannerShownFor = ""
+
+    /** Première vérification de ce processus faite ? (lancement de Nyx) */
+    private var checkedThisLaunch = false
 
     fun addListener(l: () -> Unit) { listeners.add(l) }
     fun removeListener(l: () -> Unit) { listeners.remove(l) }
@@ -171,8 +174,9 @@ object UpdateChecker {
 
         // Horloge revenue en arrière (écart négatif) : vérification due.
         val elapsed = System.currentTimeMillis() - lastCheck(activity)
-        val due = elapsed < 0 || elapsed >= INTERVAL_MS
+        val due = !checkedThisLaunch || elapsed < 0 || elapsed >= INTERVAL_MS
         if (s is State.Idle && autoCheck(activity) && due && online(activity)) {
+            checkedThisLaunch = true
             checkNow(activity, manual = false, anchor = anchor)
         } else if (s is State.Available) {
             showBanner(activity, anchor, s.release)
@@ -289,11 +293,28 @@ object UpdateChecker {
 
     // ── Bandeau ──────────────────────────────────────────────────────────
 
+    /**
+     * Proposition bien visible (fenêtre au centre) : version, nouveautés,
+     * « Mettre à jour » / « Plus tard ». Une fois par version et par session.
+     */
+    @Suppress("UNUSED_PARAMETER") // ancre gardée : appelants inchangés
     private fun showBanner(activity: Activity, anchor: View, release: Release) {
-        if (bannerShownFor == release.version || activity.isFinishing) return
+        if (bannerShownFor == release.version || activity.isFinishing || activity.isDestroyed) return
         bannerShownFor = release.version
-        Snackbar.make(anchor, activity.getString(R.string.update_available, release.version), 10_000)
-            .setAction(R.string.update_install) { startUpdate(activity) }
+        val notes = release.notes.lineSequence()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && !it.startsWith("Façonné") && !it.startsWith("Co-Authored") && !it.startsWith("Claude-Session") }
+            .joinToString("\n")
+            .removePrefix("release: ")
+            .take(400)
+        NyxTheme.dialog(activity)
+            .setTitle(activity.getString(R.string.update_dialog_title, release.version))
+            .setMessage(
+                if (notes.isEmpty()) activity.getString(R.string.update_dialog_message, currentVersion(activity))
+                else activity.getString(R.string.update_dialog_message_notes, currentVersion(activity), notes),
+            )
+            .setPositiveButton(R.string.update_install) { _, _ -> startUpdate(activity) }
+            .setNegativeButton(R.string.update_later, null)
             .show()
     }
 
