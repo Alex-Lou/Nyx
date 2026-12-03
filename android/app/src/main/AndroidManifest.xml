@@ -8,6 +8,10 @@
          Android 11+ cache le lanceur WuOS (thème + mise à jour de secours). -->
     <queries>
         <package android:name="app.wuos" />
+        <!-- Import des mots de passe : boutons « Ouvrir Chrome / Brave »
+             affichés seulement si le navigateur est installé. -->
+        <package android:name="com.android.chrome" />
+        <package android:name="com.brave.browser" />
     </queries>
     <!-- Appareils liés : Wi-Fi actif ? (ConnectivityManager) et réception des
          annonces mDNS du PC (WifiManager.MulticastLock, pendant la
@@ -84,6 +88,34 @@
             android:exported="false"
             android:theme="@style/Theme.Nyx"
             android:windowSoftInputMode="adjustResize" />
+
+        <!-- Import des mots de passe exportés de Chrome / Brave. Exportée
+             UNIQUEMENT pour recevoir un fichier CSV (« Partager › Nyx » ou
+             « Ouvrir avec ») : Uri content:// validée, 10 Mo au plus, import
+             après confirmation et coffre déverrouillé. -->
+        <activity
+            android:name=".PasswordImportActivity"
+            android:exported="true"
+            android:label="@string/pwimport_title"
+            android:theme="@style/Theme.Nyx">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/csv" />
+                <data android:mimeType="text/comma-separated-values" />
+                <data android:mimeType="application/csv" />
+                <data android:mimeType="text/x-csv" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:mimeType="text/csv" />
+                <data android:mimeType="text/comma-separated-values" />
+                <data android:mimeType="application/csv" />
+                <data android:mimeType="text/x-csv" />
+            </intent-filter>
+        </activity>
 
         <!-- Code source (instantané, lecture seule). -->
         <activity
