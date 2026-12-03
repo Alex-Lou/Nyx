@@ -10,7 +10,6 @@ import android.net.Uri
 import android.os.Bundle
 import android.text.TextUtils
 import android.view.Gravity
-import android.view.Menu
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
@@ -19,7 +18,6 @@ import android.webkit.WebView
 import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.LinearLayout
-import android.widget.PopupMenu
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
@@ -272,17 +270,14 @@ class WebAppActivity : AppCompatActivity() {
     }
 
     private fun showMenu(anchor: View) {
-        val menu = PopupMenu(NyxTheme.ui(this), anchor)
-        menu.menu.add(Menu.NONE, MENU_OPEN_IN_NYX, Menu.NONE, R.string.webapp_open_in_nyx)
-        menu.menu.add(Menu.NONE, MENU_DESKTOP, Menu.NONE, R.string.menu_desktop).apply {
-            isCheckable = true
-            isChecked = tab.desktop
-        }
-        menu.menu.add(Menu.NONE, MENU_SOURCE, Menu.NONE, R.string.menu_source)
-        menu.menu.add(Menu.NONE, MENU_CONSOLE, Menu.NONE, R.string.menu_console)
-        menu.menu.add(Menu.NONE, MENU_UNINSTALL, Menu.NONE, R.string.webapp_uninstall)
-        menu.setOnMenuItemClickListener { item ->
-            when (item.itemId) {
+        val menu = NyxMenu(this, anchor)
+        menu.add(MENU_OPEN_IN_NYX, R.string.webapp_open_in_nyx, GROUP_PAGE)
+        menu.add(MENU_DESKTOP, R.string.menu_desktop, GROUP_PAGE).checkable(tab.desktop)
+        menu.add(MENU_SOURCE, R.string.menu_source, GROUP_TOOLS)
+        menu.add(MENU_CONSOLE, R.string.menu_console, GROUP_TOOLS)
+        menu.add(MENU_UNINSTALL, R.string.webapp_uninstall, GROUP_APP)
+        menu.setOnItemClickListener { item ->
+            when (item.id) {
                 MENU_OPEN_IN_NYX -> openInNyx(tab.pageUrl.ifEmpty { app.startUrl })
                 MENU_DESKTOP -> {
                     val on = !tab.desktop
@@ -293,7 +288,6 @@ class WebAppActivity : AppCompatActivity() {
                 MENU_CONSOLE -> PageTools.showConsole(this, tab.console, app.label)
                 MENU_UNINSTALL -> confirmUninstall()
             }
-            true
         }
         menu.show()
     }
@@ -440,5 +434,9 @@ class WebAppActivity : AppCompatActivity() {
         const val MENU_SOURCE = 3
         const val MENU_CONSOLE = 4
         const val MENU_UNINSTALL = 5
+
+        const val GROUP_PAGE = 1
+        const val GROUP_TOOLS = 2
+        const val GROUP_APP = 3
     }
 }

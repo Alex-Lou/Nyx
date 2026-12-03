@@ -18,7 +18,6 @@ import android.provider.Settings
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.KeyEvent
-import android.view.Menu
 import android.view.View
 import android.view.ViewGroup
 import android.view.animation.DecelerateInterpolator
@@ -30,7 +29,6 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.LinearLayout
-import android.widget.PopupMenu
 import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
@@ -290,15 +288,14 @@ class MainActivity : AppCompatActivity() {
 
     /** Appui long sur le compteur d'onglets. */
     private fun showQuickMenu(anchor: View) {
-        val menu = PopupMenu(NyxTheme.ui(this), anchor)
-        menu.menu.add(Menu.NONE, MENU_FIND, Menu.NONE, R.string.find_in_page)
-        menu.menu.add(Menu.NONE, MENU_NEW_TAB, Menu.NONE, R.string.new_tab)
-        menu.setOnMenuItemClickListener { item ->
-            when (item.itemId) {
+        val menu = NyxMenu(this, anchor)
+        menu.add(MENU_FIND, R.string.find_in_page)
+        menu.add(MENU_NEW_TAB, R.string.new_tab)
+        menu.setOnItemClickListener { item ->
+            when (item.id) {
                 MENU_FIND -> openFindBar()
                 MENU_NEW_TAB -> openTab(null)
             }
-            true
         }
         menu.show()
     }
@@ -309,34 +306,28 @@ class MainActivity : AppCompatActivity() {
      * console, bibliothèque, réglages.
      */
     private fun showMainMenu(anchor: View) {
-        val menu = PopupMenu(NyxTheme.ui(this), anchor)
+        val menu = NyxMenu(this, anchor)
         val tab = current
         val url = tab?.pageUrl.orEmpty()
         val canStar = bookmarkable(url)
         val starred = canStar && VaultRepo.bookmarkId(url) >= 0
-        val star = menu.menu.add(
-            Menu.NONE, MENU_BOOKMARK, Menu.NONE,
-            if (starred) R.string.bookmark_remove else R.string.bookmark_add,
-        )
-        star.isEnabled = canStar
-        menu.menu.add(Menu.NONE, MENU_NEW_TAB, Menu.NONE, R.string.new_tab)
-        menu.menu.add(Menu.NONE, MENU_FIND, Menu.NONE, R.string.find_in_page)
-        menu.menu.add(Menu.NONE, MENU_DESKTOP, Menu.NONE, R.string.menu_desktop).apply {
-            isCheckable = true
-            isChecked = tab?.desktop == true
-            isEnabled = tab != null
-        }
-        menu.menu.add(Menu.NONE, MENU_INSTALL, Menu.NONE, R.string.menu_install).isEnabled =
-            tab != null && NyxCore.safeCanInstall(url)
-        menu.menu.add(Menu.NONE, MENU_SOURCE, Menu.NONE, R.string.menu_source).isEnabled =
-            tab != null && bookmarkable(url)
-        menu.menu.add(Menu.NONE, MENU_CONSOLE, Menu.NONE, R.string.menu_console).isEnabled = tab != null
-        menu.menu.add(Menu.NONE, MENU_BOOKMARKS, Menu.NONE, R.string.bookmarks_title)
-        menu.menu.add(Menu.NONE, MENU_HISTORY, Menu.NONE, R.string.history_title)
-        menu.menu.add(Menu.NONE, MENU_PASSWORDS, Menu.NONE, R.string.passwords_title)
-        menu.menu.add(Menu.NONE, MENU_SETTINGS, Menu.NONE, R.string.settings_title)
-        menu.setOnMenuItemClickListener { item ->
-            when (item.itemId) {
+        menu.add(MENU_BOOKMARK, if (starred) R.string.bookmark_remove else R.string.bookmark_add, GROUP_PAGE)
+            .enabled(canStar)
+        menu.add(MENU_NEW_TAB, R.string.new_tab, GROUP_PAGE)
+        menu.add(MENU_FIND, R.string.find_in_page, GROUP_PAGE)
+        menu.add(MENU_DESKTOP, R.string.menu_desktop, GROUP_PAGE)
+            .checkable(tab?.desktop == true)
+            .enabled(tab != null)
+        menu.add(MENU_INSTALL, R.string.menu_install, GROUP_TOOLS)
+            .enabled(tab != null && NyxCore.safeCanInstall(url))
+        menu.add(MENU_SOURCE, R.string.menu_source, GROUP_TOOLS).enabled(tab != null && bookmarkable(url))
+        menu.add(MENU_CONSOLE, R.string.menu_console, GROUP_TOOLS).enabled(tab != null)
+        menu.add(MENU_BOOKMARKS, R.string.bookmarks_title, GROUP_LIBRARY)
+        menu.add(MENU_HISTORY, R.string.history_title, GROUP_LIBRARY)
+        menu.add(MENU_PASSWORDS, R.string.passwords_title, GROUP_LIBRARY)
+        menu.add(MENU_SETTINGS, R.string.settings_title, GROUP_APP)
+        menu.setOnItemClickListener { item ->
+            when (item.id) {
                 MENU_BOOKMARK -> toggleBookmark()
                 MENU_NEW_TAB -> openTab(null)
                 MENU_FIND -> openFindBar()
@@ -349,7 +340,6 @@ class MainActivity : AppCompatActivity() {
                 MENU_PASSWORDS -> openLibrary(LibraryActivity.MODE_PASSWORDS)
                 MENU_SETTINGS -> startActivity(Intent(this, SettingsActivity::class.java))
             }
-            true
         }
         menu.show()
     }
@@ -814,5 +804,11 @@ class MainActivity : AppCompatActivity() {
         const val MENU_INSTALL = 9
         const val MENU_SOURCE = 10
         const val MENU_CONSOLE = 11
+
+        // Groupes du menu principal (séparateur entre deux groupes).
+        const val GROUP_PAGE = 1
+        const val GROUP_TOOLS = 2
+        const val GROUP_LIBRARY = 3
+        const val GROUP_APP = 4
     }
 }
