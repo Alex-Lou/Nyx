@@ -3,7 +3,9 @@ package io.nyx.browser
 import android.content.Context
 import android.net.Uri
 import android.webkit.WebResourceResponse
+import android.webkit.WebView
 import androidx.webkit.WebViewAssetLoader
+import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.FileInputStream
 import java.io.IOException
@@ -83,8 +85,32 @@ object NewTabPage {
         return WebResourceResponse("text/html", "utf-8", ByteArrayInputStream(bytes))
     }
 
-    private fun render(context: Context, state: WuLookState?): ByteArray {
-        val template = context.assets.open("newtab.html").bufferedReader(Charsets.UTF_8).use { it.readText() }
+    /**
+     * Thème changé, page déjà ouverte : nouveaux jetons appliqués à chaud
+     * (`window.nyxApplyTokens`, les dessins se recolorent sans recharger).
+     * Page sans cette fonction (ancienne version en mémoire) → rechargement.
+     */
+    fun applyLive(context: Context, webView: WebView) {
+        val tokens = renderTokens(context, NyxTheme.wuState(context))
+        if (!tokens.startsWith("<style")) {
+            // Bibliothèque native absente : pas de jetons à pousser.
+            webView.reload()
+            return
+        }
+        val js = "(window.nyxApplyTokens?nyxApplyTokens(" + JSONObject.quote(tokens) + "):false)"
+        webView.evaluateJavascript(js) { result ->
+            if (result != "true" && isNewTab(webView.url)) webView.reload()
+        }
+    }
+
+    /** Bloc `<style>` des jetons seul (même rendu que dans la page). */
+    private fun renderTokens(context: Context, state: WuLookState?): String =
+        String(render(context, state, TOKENS), Charsets.UTF_8)
+
+    private const val TOKENS = "{{TOKENS}}"
+
+    private fun render(context: Context, state: WuLookState?, raw: String? = null): ByteArray {
+        val template = raw ?: context.assets.open("newtab.html").bufferedReader(Charsets.UTF_8).use { it.readText() }
         val page = if (state == null) {
             NyxCore.safeRenderPage(template)
         } else {
