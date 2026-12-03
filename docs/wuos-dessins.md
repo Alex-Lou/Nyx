@@ -78,5 +78,12 @@ thème propre de Nyx.
   une page sans cette fonction est rechargée.
 - **`bg2`** : colonne facultative lue par `WuLook` (absente → `bg`),
   transmise en 14ᵉ couleur à `nyx_core`.
+- **Verre clair** : en thème clair, `render_tokens` ajoute `--nyx-glass`,
+  `--nyx-glass-bar`, `--nyx-glass-edge`, `--nyx-glass-sheen(-hi)`,
+  `--nyx-glass-shade(-hi)`, `--nyx-glass-focus` / `-ring` / `-glow`,
+  `--nyx-placeholder`, `--nyx-hint`, `--nyx-kbd-*`, `--nyx-wordmark-hi`
+  (verre `surface`/`bg`, bords et ombres teintés de `text`, focus `accent`).
+  Absents (thème Nyx, thèmes sombres) : la page garde son verre sombre
+  d'origine, au pixel près. Captures : `docs/img/ui-polish/`.
 - Captures de contrôle : `docs/img/theme-art/` (défaut, rose, Volcan,
   Vanille, Aurore boréale, Galaxie).
