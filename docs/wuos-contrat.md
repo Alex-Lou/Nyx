@@ -86,3 +86,49 @@ reste correcte.
 
 Exemples complets : dépôt Alex-Lou/MemoClock, fichier `wu/WuLook.kt` (Kotlin et
 Compose), et dépôt Alex-Lou/Kit-nNote, `src-tauri/plugins/wuos` (WebView).
+
+---
+
+# Deuxième demande : la vidéo passe en miniature toute seule
+
+Alex regarde surtout du streaming sur des sites web. Il voudrait que Nyx fasse
+comme l'app YouTube : une vidéo joue, il appuie sur le rond du milieu
+(navigation à 3 boutons), et la vidéo continue dans une miniature au lieu de
+se couper.
+
+Le système le permet déjà sur son téléphone (Xiaomi 15T, HyperOS 3,
+Android 16). Avec WuOS comme accueil, l'app YouTube passe bien en miniature
+toute seule. Il ne manque que Nyx.
+
+## Ce qu'il faudrait
+
+1. **Manifeste** : `android:supportsPictureInPicture="true"` sur l'activité du
+   navigateur, et `configChanges` avec au moins
+   `screenSize|smallestScreenSize|screenLayout|orientation` pour que la page ne
+   se recharge pas.
+2. **Savoir qu'une vidéo joue** : un petit script injecté dans chaque page
+   écoute `play`, `pause` et `ended` sur `document`, en phase de capture. Il
+   prévient Nyx par une `JavascriptInterface`, avec la taille de la vidéo.
+   Ne compter qu'une vidéo vraiment regardée : pas en pause, pas muette,
+   `readyState >= 2`, et assez grande (une pub muette en lecture automatique ne
+   compte pas).
+3. **Entrer en miniature** :
+   - Android 12 et plus : à chaque changement, appeler
+     `setPictureInPictureParams` avec `setAutoEnterEnabled(videoQuiJoue)`
+     et `setAspectRatio` (le format de la vidéo).
+   - Avant Android 12 : dans `onUserLeaveHint`, appeler
+     `enterPictureInPictureMode(params)` si une vidéo joue.
+4. **Dans la miniature** : cacher la barre d'adresse et les onglets, et
+   n'afficher que la vidéo, par exemple avec un style injecté qui la met en
+   `position: fixed; inset: 0; object-fit: contain; background: #000` et
+   au-dessus de tout. Tout remettre à la sortie
+   (`onPictureInPictureModeChanged`).
+5. **Ne pas couper le son** : ne pas appeler `webView.onPause()` ni
+   `pauseTimers()` quand l'activité est en miniature
+   (`isInPictureInPictureMode`), sinon la vidéo s'arrête.
+6. **Fermer la miniature** (glisser pour fermer) : mettre la vidéo en pause.
+7. **Réglage** dans Nyx : « Miniature automatique des vidéos », activé par
+   défaut.
+
+Bouton lecture/pause dans la miniature (`setActions` avec une `RemoteAction`) :
+un plus, pas indispensable.
