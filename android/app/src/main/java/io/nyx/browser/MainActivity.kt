@@ -8,6 +8,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Typeface
@@ -71,6 +72,13 @@ class MainActivity : AppCompatActivity() {
     /** Coffre : capture + pré-remplissage des mots de passe (cf. [PasswordCapture]). */
     private lateinit var capture: PasswordCapture
 
+    /** Miniature automatique des vidéos (cf. [VideoPip]). */
+    private lateinit var pip: VideoPip
+
+    /** Entré en miniature et pas encore revenu en plein écran. */
+    private var pipSession = false
+    private var findWasVisible = false
+
     /**
      * WebView communes (sécurité, NyxGuard, téléchargements, fichiers, plein
      * écran, permissions, Version ordinateur) — partagé avec [WebAppActivity].
@@ -126,6 +134,8 @@ class MainActivity : AppCompatActivity() {
 
         assetLoader = NewTabPage.loader(this)
         capture = PasswordCapture(this)
+        pip = VideoPip(this, { current }, { setup.isFullscreen })
+        setup.onFullscreenChanged = { pip.update() }
         bindChrome()
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -497,6 +507,7 @@ class MainActivity : AppCompatActivity() {
             onFindResult(tab, activeMatchOrdinal, numberOfMatches)
         }
         capture.attach(webView)
+        pip.attach(webView)
         tabs.add(tab)
         switchTo(tab)
         load(tab, target)
@@ -522,6 +533,7 @@ class MainActivity : AppCompatActivity() {
         }
         tab.webView.onResume()
         refreshChrome()
+        pip.update()
     }
 
     private fun closeTab(tab: BrowserTab) {
@@ -542,6 +554,7 @@ class MainActivity : AppCompatActivity() {
     private fun releaseTab(tab: BrowserTab) {
         if (tab === current) closeFindBar()
         setup.releaseTab(tab)
+        pip.detach(tab.webView)
     }
 
     // ── Sélecteur d'onglets ────────────────────────────────────────────────
@@ -680,13 +693,49 @@ class MainActivity : AppCompatActivity() {
         WebAppInstaller.onHostResumed(this)
         // Mises à jour intégrées : au plus une vérification par 24 h.
         UpdateChecker.onResume(this, root)
+        if (!isInPictureInPictureMode) pipSession = false
+        // Réglage peut-être changé entre-temps.
+        pip.update()
     }
 
     override fun onPause() {
         WebAppInstaller.onHostPaused()
-        current?.webView?.onPause()
+        // En miniature, la vidéo doit continuer : pas de onPause() WebView.
+        if (!isInPictureInPictureMode) current?.webView?.onPause()
         CookieManager.getInstance().flush()
         super.onPause()
+    }
+
+    override fun onStop() {
+        // Miniature fermée : vidéo en pause, WebView mise au repos.
+        if (pipSession) {
+            pipSession = false
+            pip.onClosed()
+            current?.webView?.onPause()
+        }
+        super.onStop()
+    }
+
+    /** Avant Android 12 : bouton d'accueil pendant une vidéo → miniature. */
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        pip.onUserLeaveHint()
+    }
+
+    override fun onPictureInPictureModeChanged(inPip: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(inPip, newConfig)
+        if (inPip) {
+            pipSession = true
+            findWasVisible = findBar.visibility == View.VISIBLE
+            findViewById<View>(R.id.toolbar).visibility = View.GONE
+            progress.visibility = View.GONE
+            findBar.visibility = View.GONE
+        } else {
+            findViewById<View>(R.id.toolbar).visibility = View.VISIBLE
+            if (findWasVisible) findBar.visibility = View.VISIBLE
+            refreshProgress()
+        }
+        pip.onPipModeChanged(inPip)
     }
 
     override fun onDestroy() {
@@ -707,6 +756,7 @@ class MainActivity : AppCompatActivity() {
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
             tab.pageUrl = url ?: ""
             tab.title = ""
+            pip.reset(view)
             if (tab === current) {
                 refreshAddress()
                 refreshNav()

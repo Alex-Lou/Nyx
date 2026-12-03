@@ -39,6 +39,7 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var adblock: SwitchCompat
     private lateinit var savePasswords: SwitchCompat
     private lateinit var desktopDefault: SwitchCompat
+    private lateinit var videoPip: SwitchCompat
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -158,6 +159,26 @@ class SettingsActivity : AppCompatActivity() {
             tag = DESKTOP_TAG
         })
 
+        videoPip = SwitchCompat(this).apply {
+            text = getString(R.string.settings_video_pip)
+            textSize = 15f
+            setTextColor(NyxUi.color(this@SettingsActivity, R.color.nyx_text))
+            val pad = NyxUi.dp(this@SettingsActivity, 16)
+            setPadding(pad, pad, pad, 0)
+            NyxTheme.tint(this, NyxTheme.of(this@SettingsActivity))
+            setOnCheckedChangeListener { _, checked ->
+                if (!applying) VideoPip.setEnabled(this@SettingsActivity, checked)
+            }
+        }
+        content.addView(videoPip, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        content.addView(TextView(this).apply {
+            text = getString(R.string.settings_video_pip_desc)
+            textSize = 13f
+            setTextColor(NyxUi.color(this@SettingsActivity, R.color.nyx_dim))
+            val pad = NyxUi.dp(this@SettingsActivity, 16)
+            setPadding(pad, 0, pad, 0)
+        })
+
         content.addView(NyxUi.section(this, getString(R.string.settings_webapps)))
         content.addView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -262,6 +283,7 @@ class SettingsActivity : AppCompatActivity() {
         savePasswords.isChecked = s.savePasswords
         savePasswords.isEnabled = open
         desktopDefault.isChecked = DesktopMode.defaultOn(this)
+        videoPip.isChecked = VideoPip.enabled(this)
         applying = false
         renderMaster(open, s.master)
         renderDesktop()

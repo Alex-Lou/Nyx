@@ -51,6 +51,7 @@
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation"
             android:exported="true"
+            android:supportsPictureInPicture="true"
             android:launchMode="singleTask"
             android:theme="@style/Theme.Nyx.Splash"
             android:windowSoftInputMode="adjustResize">
@@ -101,6 +102,7 @@
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation"
             android:documentLaunchMode="intoExisting"
             android:exported="false"
+            android:supportsPictureInPicture="true"
             android:taskAffinity="io.nyx.browser.webapp"
             android:theme="@style/Theme.Nyx"
             android:windowSoftInputMode="adjustResize" />

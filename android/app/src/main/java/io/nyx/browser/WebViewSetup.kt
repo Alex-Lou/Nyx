@@ -88,6 +88,9 @@ class WebViewSetup(
             deliverFiles(result)
         }
 
+    /** Entrée / sortie du plein écran vidéo (miniature automatique suspendue). */
+    var onFullscreenChanged: (() -> Unit)? = null
+
     val fullscreenTab: BrowserTab? get() = customViewTab
     val isFullscreen: Boolean get() = customView != null
 
@@ -440,6 +443,7 @@ class WebViewSetup(
         }
         activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+        onFullscreenChanged?.invoke()
     }
 
     /**
@@ -460,6 +464,7 @@ class WebViewSetup(
         activity.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         if (notifyPage) callback?.onCustomViewHidden()
+        onFullscreenChanged?.invoke()
     }
 
     // ── Envoi de fichiers ──────────────────────────────────────────────────

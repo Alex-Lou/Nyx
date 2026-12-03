@@ -158,6 +158,29 @@ expliqué) sinon. Coupé, Nyx garde exactement son propre thème.
   (`app.wuos.action.UPDATE_APP`) n'est proposé qu'en secours, quand
   l'installation d'applis inconnues est refusée à Nyx.
 
+## Miniature automatique des vidéos
+
+Comme l'app YouTube : une vidéo joue, bouton d'accueil → elle continue
+dans une miniature (Picture-in-Picture), dans le navigateur comme dans les
+applis web installées. Réglages → Navigation → « Miniature automatique des
+vidéos » (activé par défaut).
+
+- **Détection** (`VideoPip`) : script injecté au début de chaque document,
+  dans tous les cadres (`addDocumentStartJavaScript`), qui écoute `play`,
+  `pause`, `ended`, `volumechange` en phase de capture. Seule compte une
+  vidéo vraiment regardée : en lecture, son audible, `readyState >= 2`,
+  au moins 200 × 112 px affichés (une pub muette ne déclenche rien). Il
+  prévient Nyx par `addWebMessageListener` (objet `nyx_pip`, aucun objet
+  Java exposé comme avec `addJavascriptInterface`) ; seuls les messages de
+  l'onglet courant pilotent la miniature.
+- **Entrée** : Android 12+ `setPictureInPictureParams` (`setAutoEnterEnabled`
+  armé seulement pendant une vidéo, format borné à 1:2.39 – 2.39:1) ;
+  avant, `onUserLeaveHint` → `enterPictureInPictureMode`. Jamais sur la page
+  Nouvel onglet, ni pendant un plein écran vidéo, ni réglage coupé.
+- **Dans la miniature** : barres de Nyx masquées, la vidéo occupe tout le
+  cadre (style injecté, rendu à la sortie) ; la WebView n'est pas mise en
+  pause. Fermer la miniature met la vidéo en pause.
+
 ## Installer l'APK sur son téléphone
 
 1. Sur GitHub, ouvrir l'onglet **Actions** du dépôt, puis le workflow
@@ -225,7 +248,7 @@ par chaque push sur `develop` qui touche `android/`, `crates/nyx-core/`,
 | `crates/vault` | Coffre SQLCipher partagé avec le PC (schéma, clés, rechiffrement). |
 | `crates/nyx-sync` | Appairage QR (Noise XXpsk3) et synchronisation LAN (Noise KK, mDNS) partagés avec le PC. |
 | `crates/nyx-ffi` | Pont JNI mince (`io.nyx.browser.NyxCore`, `io.nyx.browser.NyxVault`, `io.nyx.browser.NyxSync`) : helpers purs testés sur l'hôte (`vault_api`, `sync_api`, `webapp_api`) + marshalling. État global en `OnceLock` / `Mutex`, sûr entre threads ; listes en JSON. |
-| `android/app` | Interface Kotlin : `MainActivity` (onglets, barre, menu, retour, recherche), `WebViewSetup` (WebView communes aux onglets et aux applis : sécurité, NyxGuard, téléchargements, fichiers, plein écran, permissions, console), `DesktopMode` (Version ordinateur), `WebAppInstaller` + `WebAppStore` + `WebAppActivity` (applis web), `SourceActivity` + `PageTools` (code source, console), `NewTabPage` (page servie par `WebViewAssetLoader` sur `https://appassets.androidplatform.net/`), `NyxApp` (chargement des listes en arrière-plan), `WuLook` + `NyxTheme` (« Suivre WuOS », palette de l'interface), `VaultRepo` + `KeyStoreWrap` (coffre, clé d'appareil), `VaultDialogs` (bienvenue, déverrouillage, mot de passe principal), `PasswordCapture` (capture, pré-remplissage), `LibraryActivity` (Favoris / Historique / Mots de passe), `SettingsActivity`, `NyxSync` + `SyncRepo` + `DevicesActivity` (appareils liés). |
+| `android/app` | Interface Kotlin : `MainActivity` (onglets, barre, menu, retour, recherche), `WebViewSetup` (WebView communes aux onglets et aux applis : sécurité, NyxGuard, téléchargements, fichiers, plein écran, permissions, console), `DesktopMode` (Version ordinateur), `WebAppInstaller` + `WebAppStore` + `WebAppActivity` (applis web), `SourceActivity` + `PageTools` (code source, console), `NewTabPage` (page servie par `WebViewAssetLoader` sur `https://appassets.androidplatform.net/`), `NyxApp` (chargement des listes en arrière-plan), `WuLook` + `NyxTheme` (« Suivre WuOS », palette de l'interface), `VideoPip` (miniature des vidéos), `VaultRepo` + `KeyStoreWrap` (coffre, clé d'appareil), `VaultDialogs` (bienvenue, déverrouillage, mot de passe principal), `PasswordCapture` (capture, pré-remplissage), `LibraryActivity` (Favoris / Historique / Mots de passe), `SettingsActivity`, `NyxSync` + `SyncRepo` + `DevicesActivity` (appareils liés). |
 
 Les fichiers `assets/newtab.html`, `assets/password_capture.js` et
 `assets/filterlists/*.txt.gz` du dépôt

@@ -3,6 +3,7 @@ package io.nyx.browser
 import android.app.ActivityManager
 import android.content.Intent
 import android.content.res.ColorStateList
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
@@ -58,6 +59,11 @@ class WebAppActivity : AppCompatActivity() {
     private var barColor: Int = 0
     private var barForeground: Int = Color.WHITE
     private var alive = false
+
+    /** Miniature automatique des vidéos, comme dans le navigateur. */
+    private var pip: VideoPip? = null
+    private var pipSession = false
+    private var barWasVisible = false
 
     private val setup = WebViewSetup(this) { alive && it === tab }
 
@@ -135,6 +141,8 @@ class WebAppActivity : AppCompatActivity() {
         webView.webChromeClient = AppChrome(tab)
         capture = PasswordCapture(this)
         capture.attach(webView)
+        pip = VideoPip(this, { if (alive) tab else null }, { setup.isFullscreen }).also { it.attach(webView) }
+        setup.onFullscreenChanged = { pip?.update() }
         container.addView(webView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -320,10 +328,43 @@ class WebAppActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         if (alive) tab.webView.onResume()
+        if (!isInPictureInPictureMode) pipSession = false
+        pip?.update()
+    }
+
+    override fun onStop() {
+        // Miniature fermée : vidéo en pause, WebView mise au repos.
+        if (pipSession && alive) {
+            pipSession = false
+            pip?.onClosed()
+            tab.webView.onPause()
+        }
+        super.onStop()
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        pip?.onUserLeaveHint()
+    }
+
+    override fun onPictureInPictureModeChanged(inPip: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(inPip, newConfig)
+        if (!alive) return
+        if (inPip) {
+            pipSession = true
+            barWasVisible = bar.visibility == View.VISIBLE
+            bar.visibility = View.GONE
+            progress.visibility = View.GONE
+        } else {
+            if (barWasVisible) bar.visibility = View.VISIBLE
+        }
+        applyTopInset()
+        pip?.onPipModeChanged(inPip)
     }
 
     override fun onPause() {
-        if (alive) tab.webView.onPause()
+        // En miniature, la vidéo doit continuer : pas de onPause() WebView.
+        if (alive && !isInPictureInPictureMode) tab.webView.onPause()
         CookieManager.getInstance().flush()
         super.onPause()
     }
@@ -332,6 +373,7 @@ class WebAppActivity : AppCompatActivity() {
         if (alive) {
             alive = false
             capture.release()
+            pip?.detach(tab.webView)
             setup.releaseTab(tab)
             setup.destroyWebView(tab.webView)
         }
@@ -353,6 +395,7 @@ class WebAppActivity : AppCompatActivity() {
 
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
             tab.pageUrl = url ?: ""
+            pip?.reset(view)
             if (url != null) showOrigin(url)
         }
 
