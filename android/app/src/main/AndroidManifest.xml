@@ -3,6 +3,12 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
+
+    <!-- « Suivre WuOS » (docs/wuos-contrat.md) : sans cette déclaration,
+         Android 11+ cache le lanceur WuOS (thème + mise à jour de secours). -->
+    <queries>
+        <package android:name="app.wuos" />
+    </queries>
     <!-- Appareils liés : Wi-Fi actif ? (ConnectivityManager) et réception des
          annonces mDNS du PC (WifiManager.MulticastLock, pendant la
          découverte seulement). Aucune n'est « dangereuse ». -->

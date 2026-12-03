@@ -57,7 +57,7 @@ object PageTools {
     private enum class Filter { ALL, ERRORS, WARNINGS, INFOS }
 
     fun showConsole(activity: AppCompatActivity, log: ConsoleLog, title: String) {
-        val dialog = BottomSheetDialog(activity)
+        val dialog = BottomSheetDialog(NyxTheme.ui(activity))
         val pad = NyxUi.dp(activity, 16)
         var filter = Filter.ALL
 

@@ -16,6 +16,57 @@
         <item name="android:isLightTheme" tools:targetApi="29">false</item>
     </style>
 
+    <!-- « Suivre WuOS » : bases claire / sombre des menus, dialogues et
+         WebView (prefers-color-scheme suit isLightTheme, targetSdk ≥ 33).
+         Les couleurs exactes de WuOS sont posées par NyxTheme ; ces
+         overlays ne fournissent que des neutres lisibles. Sans WuOS :
+         jamais appliqués. -->
+    <style name="ThemeOverlay.Nyx.Light" parent="">
+        <item name="android:isLightTheme" tools:targetApi="29">true</item>
+        <item name="isLightTheme">true</item>
+        <item name="android:textColorPrimary">@android:color/primary_text_light</item>
+        <item name="android:textColorSecondary">@android:color/secondary_text_light</item>
+        <item name="android:textColorHint">@android:color/hint_foreground_light</item>
+        <item name="android:colorBackground">#FFFBFE</item>
+        <item name="colorControlNormal">#49454F</item>
+        <item name="colorOnBackground">#1C1B1F</item>
+        <item name="colorSurface">#FFFBFE</item>
+        <item name="colorOnSurface">#1C1B1F</item>
+        <item name="colorOnSurfaceVariant">#49454F</item>
+        <item name="colorSurfaceContainerLowest">#FFFFFF</item>
+        <item name="colorSurfaceContainerLow">#F7F2FA</item>
+        <item name="colorSurfaceContainer">#F3EDF7</item>
+        <item name="colorSurfaceContainerHigh">#ECE6F0</item>
+        <item name="colorSurfaceContainerHighest">#E6E0E9</item>
+        <item name="colorOutline">#79747E</item>
+        <item name="colorOutlineVariant">#CAC4D0</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar" tools:targetApi="27">true</item>
+    </style>
+
+    <style name="ThemeOverlay.Nyx.Dark" parent="">
+        <item name="android:isLightTheme" tools:targetApi="29">false</item>
+        <item name="isLightTheme">false</item>
+        <item name="android:textColorPrimary">@android:color/primary_text_dark</item>
+        <item name="android:textColorSecondary">@android:color/secondary_text_dark</item>
+        <item name="android:textColorHint">@android:color/hint_foreground_dark</item>
+        <item name="android:colorBackground">@color/nyx_void</item>
+        <item name="colorControlNormal">#CAC4D0</item>
+        <item name="colorOnBackground">#E6E1E5</item>
+        <item name="colorSurface">@color/nyx_surface</item>
+        <item name="colorOnSurface">#E6E1E5</item>
+        <item name="colorOnSurfaceVariant">#CAC4D0</item>
+        <item name="colorSurfaceContainerLowest">#0F0D13</item>
+        <item name="colorSurfaceContainerLow">#1D1B20</item>
+        <item name="colorSurfaceContainer">#211F26</item>
+        <item name="colorSurfaceContainerHigh">#2B2930</item>
+        <item name="colorSurfaceContainerHighest">#36343B</item>
+        <item name="colorOutline">#938F99</item>
+        <item name="colorOutlineVariant">#49454F</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar" tools:targetApi="27">false</item>
+    </style>
+
     <!-- Splash animé (androidx core-splashscreen) : AVD lune + vague, 800 ms. -->
     <style name="Theme.Nyx.Splash" parent="Theme.SplashScreen">
         <item name="windowSplashScreenBackground">@color/nyx_splash_bg</item>

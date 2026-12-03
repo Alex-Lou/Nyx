@@ -41,7 +41,6 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewAssetLoader
 import androidx.webkit.WebViewFeature
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import java.io.ByteArrayInputStream
 import java.net.URISyntaxException
 
@@ -97,7 +96,7 @@ class WebViewSetup(
     /** Réglages de sécurité, UA (mobile / ordinateur), téléchargements. */
     fun configure(tab: BrowserTab, initialUrl: String?) {
         val webView = tab.webView
-        webView.setBackgroundColor(ContextCompat.getColor(activity, R.color.nyx_void))
+        webView.setBackgroundColor(NyxTheme.color(activity, R.color.nyx_void))
         val s = webView.settings
         s.javaScriptEnabled = true
         s.domStorageEnabled = true
@@ -382,7 +381,7 @@ class WebViewSetup(
     /** Dialogue « <hôte> veut utiliser … » ; fermé sans choix = refus. */
     private fun askUser(tab: BrowserTab, message: String, onAllow: () -> Unit, onDeny: () -> Unit) {
         var allowed = false
-        val dialog = MaterialAlertDialogBuilder(activity)
+        val dialog = NyxTheme.dialog(activity)
             .setTitle(R.string.perm_title)
             .setMessage(message)
             .setPositiveButton(R.string.perm_allow) { _, _ -> allowed = true }
@@ -583,6 +582,9 @@ class WebViewSetup(
         /** Thread réseau : aucun appel aux méthodes de WebView ici. */
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
             val uri = request.url
+            // Polices WuOS : la page Nouvel onglet seulement (aucun site ne
+            // peut sonder leur présence).
+            if (NewTabPage.isFont(uri) && !NewTabPage.isNewTab(tab.pageUrl)) return NewTabPage.notFound()
             if (assetLoader != null && NewTabPage.isAppAssets(uri)) {
                 return assetLoader.shouldInterceptRequest(uri) ?: NewTabPage.notFound()
             }

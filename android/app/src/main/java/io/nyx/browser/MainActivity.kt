@@ -7,7 +7,10 @@ import android.animation.ObjectAnimator
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
@@ -34,7 +37,6 @@ import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.ViewCompat
@@ -86,6 +88,8 @@ class MainActivity : AppCompatActivity() {
         val splash = installSplashScreen()
         super.onCreate(savedInstanceState)
         setupSplashExit(splash)
+        // « Suivre WuOS » : les onglets vivent ici, on re-teinte sans recréer.
+        NyxTheme.track(this) { onPaletteChanged() }
 
         WindowCompat.setDecorFitsSystemWindows(window, false)
         setContentView(R.layout.activity_main)
@@ -109,6 +113,7 @@ class MainActivity : AppCompatActivity() {
             isAppearanceLightStatusBars = false
             isAppearanceLightNavigationBars = false
         }
+        applyPalette()
         ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
             val bars = insets.getInsets(
                 WindowInsetsCompat.Type.systemBars() or
@@ -173,6 +178,48 @@ class MainActivity : AppCompatActivity() {
     private fun reducedMotion(): Boolean =
         Settings.Global.getFloat(contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
 
+    // ── Thème (Nyx ou WuOS, cf. NyxTheme) ─────────────────────────────────
+
+    /** Interface déjà re-teinte une fois : il faut aussi pouvoir revenir à Nyx. */
+    private var themed = false
+
+    /**
+     * Couleurs et polices de la palette en vigueur. Thème Nyx jamais quitté :
+     * rien n'est touché (mises en page XML d'origine).
+     */
+    private fun applyPalette() {
+        val p = NyxTheme.of(this)
+        if (!p.following && !themed) return
+        themed = true
+        NyxTheme.applyWindow(this, p)
+        root.setBackgroundColor(p.bar)
+        container.setBackgroundColor(p.canvas)
+        for (field in listOf(address, findInput)) {
+            field.background = NyxTheme.fieldBackground(this, p)
+            field.setTextColor(p.text)
+            field.setHintTextColor(p.muted)
+            if (p.textFont != null) NyxTheme.font(field, p) else field.typeface = Typeface.DEFAULT
+        }
+        val icons = ColorStateList.valueOf(p.icon)
+        for (id in intArrayOf(R.id.btn_back, R.id.btn_forward, R.id.btn_reload, R.id.btn_menu, R.id.find_prev, R.id.find_next)) {
+            findViewById<ImageButton>(id).imageTintList = icons
+        }
+        findViewById<ImageButton>(R.id.find_close).imageTintList = ColorStateList.valueOf(p.text2)
+        btnTabs.setTextColor(p.icon)
+        btnTabs.background = NyxTheme.rounded(this, Color.TRANSPARENT, p.icon, 6f, 1.5f)
+        if (p.digitsFont != null || p.textFont != null) NyxTheme.digits(btnTabs, p, bold = true) else btnTabs.typeface = Typeface.DEFAULT_BOLD
+        findBar.setBackgroundColor(p.surface)
+        findCount.setTextColor(p.text2)
+        progress.progressTintList = ColorStateList.valueOf(p.accent)
+        for (tab in tabs) tab.webView.setBackgroundColor(p.canvas)
+    }
+
+    /** Palette changée (WuOS ou réglage) : interface re-teinte, Nouvel onglet relu. */
+    private fun onPaletteChanged() {
+        applyPalette()
+        for (tab in tabs) if (NewTabPage.isNewTab(tab.pageUrl)) tab.webView.reload()
+    }
+
     // ── Barre d'outils ─────────────────────────────────────────────────────
 
     private fun bindChrome() {
@@ -230,7 +277,7 @@ class MainActivity : AppCompatActivity() {
 
     /** Appui long sur le compteur d'onglets. */
     private fun showQuickMenu(anchor: View) {
-        val menu = PopupMenu(this, anchor)
+        val menu = PopupMenu(NyxTheme.ui(this), anchor)
         menu.menu.add(Menu.NONE, MENU_FIND, Menu.NONE, R.string.find_in_page)
         menu.menu.add(Menu.NONE, MENU_NEW_TAB, Menu.NONE, R.string.new_tab)
         menu.setOnMenuItemClickListener { item ->
@@ -249,7 +296,7 @@ class MainActivity : AppCompatActivity() {
      * console, bibliothèque, réglages.
      */
     private fun showMainMenu(anchor: View) {
-        val menu = PopupMenu(this, anchor)
+        val menu = PopupMenu(NyxTheme.ui(this), anchor)
         val tab = current
         val url = tab?.pageUrl.orEmpty()
         val canStar = bookmarkable(url)
@@ -439,7 +486,8 @@ class MainActivity : AppCompatActivity() {
     // ── Onglets ────────────────────────────────────────────────────────────
 
     private fun openTab(url: String?) {
-        val webView = WebView(this)
+        // Contexte thématisé : prefers-color-scheme suit le `light` de WuOS.
+        val webView = WebView(NyxTheme.ui(this))
         val tab = BrowserTab(webView)
         val target = url ?: VaultRepo.homeUrl().ifEmpty { NewTabPage.URL }
         setup.configure(tab, target)
@@ -499,13 +547,14 @@ class MainActivity : AppCompatActivity() {
     // ── Sélecteur d'onglets ────────────────────────────────────────────────
 
     private fun showTabSwitcher() {
-        val dialog = BottomSheetDialog(this)
+        val dialog = BottomSheetDialog(NyxTheme.ui(this))
         val pad = dp(16)
+        val palette = NyxTheme.of(this)
 
         val list = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(pad, pad, pad, pad)
-            setBackgroundColor(ContextCompat.getColor(this@MainActivity, R.color.nyx_surface))
+            setBackgroundColor(NyxTheme.color(this@MainActivity, R.color.nyx_surface))
         }
 
         val header = LinearLayout(this).apply {
@@ -516,13 +565,15 @@ class MainActivity : AppCompatActivity() {
             TextView(this).apply {
                 text = getString(R.string.tabs_title)
                 textSize = 18f
-                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.nyx_text))
+                setTextColor(NyxTheme.color(this@MainActivity, R.color.nyx_text))
+                NyxTheme.font(this, palette)
             },
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
         )
         header.addView(
             MaterialButton(this).apply {
                 text = getString(R.string.new_tab)
+                NyxTheme.tint(this, palette)
                 setOnClickListener {
                     dialog.dismiss()
                     openTab(null)
@@ -543,7 +594,8 @@ class MainActivity : AppCompatActivity() {
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
                 val color = if (tab === current) R.color.nyx_aurora else R.color.nyx_text
-                setTextColor(ContextCompat.getColor(this@MainActivity, color))
+                setTextColor(NyxTheme.color(this@MainActivity, color))
+                NyxTheme.font(this, palette)
                 setPadding(0, dp(12), dp(8), dp(12))
                 setOnClickListener {
                     dialog.dismiss()
@@ -554,6 +606,7 @@ class MainActivity : AppCompatActivity() {
             row.addView(
                 ImageButton(this).apply {
                     setImageResource(R.drawable.ic_close)
+                    if (palette.following) imageTintList = ColorStateList.valueOf(palette.text2)
                     contentDescription = getString(R.string.cd_close_tab)
                     setBackgroundResource(android.R.color.transparent)
                     setOnClickListener {

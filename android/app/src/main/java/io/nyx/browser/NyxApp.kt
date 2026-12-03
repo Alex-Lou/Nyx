@@ -12,6 +12,9 @@ class NyxApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // « Suivre WuOS » : dernière palette connue, puis relecture en fond.
+        WuLook.restore(this)
+        NyxTheme.init(this)
         val worker = Thread({ loadFilterLists() }, "nyx-filters")
         worker.priority = Thread.NORM_PRIORITY - 1
         worker.start()

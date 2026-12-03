@@ -17,7 +17,6 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.SwitchCompat
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
 
 /**
  * Réglages Android, persistés dans le coffre (clé `app_settings`, même
@@ -43,6 +42,8 @@ class SettingsActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Palette changée (WuOS ou réglage ci-dessous) : écran recréé.
+        NyxTheme.track(this)
         val root = NyxUi.root(this)
         root.addView(NyxUi.header(this, getString(R.string.settings_title)))
         // Tablette : colonne centrée, largeur bornée (pas de lignes étirées).
@@ -102,6 +103,7 @@ class SettingsActivity : AppCompatActivity() {
                     tag = id
                     this.id = View.generateViewId()
                     setTextColor(NyxUi.color(this@SettingsActivity, R.color.nyx_text))
+                    NyxTheme.tint(this, NyxTheme.of(this@SettingsActivity))
                 })
             }
             setOnCheckedChangeListener { _, _ -> save() }
@@ -115,7 +117,7 @@ class SettingsActivity : AppCompatActivity() {
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
             imeOptions = EditorInfo.IME_ACTION_DONE
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
-            setBackgroundResource(R.drawable.address_bg)
+            background = NyxTheme.fieldBackground(context)
             setTextColor(NyxUi.color(this@SettingsActivity, R.color.nyx_text))
             setHintTextColor(NyxUi.color(this@SettingsActivity, R.color.nyx_dim))
             setPadding(pad, 0, pad, 0)
@@ -136,6 +138,8 @@ class SettingsActivity : AppCompatActivity() {
         adblock = addSwitch(getString(R.string.settings_adblock))
         savePasswords = addSwitch(getString(R.string.settings_save_passwords))
 
+        buildAppearance()
+
         content.addView(NyxUi.section(this, getString(R.string.settings_browsing)))
         desktopDefault = SwitchCompat(this).apply {
             text = getString(R.string.settings_desktop_default)
@@ -143,6 +147,7 @@ class SettingsActivity : AppCompatActivity() {
             setTextColor(NyxUi.color(this@SettingsActivity, R.color.nyx_text))
             val pad = NyxUi.dp(this@SettingsActivity, 16)
             setPadding(pad, pad / 2, pad, 0)
+            NyxTheme.tint(this, NyxTheme.of(this@SettingsActivity))
             setOnCheckedChangeListener { _, checked ->
                 if (!applying) DesktopMode.setDefault(this@SettingsActivity, checked)
             }
@@ -189,6 +194,43 @@ class SettingsActivity : AppCompatActivity() {
         })
     }
 
+    /**
+     * « Suivre le thème de WuOS » : actif par défaut quand le lanceur WuOS
+     * (provider authentique) est installé ; grisé et expliqué sinon.
+     */
+    private fun buildAppearance() {
+        val pad = NyxUi.dp(this, 16)
+        val installed = WuLook.installed
+        content.addView(NyxUi.section(this, getString(R.string.settings_appearance)))
+        content.addView(
+            SwitchCompat(this).apply {
+                text = getString(R.string.settings_follow_wuos)
+                textSize = 15f
+                setTextColor(NyxUi.color(this@SettingsActivity, R.color.nyx_text))
+                setPadding(pad, pad / 2, pad, 0)
+                isEnabled = installed
+                isChecked = installed && NyxTheme.followPref(this@SettingsActivity)
+                NyxTheme.tint(this, NyxTheme.of(this@SettingsActivity))
+                setOnCheckedChangeListener { _, checked ->
+                    if (installed) NyxTheme.setFollow(this@SettingsActivity, checked)
+                }
+            },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+        )
+        val theme = NyxTheme.wuState(this)?.palette?.theme.orEmpty()
+        val desc = when {
+            !installed -> getString(R.string.settings_follow_wuos_absent)
+            theme.isNotEmpty() -> getString(R.string.settings_follow_wuos_named, theme)
+            else -> getString(R.string.settings_follow_wuos_desc)
+        }
+        content.addView(TextView(this).apply {
+            text = desc
+            textSize = 13f
+            setTextColor(NyxUi.color(this@SettingsActivity, R.color.nyx_dim))
+            setPadding(pad, 0, pad, pad / 2)
+        })
+    }
+
     private fun addSwitch(label: String): SwitchCompat {
         val s = SwitchCompat(this).apply {
             text = label
@@ -196,6 +238,7 @@ class SettingsActivity : AppCompatActivity() {
             setTextColor(NyxUi.color(this@SettingsActivity, R.color.nyx_text))
             val pad = NyxUi.dp(this@SettingsActivity, 16)
             setPadding(pad, pad / 2, pad, pad / 2)
+            NyxTheme.tint(this, NyxTheme.of(this@SettingsActivity))
             setOnCheckedChangeListener { _, _ -> save() }
         }
         content.addView(s, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -256,6 +299,7 @@ class SettingsActivity : AppCompatActivity() {
                 setTextColor(NyxUi.color(this@SettingsActivity, R.color.nyx_text))
                 setPadding(pad, pad / 2, pad, 0)
                 isChecked = UpdateChecker.autoCheck(this@SettingsActivity)
+                NyxTheme.tint(this, NyxTheme.of(this@SettingsActivity))
                 setOnCheckedChangeListener { _, checked -> UpdateChecker.setAutoCheck(this@SettingsActivity, checked) }
             },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
@@ -348,7 +392,7 @@ class SettingsActivity : AppCompatActivity() {
                     startActivity(WebAppStore.launchIntent(this@SettingsActivity, app.id))
                 })
                 addView(NyxUi.textButton(this@SettingsActivity, getString(R.string.webapp_uninstall)) {
-                    MaterialAlertDialogBuilder(this@SettingsActivity)
+                    NyxTheme.dialog(this@SettingsActivity)
                         .setTitle(getString(R.string.webapp_uninstall_title, app.label))
                         .setMessage(R.string.webapp_uninstall_message)
                         .setPositiveButton(R.string.webapp_uninstall) { _, _ ->

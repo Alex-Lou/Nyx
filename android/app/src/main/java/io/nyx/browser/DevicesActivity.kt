@@ -20,7 +20,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanIntentResult
 import com.journeyapps.barcodescanner.ScanOptions
@@ -62,6 +61,8 @@ class DevicesActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Pas de recréation (appairage en cours) : nouveau thème à la prochaine ouverture.
+        NyxTheme.track(this) {}
         val root = NyxUi.root(this)
         root.addView(NyxUi.header(this, getString(R.string.devices_title)))
         content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -107,7 +108,7 @@ class DevicesActivity : AppCompatActivity() {
             imeOptions = EditorInfo.IME_ACTION_DONE
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
             filters = arrayOf<InputFilter>(InputFilter.LengthFilter(64))
-            setBackgroundResource(R.drawable.address_bg)
+            background = NyxTheme.fieldBackground(context)
             setTextColor(NyxUi.color(this@DevicesActivity, R.color.nyx_text))
             setHintTextColor(NyxUi.color(this@DevicesActivity, R.color.nyx_dim))
             setHint(R.string.devices_name_hint)
@@ -216,7 +217,7 @@ class DevicesActivity : AppCompatActivity() {
     }
 
     private fun confirmRevoke(device: SyncRepo.Device) {
-        MaterialAlertDialogBuilder(this)
+        NyxTheme.dialog(this)
             .setTitle(getString(R.string.devices_remove_title, device.name))
             .setMessage(R.string.devices_remove_message)
             .setNegativeButton(android.R.string.cancel, null)
@@ -276,7 +277,7 @@ class DevicesActivity : AppCompatActivity() {
             setPadding(NyxUi.dp(this@DevicesActivity, 20), NyxUi.dp(this@DevicesActivity, 8), NyxUi.dp(this@DevicesActivity, 20), 0)
             addView(field)
         }
-        MaterialAlertDialogBuilder(this)
+        NyxTheme.dialog(this)
             .setTitle(R.string.devices_pair_code)
             .setMessage(R.string.devices_code_message)
             .setView(box)
@@ -301,7 +302,7 @@ class DevicesActivity : AppCompatActivity() {
                 setPadding(NyxUi.dp(this@DevicesActivity, 16), 0, 0, 0)
             })
         }
-        val builder = MaterialAlertDialogBuilder(this).setView(box).setCancelable(false)
+        val builder = NyxTheme.dialog(this).setView(box).setCancelable(false)
         if (cancellable) {
             builder.setNegativeButton(android.R.string.cancel) { _, _ ->
                 SyncRepo.pairCancel()
@@ -348,7 +349,7 @@ class DevicesActivity : AppCompatActivity() {
             setTextColor(NyxUi.color(this@DevicesActivity, R.color.nyx_aurora))
             setPadding(0, NyxUi.dp(this@DevicesActivity, 16), 0, NyxUi.dp(this@DevicesActivity, 8))
         }
-        MaterialAlertDialogBuilder(this)
+        NyxTheme.dialog(this)
             .setTitle(R.string.devices_confirm_title)
             .setMessage(getString(R.string.devices_confirm_message, c.pc))
             .setView(big)
@@ -375,7 +376,7 @@ class DevicesActivity : AppCompatActivity() {
     private fun finished(pc: String) {
         pairing = false
         refresh()
-        MaterialAlertDialogBuilder(this)
+        NyxTheme.dialog(this)
             .setTitle(R.string.devices_paired_title)
             .setMessage(getString(R.string.devices_paired_message, pc))
             .setPositiveButton(android.R.string.ok, null)
@@ -387,7 +388,7 @@ class DevicesActivity : AppCompatActivity() {
 
     private fun failed(message: String) {
         pairing = false
-        MaterialAlertDialogBuilder(this)
+        NyxTheme.dialog(this)
             .setTitle(R.string.devices_pair_failed)
             .setMessage(message)
             .setPositiveButton(android.R.string.ok, null)

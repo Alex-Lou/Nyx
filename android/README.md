@@ -121,6 +121,43 @@ Fonctions du coffre :
 Android n'a pas encore de navigation privée : quand elle arrivera, ni
 historique, ni capture, ni pré-remplissage (déjà prévu côté Rust).
 
+## Suivre WuOS
+
+Nyx peut prendre le thème du lanceur WuOS (`app.wuos`), selon le contrat
+v1 décrit dans `docs/wuos-contrat.md`. Réglages → Apparence → « Suivre le
+thème de WuOS » : activé par défaut quand WuOS est installé, grisé (et
+expliqué) sinon. Coupé, Nyx garde exactement son propre thème.
+
+- **Lecture** (`WuLook`) : `content://app.wuos.look/look`, hors du thread
+  UI, au lancement, à chaque retour au premier plan et sur `notifyChange`
+  (un `ContentObserver` unique, au niveau de l'application). La dernière
+  palette valide est gardée pour le démarrage suivant.
+- **Sécurité** : l'autorité `app.wuos.look` n'est interrogée que si elle
+  est servie par le paquet `app.wuos` (`resolveContentProvider`) ;
+  `version` ≠ 1 ou une couleur manquante → thème Nyx. Polices copiées
+  dans `cache/wuos/` (5 Mo au plus, signature TTF/OTF/TTC vérifiée,
+  chargement protégé) ; au moindre échec, polices système.
+- **Interface** (`NyxTheme`, seul fournisseur de couleurs) : `bg` → fonds,
+  `elev1` → barres, `surface` → cartes, menus, feuilles et dialogues,
+  `line` → bordures, `text` / `text2` / `muted` → textes, `accent` →
+  progression, onglet actif, boutons, interrupteurs, liens, `accent2` →
+  accents secondaires, `onAccent`, `danger` → erreurs ; icônes des barres
+  système claires ou sombres selon `light`. La fenêtre principale est
+  re-teinte sans perdre ses onglets ; Réglages et Bibliothèque sont
+  recréés ; Appareils liés et Code source prennent le nouveau thème à la
+  prochaine ouverture.
+- **Nouvel onglet** : jetons `--nyx-*` calculés en Rust
+  (`nyx_core::theme::render_tokens`, réutilisable par le desktop), polices
+  WuOS servies à `/wuos/font-text` et `/wuos/font-digits` à cette seule
+  page (CSP `font-src 'self'`).
+- **Pages web** : jamais recolorées ; seul `prefers-color-scheme` suit
+  `light` (thème clair ou sombre de la WebView). Un changement clair ↔
+  sombre vaut pour les onglets ouverts ensuite.
+- **Mises à jour** : le programme signé de Nyx reste la voie principale
+  (manifeste Ed25519, SHA-256, certificat). « Via WuOS »
+  (`app.wuos.action.UPDATE_APP`) n'est proposé qu'en secours, quand
+  l'installation d'applis inconnues est refusée à Nyx.
+
 ## Installer l'APK sur son téléphone
 
 1. Sur GitHub, ouvrir l'onglet **Actions** du dépôt, puis le workflow
@@ -188,7 +225,7 @@ par chaque push sur `develop` qui touche `android/`, `crates/nyx-core/`,
 | `crates/vault` | Coffre SQLCipher partagé avec le PC (schéma, clés, rechiffrement). |
 | `crates/nyx-sync` | Appairage QR (Noise XXpsk3) et synchronisation LAN (Noise KK, mDNS) partagés avec le PC. |
 | `crates/nyx-ffi` | Pont JNI mince (`io.nyx.browser.NyxCore`, `io.nyx.browser.NyxVault`, `io.nyx.browser.NyxSync`) : helpers purs testés sur l'hôte (`vault_api`, `sync_api`, `webapp_api`) + marshalling. État global en `OnceLock` / `Mutex`, sûr entre threads ; listes en JSON. |
-| `android/app` | Interface Kotlin : `MainActivity` (onglets, barre, menu, retour, recherche), `WebViewSetup` (WebView communes aux onglets et aux applis : sécurité, NyxGuard, téléchargements, fichiers, plein écran, permissions, console), `DesktopMode` (Version ordinateur), `WebAppInstaller` + `WebAppStore` + `WebAppActivity` (applis web), `SourceActivity` + `PageTools` (code source, console), `NewTabPage` (page servie par `WebViewAssetLoader` sur `https://appassets.androidplatform.net/`), `NyxApp` (chargement des listes en arrière-plan), `VaultRepo` + `KeyStoreWrap` (coffre, clé d'appareil), `VaultDialogs` (bienvenue, déverrouillage, mot de passe principal), `PasswordCapture` (capture, pré-remplissage), `LibraryActivity` (Favoris / Historique / Mots de passe), `SettingsActivity`, `NyxSync` + `SyncRepo` + `DevicesActivity` (appareils liés). |
+| `android/app` | Interface Kotlin : `MainActivity` (onglets, barre, menu, retour, recherche), `WebViewSetup` (WebView communes aux onglets et aux applis : sécurité, NyxGuard, téléchargements, fichiers, plein écran, permissions, console), `DesktopMode` (Version ordinateur), `WebAppInstaller` + `WebAppStore` + `WebAppActivity` (applis web), `SourceActivity` + `PageTools` (code source, console), `NewTabPage` (page servie par `WebViewAssetLoader` sur `https://appassets.androidplatform.net/`), `NyxApp` (chargement des listes en arrière-plan), `WuLook` + `NyxTheme` (« Suivre WuOS », palette de l'interface), `VaultRepo` + `KeyStoreWrap` (coffre, clé d'appareil), `VaultDialogs` (bienvenue, déverrouillage, mot de passe principal), `PasswordCapture` (capture, pré-remplissage), `LibraryActivity` (Favoris / Historique / Mots de passe), `SettingsActivity`, `NyxSync` + `SyncRepo` + `DevicesActivity` (appareils liés). |
 
 Les fichiers `assets/newtab.html`, `assets/password_capture.js` et
 `assets/filterlists/*.txt.gz` du dépôt

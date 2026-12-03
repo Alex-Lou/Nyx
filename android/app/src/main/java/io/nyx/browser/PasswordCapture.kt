@@ -8,7 +8,6 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import org.json.JSONException
 import org.json.JSONObject
 
@@ -88,7 +87,7 @@ class PasswordCapture(private val activity: AppCompatActivity) {
         }
         dialog?.dismiss()
         var accepted = false
-        val d = MaterialAlertDialogBuilder(activity)
+        val d = NyxTheme.dialog(activity)
             .setTitle(R.string.capture_title)
             .setMessage(question)
             .setPositiveButton(R.string.yes) { _, _ -> accepted = true }

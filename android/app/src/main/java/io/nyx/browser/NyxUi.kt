@@ -9,12 +9,15 @@ import android.view.ViewGroup
 import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.TextView
-import androidx.core.content.ContextCompat
+import android.content.res.ColorStateList
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 
-/** Briques d'interface programmatiques, style Nyx sombre (écrans secondaires). */
+/**
+ * Briques d'interface programmatiques (écrans secondaires), aux couleurs de
+ * [NyxTheme] : palette Nyx, ou celle de WuOS quand on la suit.
+ */
 object NyxUi {
     /**
      * Colonne dont la largeur ne dépasse pas [maxWidth] px (tablette,
@@ -34,7 +37,8 @@ object NyxUi {
 
     fun dp(activity: Activity, value: Int): Int = (value * activity.resources.displayMetrics.density).toInt()
 
-    fun color(activity: Activity, id: Int): Int = ContextCompat.getColor(activity, id)
+    /** Couleur Nyx selon la palette en vigueur (WuOS ou Nyx) : cf. [NyxTheme.color]. */
+    fun color(activity: Activity, id: Int): Int = NyxTheme.color(activity, id)
 
     /**
      * Racine plein écran : edge-to-edge (imposé par targetSdk 35 sur
@@ -44,8 +48,9 @@ object NyxUi {
         WindowCompat.setDecorFitsSystemWindows(activity.window, false)
         val root = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(color(activity, R.color.nyx_deep))
+            setBackgroundColor(NyxTheme.of(activity).bg)
         }
+        NyxTheme.applyWindow(activity)
         ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
             val bars = insets.getInsets(
                 WindowInsetsCompat.Type.systemBars() or
@@ -68,6 +73,7 @@ object NyxUi {
         bar.addView(
             ImageButton(activity).apply {
                 setImageResource(R.drawable.ic_back)
+                imageTintList = ColorStateList.valueOf(NyxTheme.of(activity).icon)
                 contentDescription = activity.getString(R.string.cd_back)
                 setBackgroundResource(android.R.color.transparent)
                 setOnClickListener { activity.finish() }
@@ -79,6 +85,7 @@ object NyxUi {
                 text = title
                 textSize = 19f
                 setTextColor(color(activity, R.color.nyx_text))
+                NyxTheme.font(this, NyxTheme.of(activity))
             },
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
         )
@@ -92,6 +99,7 @@ object NyxUi {
         textSize = 13f
         setAllCaps(true)
         setTextColor(color(activity, R.color.nyx_moon))
+        NyxTheme.font(this, NyxTheme.of(activity))
         setPadding(dp(activity, 16), dp(activity, 20), dp(activity, 16), dp(activity, 6))
     }
 
@@ -104,6 +112,7 @@ object NyxUi {
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
             setTextColor(color(activity, R.color.nyx_text))
+            NyxTheme.font(this, NyxTheme.of(activity))
         })
         if (subtitle.isNotEmpty()) {
             box.addView(TextView(activity).apply {
@@ -112,6 +121,7 @@ object NyxUi {
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.MIDDLE
                 setTextColor(color(activity, R.color.nyx_dim))
+                NyxTheme.font(this, NyxTheme.of(activity))
             })
         }
         return box
@@ -133,6 +143,7 @@ object NyxUi {
     fun iconButton(activity: Activity, icon: Int, description: String, onClick: () -> Unit): ImageButton =
         ImageButton(activity).apply {
             setImageResource(icon)
+            if (NyxTheme.of(activity).following) imageTintList = ColorStateList.valueOf(NyxTheme.of(activity).icon)
             contentDescription = description
             setBackgroundResource(android.R.color.transparent)
             setOnClickListener { onClick() }
@@ -144,6 +155,7 @@ object NyxUi {
         text = label
         textSize = 13f
         setTextColor(color(activity, R.color.nyx_aurora))
+        NyxTheme.font(this, NyxTheme.of(activity))
         gravity = Gravity.CENTER
         isClickable = true
         isFocusable = true

@@ -24,12 +24,10 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.content.ContextCompat
 import androidx.core.graphics.ColorUtils
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
 
 /**
  * Appli web installée : une WebView plein écran, sans barre ni interface
@@ -73,15 +71,13 @@ class WebAppActivity : AppCompatActivity() {
             return
         }
         app = found
-        barColor = (app.themeColor ?: ContextCompat.getColor(this, R.color.nyx_deep)) or OPAQUE
-        val light = ColorUtils.calculateLuminance(barColor) > 0.5
-        barForeground = if (light) Color.BLACK else Color.WHITE
+        // Sans theme_color : barre d'état aux couleurs de Nyx / WuOS, re-teinte
+        // si WuOS change de thème pendant que l'appli vit.
+        NyxTheme.track(this) { if (app.themeColor == null) applyBarColors() }
+        computeBarColors()
 
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        WindowCompat.getInsetsController(window, window.decorView).apply {
-            isAppearanceLightStatusBars = light
-            isAppearanceLightNavigationBars = false
-        }
+        applySystemBars()
 
         val icon = WebAppStore.loadIcon(this, app.id)
         applyTaskDescription(icon)
@@ -98,13 +94,13 @@ class WebAppActivity : AppCompatActivity() {
         progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
             isIndeterminate = false
-            progressTintList = ColorStateList.valueOf(ContextCompat.getColor(this@WebAppActivity, R.color.nyx_aurora))
+            progressTintList = ColorStateList.valueOf(NyxTheme.color(this@WebAppActivity, R.color.nyx_aurora))
             progressBackgroundTintList = ColorStateList.valueOf(Color.TRANSPARENT)
             visibility = View.INVISIBLE
         }
         column.addView(progress, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, NyxUi.dp(this, 2)))
         val container = FrameLayout(this).apply {
-            setBackgroundColor(ContextCompat.getColor(this@WebAppActivity, R.color.nyx_void))
+            setBackgroundColor(NyxTheme.color(this@WebAppActivity, R.color.nyx_void))
         }
         column.addView(container, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         frame.addView(column)
@@ -130,7 +126,8 @@ class WebAppActivity : AppCompatActivity() {
             WindowInsetsCompat.CONSUMED
         }
 
-        val webView = WebView(this)
+        // Contexte thématisé : prefers-color-scheme suit le `light` de WuOS.
+        val webView = WebView(NyxTheme.ui(this))
         tab = BrowserTab(webView)
         alive = true
         setup.configure(tab, app.startUrl)
@@ -149,6 +146,36 @@ class WebAppActivity : AppCompatActivity() {
         showOrigin(app.startUrl)
         // Coffre : clé d'appareil silencieuse, sinon mot de passe principal.
         VaultDialogs.start(this) { capture.onPageFinished(webView, tab.pageUrl) }
+    }
+
+    private fun computeBarColors() {
+        barColor = (app.themeColor ?: NyxTheme.of(this).bar) or OPAQUE
+        barForeground = if (ColorUtils.calculateLuminance(barColor) > 0.5) Color.BLACK else Color.WHITE
+    }
+
+    private fun applySystemBars() {
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = barForeground == Color.BLACK
+            isAppearanceLightNavigationBars = NyxTheme.of(this@WebAppActivity).light
+        }
+    }
+
+    /** Palette Nyx / WuOS changée (appli sans theme_color) : barres re-teintes. */
+    private fun applyBarColors() {
+        computeBarColors()
+        applySystemBars()
+        column.setBackgroundColor(barColor)
+        bar.setBackgroundColor(barColor)
+        val tint = ColorStateList.valueOf(barForeground)
+        for (i in 0 until bar.childCount) {
+            when (val v = bar.getChildAt(i)) {
+                is ImageButton -> v.imageTintList = tint
+                is LinearLayout -> (v.getChildAt(0) as? TextView)?.setTextColor(barForeground)
+            }
+        }
+        progress.progressTintList = ColorStateList.valueOf(NyxTheme.of(this).accent)
+        showOrigin(tab.pageUrl.ifEmpty { app.startUrl })
+        applyTaskDescription(WebAppStore.loadIcon(this, app.id))
     }
 
     private fun buildBar(): LinearLayout {
@@ -214,9 +241,9 @@ class WebAppActivity : AppCompatActivity() {
         val outside = (scheme == "http" || scheme == "https") && !NyxCore.safeInScope(app.scope, url)
         originView.text = if (outside) getString(R.string.webapp_outside, origin) else origin
         originView.setTextColor(
-            if (outside) ContextCompat.getColor(this, R.color.nyx_error) else ColorUtils.setAlphaComponent(barForeground, 0xCC),
+            if (outside) NyxTheme.color(this, R.color.nyx_error) else ColorUtils.setAlphaComponent(barForeground, 0xCC),
         )
-        if (outside) originView.setBackgroundColor(ContextCompat.getColor(this, R.color.nyx_deep)) else originView.background = null
+        if (outside) originView.setBackgroundColor(NyxTheme.color(this, R.color.nyx_deep)) else originView.background = null
         val visibility = if (outside) View.VISIBLE else View.GONE
         if (bar.visibility != visibility) {
             bar.visibility = visibility
@@ -233,7 +260,7 @@ class WebAppActivity : AppCompatActivity() {
     }
 
     private fun showMenu(anchor: View) {
-        val menu = PopupMenu(this, anchor)
+        val menu = PopupMenu(NyxTheme.ui(this), anchor)
         menu.menu.add(Menu.NONE, MENU_OPEN_IN_NYX, Menu.NONE, R.string.webapp_open_in_nyx)
         menu.menu.add(Menu.NONE, MENU_DESKTOP, Menu.NONE, R.string.menu_desktop).apply {
             isCheckable = true
@@ -260,7 +287,7 @@ class WebAppActivity : AppCompatActivity() {
     }
 
     private fun confirmUninstall() {
-        MaterialAlertDialogBuilder(this)
+        NyxTheme.dialog(this)
             .setTitle(getString(R.string.webapp_uninstall_title, app.label))
             .setMessage(R.string.webapp_uninstall_message)
             .setPositiveButton(R.string.webapp_uninstall) { _, _ ->

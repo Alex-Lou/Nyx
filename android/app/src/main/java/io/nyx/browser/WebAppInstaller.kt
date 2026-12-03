@@ -28,7 +28,6 @@ import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.ColorUtils
 import androidx.core.graphics.drawable.IconCompat
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import org.json.JSONException
 import org.json.JSONObject
 import org.json.JSONTokener
@@ -148,7 +147,7 @@ object WebAppInstaller {
         }
 
         var open = true
-        val dialog = MaterialAlertDialogBuilder(activity)
+        val dialog = NyxTheme.dialog(activity)
             .setTitle(R.string.webapp_install_title)
             .setView(box)
             .setPositiveButton(R.string.webapp_install) { _, _ ->

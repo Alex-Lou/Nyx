@@ -5,6 +5,8 @@ import android.net.Uri
 import android.webkit.WebResourceResponse
 import androidx.webkit.WebViewAssetLoader
 import java.io.ByteArrayInputStream
+import java.io.FileInputStream
+import java.io.IOException
 
 /**
  * Page « Nouvel onglet » : `assets/newtab.html` du dépôt, servie par
@@ -14,13 +16,25 @@ import java.io.ByteArrayInputStream
  *
  * Seul `newtab.html` est exposé : toute autre ressource de ce domaine
  * répond 404, pour qu'un site distant ne puisse pas sonder les assets.
+ *
+ * « Suivre WuOS » : jetons rendus depuis la palette WuOS
+ * (`NyxCore.renderPageWu`, même correspondance que le desktop) ; le rendu
+ * en cache est refait dès que la palette change. Les polices WuOS en cache
+ * sont servies à [FONT_TEXT] / [FONT_DIGITS], et seulement à la page
+ * Nouvel onglet elle-même (cf. [WebViewSetup.Client]).
  */
 object NewTabPage {
     /** = `WebViewAssetLoader.DEFAULT_DOMAIN`. */
     const val HOST = "appassets.androidplatform.net"
     const val URL = "https://$HOST/newtab.html"
 
-    @Volatile private var cached: ByteArray? = null
+    const val FONT_TEXT = "/wuos/font-text"
+    const val FONT_DIGITS = "/wuos/font-digits"
+
+    /** Rendu + état WuOS (ou `Unit` : thème Nyx) qui l'a produit. */
+    private class Rendered(val key: Any, val bytes: ByteArray)
+
+    @Volatile private var cached: Rendered? = null
 
     fun isNewTab(url: String?): Boolean =
         url != null && url.startsWith("https://$HOST/")
@@ -33,7 +47,12 @@ object NewTabPage {
         return WebViewAssetLoader.Builder()
             .setDomain(HOST)
             .addPathHandler("/", WebViewAssetLoader.PathHandler { path ->
-                if (path == "newtab.html") htmlResponse(appContext) else null
+                when (path) {
+                    "newtab.html" -> htmlResponse(appContext)
+                    FONT_TEXT.removePrefix("/") -> fontResponse(NyxTheme.wuState(appContext)?.textFont)
+                    FONT_DIGITS.removePrefix("/") -> fontResponse(NyxTheme.wuState(appContext)?.digitsFont)
+                    else -> null
+                }
             })
             .build()
     }
@@ -44,13 +63,38 @@ object NewTabPage {
             emptyMap(), ByteArrayInputStream(ByteArray(0)),
         )
 
+    /** Police WuOS servie à la page (null → 404). */
+    fun isFont(uri: Uri): Boolean = isAppAssets(uri) && (uri.path == FONT_TEXT || uri.path == FONT_DIGITS)
+
+    private fun fontResponse(font: WuFont?): WebResourceResponse? {
+        if (font == null) return null
+        return try {
+            WebResourceResponse(font.mime, null, FileInputStream(font.file))
+        } catch (e: IOException) {
+            null
+        }
+    }
+
     private fun htmlResponse(context: Context): WebResourceResponse {
-        val bytes = cached ?: render(context).also { cached = it }
+        val state = NyxTheme.wuState(context)
+        val key: Any = state ?: Unit
+        val hit = cached?.takeIf { it.key === key }
+        val bytes = hit?.bytes ?: render(context, state).also { cached = Rendered(key, it) }
         return WebResourceResponse("text/html", "utf-8", ByteArrayInputStream(bytes))
     }
 
-    private fun render(context: Context): ByteArray {
+    private fun render(context: Context, state: WuLookState?): ByteArray {
         val template = context.assets.open("newtab.html").bufferedReader(Charsets.UTF_8).use { it.readText() }
-        return NyxCore.safeRenderPage(template).toByteArray(Charsets.UTF_8)
+        val page = if (state == null) {
+            NyxCore.safeRenderPage(template)
+        } else {
+            NyxCore.safeRenderPageWu(
+                template,
+                state.palette,
+                if (state.textFont != null) FONT_TEXT else "",
+                if (state.digitsFont != null) FONT_DIGITS else "",
+            )
+        }
+        return page.toByteArray(Charsets.UTF_8)
     }
 }

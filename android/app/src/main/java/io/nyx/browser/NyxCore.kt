@@ -28,6 +28,14 @@ object NyxCore {
     @JvmStatic external fun resolveInput(text: String): String?
     @JvmStatic external fun isNavigable(url: String): Boolean
     @JvmStatic external fun renderPage(template: String): String?
+    /** « Suivre WuOS » : couleurs dans l'ordre de [WuPalette.colors]. */
+    @JvmStatic external fun renderPageWu(
+        template: String,
+        colors: IntArray,
+        light: Boolean,
+        fontText: String,
+        fontDigits: String,
+    ): String?
     @JvmStatic external fun sanitizeFilename(name: String): String?
 
     // Applis web (PWA), code source, Version ordinateur (crate nyx-ffi, webapp_api).
@@ -92,4 +100,11 @@ object NyxCore {
 
     fun safeRenderPage(template: String): String =
         if (loaded) renderPage(template) ?: template else template
+
+    /** Jetons depuis la palette WuOS (`nyx_core::theme::render_tokens`). */
+    fun safeRenderPageWu(template: String, palette: WuPalette, fontText: String, fontDigits: String): String {
+        if (!loaded) return template
+        return renderPageWu(template, palette.colors(), palette.light, fontText, fontDigits)
+            ?: safeRenderPage(template)
+    }
 }

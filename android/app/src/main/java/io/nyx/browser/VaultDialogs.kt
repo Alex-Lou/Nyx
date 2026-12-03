@@ -8,8 +8,6 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.content.ContextCompat
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
 
 /**
  * Dialogues du coffre, partagés par [MainActivity] (bienvenue, déverrouillage)
@@ -40,7 +38,7 @@ object VaultDialogs {
 
     /** Premier lancement : « Plus tard » (clé d'appareil, défaut) ou mot de passe principal. */
     fun welcome(activity: AppCompatActivity, onReady: () -> Unit) {
-        MaterialAlertDialogBuilder(activity)
+        NyxTheme.dialog(activity)
             .setTitle(R.string.vault_welcome_title)
             .setMessage(R.string.vault_welcome_message)
             .setCancelable(false)
@@ -169,7 +167,7 @@ object VaultDialogs {
         if (notice != null) {
             layout.addView(TextView(activity).apply {
                 text = notice
-                setTextColor(ContextCompat.getColor(activity, R.color.nyx_dim))
+                setTextColor(NyxTheme.color(activity, R.color.nyx_dim))
                 setPadding(0, 0, 0, pad / 2)
             })
         }
@@ -179,19 +177,19 @@ object VaultDialogs {
                 inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
                 importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
                 setSingleLine(true)
-                setTextColor(ContextCompat.getColor(activity, R.color.nyx_text))
-                setHintTextColor(ContextCompat.getColor(activity, R.color.nyx_dim))
+                setTextColor(NyxTheme.color(activity, R.color.nyx_text))
+                setHintTextColor(NyxTheme.color(activity, R.color.nyx_dim))
             }.also { layout.addView(it) }
         }
         val error = TextView(activity).apply {
-            setTextColor(ContextCompat.getColor(activity, R.color.nyx_error))
+            setTextColor(NyxTheme.color(activity, R.color.nyx_error))
             visibility = View.GONE
             setPadding(0, pad / 3, 0, 0)
         }
         layout.addView(error)
 
         var done = false
-        val dialog = MaterialAlertDialogBuilder(activity)
+        val dialog = NyxTheme.dialog(activity)
             .setTitle(title)
             .setView(layout)
             .setCancelable(onCancel == null)
@@ -238,7 +236,7 @@ object VaultDialogs {
 
     /** Confirmation simple (suppression…). */
     fun confirm(activity: AppCompatActivity, message: String, onYes: () -> Unit) {
-        MaterialAlertDialogBuilder(activity)
+        NyxTheme.dialog(activity)
             .setMessage(message)
             .setPositiveButton(R.string.yes) { _, _ -> onYes() }
             .setNegativeButton(R.string.no, null)

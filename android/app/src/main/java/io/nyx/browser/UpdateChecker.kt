@@ -18,7 +18,6 @@ import android.provider.Settings
 import android.util.Log
 import android.view.View
 import android.widget.Toast
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
 import org.json.JSONException
 import org.json.JSONObject
@@ -49,6 +48,14 @@ import java.util.concurrent.Executors
  * Vérification au démarrage / retour dans l'app (≥ 24 h, réglage actif,
  * réseau disponible), hors du thread UI. Sans clé publique compilée :
  * aucun appel réseau.
+ *
+ * Secours WuOS (contrat §3) : ce programme reste la voie principale, car
+ * lui seul vérifie manifeste signé, SHA-256 et certificat avant
+ * d'installer. L'intent `app.wuos.action.UPDATE_APP` n'est proposé que
+ * lorsque Nyx ne peut pas s'installer lui-même (« Installer des applis
+ * inconnues » refusé pour Nyx) et que le lanceur WuOS authentique est
+ * présent ([WuLook.trustedProvider]) ; Android garantit de toute façon
+ * qu'une mise à jour porte le même certificat que l'app installée.
  */
 object UpdateChecker {
     private const val TAG = "NyxUpdate"
@@ -71,6 +78,7 @@ object UpdateChecker {
     private const val UPDATE_DIR = "update"
 
     const val ACTION_STATUS = "io.nyx.browser.UPDATE_STATUS"
+    private const val ACTION_WUOS_UPDATE = "app.wuos.action.UPDATE_APP"
 
     /** Mise à jour annoncée par un manifeste vérifié. */
     data class Release(
@@ -332,7 +340,7 @@ object UpdateChecker {
     }
 
     private fun askInstallPermission(activity: Activity, release: Release) {
-        MaterialAlertDialogBuilder(activity)
+        NyxTheme.dialog(activity)
             .setTitle(R.string.update_permission_title)
             .setMessage(R.string.update_permission_message)
             .setPositiveButton(R.string.update_permission_open) { _, _ ->
@@ -347,7 +355,26 @@ object UpdateChecker {
                 }
             }
             .setNegativeButton(R.string.cancel, null)
+            .apply {
+                if (WuLook.trustedProvider(activity)) {
+                    setNeutralButton(R.string.update_via_wuos) { _, _ -> updateViaWuos(activity) }
+                }
+            }
             .show()
+    }
+
+    /** Secours : WuOS télécharge `Nyx.apk` et demande « Mettre à jour ? ». */
+    private fun updateViaWuos(activity: Activity) {
+        val intent = Intent(ACTION_WUOS_UPDATE)
+            .setPackage(WuLook.PACKAGE)
+            .putExtra("package", activity.packageName)
+        try {
+            activity.startActivity(intent)
+        } catch (e: android.content.ActivityNotFoundException) {
+            toast(activity, activity.getString(R.string.update_wuos_missing))
+        } catch (e: SecurityException) {
+            toast(activity, activity.getString(R.string.update_wuos_missing))
+        }
     }
 
     private fun downloadDir(context: Context) = File(context.cacheDir, UPDATE_DIR)

@@ -47,6 +47,8 @@ class SourceActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Instantané à usage unique : pas de recréation, thème relu à la prochaine ouverture.
+        NyxTheme.track(this) {}
         val snapshot = pending
         pending = null
         if (snapshot == null) {

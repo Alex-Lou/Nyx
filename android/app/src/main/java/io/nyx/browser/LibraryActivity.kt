@@ -47,6 +47,7 @@ class LibraryActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        NyxTheme.track(this)
         mode = savedInstanceState?.getString(KEY_MODE) ?: intent.getStringExtra(EXTRA_MODE) ?: MODE_BOOKMARKS
 
         prompt = BiometricPrompt(this, ContextCompat.getMainExecutor(this), object : BiometricPrompt.AuthenticationCallback() {
@@ -86,7 +87,7 @@ class LibraryActivity : AppCompatActivity() {
             setSingleLine(true)
             imeOptions = EditorInfo.IME_ACTION_SEARCH
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
-            setBackgroundResource(R.drawable.address_bg)
+            background = NyxTheme.fieldBackground(context)
             setTextColor(NyxUi.color(this@LibraryActivity, R.color.nyx_text))
             setHintTextColor(NyxUi.color(this@LibraryActivity, R.color.nyx_dim))
             val pad = NyxUi.dp(this@LibraryActivity, 14)
