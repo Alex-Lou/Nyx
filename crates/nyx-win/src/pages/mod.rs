@@ -107,6 +107,7 @@ mod tests {
         assert!(!html.contains("\"><script>"));
         assert!(html.contains("Aucun profil Chrome"));
         assert!(html.contains("nyx://import/capsule"));
+        assert!(html.contains("data-action=\"nyx://import/passwords\""));
         assert!(html.contains("Protection : session Windows"));
         assert!(html.contains("data-action=\"nyx://master/set\""));
         assert!(html.contains("Appareils liés") && html.contains("data-action=\"nyx://devices/pair\""));

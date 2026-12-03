@@ -20,8 +20,11 @@
 //! réseau dans `app::update` (Windows).
 //! Modules Windows : `app` (fenêtre, boucle, onglets ; `app::vault` :
 //! déverrouillage, capture, actions internes), `content` (WebView
-//! d'onglet), `webview2` et `dpapi` (seuls modules `unsafe` : COM WebView2,
-//! scellement DPAPI de la clé d'appareil du coffre).
+//! d'onglet), `webview2`, `dpapi` et `file_dialog` (seuls modules
+//! `unsafe` : COM WebView2, scellement DPAPI de la clé d'appareil du
+//! coffre, sélecteur de fichier natif).
+//! Import des mots de passe exportés de Chrome/Brave (testé partout) :
+//! `pw_import`.
 
 #![cfg_attr(windows, windows_subsystem = "windows")]
 // Hors Windows, seuls les tests utilisent les modules purs.
@@ -45,6 +48,8 @@ mod nav;
 mod pages;
 mod paths;
 mod protocol;
+/// Import des mots de passe exportés de Chrome ou Brave (CSV, par lots).
+mod pw_import;
 mod qr;
 mod secret;
 mod source;
@@ -59,6 +64,9 @@ mod app;
 mod content;
 #[cfg(windows)]
 mod dpapi;
+/// Sélecteur de fichier natif (`IFileOpenDialog`, module `unsafe` confiné).
+#[cfg(windows)]
+mod file_dialog;
 #[cfg(windows)]
 mod webview2;
 

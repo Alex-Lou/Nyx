@@ -402,3 +402,41 @@ html, body {
     border-color: color-mix(in srgb, var(--nyx-twilight) 45%, transparent);
     color: var(--nyx-twilight);
 }
+
+/* ── Import des mots de passe (CSV de Chrome ou Brave) ── */
+
+#pwimp {
+    position: fixed;
+    inset: 0;
+    z-index: 10;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background:
+        radial-gradient(ellipse 60% 45% at 20% 0%, color-mix(in srgb, var(--nyx-nebula) 10%, transparent), transparent 60%),
+        var(--nyx-void);
+    user-select: none;
+}
+
+#pwimp[hidden] { display: none; }
+#pwimp .card { text-align: left; }
+.pwimp-steps { margin: 0; padding-left: 20px; font-size: 12.5px; line-height: 1.7; color: var(--nyx-text); }
+.pwimp-steps code { font: 11.5px "Cascadia Mono", Consolas, monospace; color: var(--nyx-aurora); user-select: all; }
+.pwimp-progress { display: flex; flex-direction: column; gap: 6px; }
+.pwimp-bar { height: 8px; border-radius: 4px; background: var(--nyx-border); overflow: hidden; }
+#pwimp-fill { height: 100%; width: 0; border-radius: 4px; background: var(--nyx-aurora); transition: width .25s ease; }
+.pwimp-summary { display: grid; grid-template-columns: 1fr auto; gap: 4px 16px; margin: 0; font-size: 13px; }
+.pwimp-summary dt { color: var(--nyx-dim); }
+.pwimp-summary dd { margin: 0; color: var(--nyx-star); font-variant-numeric: tabular-nums; text-align: right; }
+.pwimp-warn {
+    margin: 0;
+    padding: 10px 12px;
+    border: 1px solid color-mix(in srgb, var(--nyx-twilight) 45%, transparent);
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--nyx-twilight) 8%, transparent);
+    color: var(--nyx-text);
+    font-size: 12.5px;
+    line-height: 1.5;
+}
+.pwimp-progress[hidden], .pwimp-summary[hidden], .pwimp-steps[hidden], .pwimp-warn[hidden] { display: none; }
+@media (prefers-reduced-motion: reduce) { #pwimp-fill { transition: none; } }

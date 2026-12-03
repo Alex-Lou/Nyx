@@ -475,6 +475,7 @@ impl App {
                 self.set_overlay(Some(Overlay::Capsule { capsule, error: String::new() }));
                 self.probe_capsule_again();
             }
+            Action::ImportPasswords => self.open_password_import(),
             Action::MasterPassword(op) => {
                 if let Some(mode) = MasterMode::for_op(op, vault.has_master_password()) {
                     self.set_overlay(Some(Overlay::Master { mode, error: String::new() }));

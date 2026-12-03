@@ -90,5 +90,39 @@
     </div>
   </div>
 </section>
+
+<!-- Importer des mots de passe (CSV de Chrome ou Brave) : explications,
+     progression, résumé, suppression du fichier exporté. Aucun secret ici. -->
+<section id="pwimp" hidden>
+  <div class="card" role="dialog" aria-modal="true" aria-labelledby="pwimp-title">
+    <h1 id="pwimp-title"></h1>
+    <p id="pwimp-sub" class="sub"></p>
+    <ol id="pwimp-steps" class="pwimp-steps">
+      <li>Dans Chrome ou Brave, ouvrez <code>chrome://password-manager/settings</code>
+        (Brave : <code>brave://password-manager/settings</code>).</li>
+      <li>« Exporter les mots de passe » › Télécharger le fichier.</li>
+      <li>Revenez ici : « Choisir le fichier… ».</li>
+    </ol>
+    <div id="pwimp-progress" class="pwimp-progress">
+      <div id="pwimp-bar" class="pwimp-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100"
+           aria-label="Avancement de l'import"><div id="pwimp-fill"></div></div>
+      <p id="pwimp-count" class="sub small"></p>
+    </div>
+    <dl id="pwimp-summary" class="pwimp-summary">
+      <dt>Importés</dt><dd id="pwimp-imported"></dd>
+      <dt>Déjà présents</dt><dd id="pwimp-duplicates"></dd>
+      <dt>Conflits (existant conservé)</dt><dd id="pwimp-conflicts"></dd>
+      <dt>Ignorés</dt><dd id="pwimp-invalid"></dd>
+    </dl>
+    <p id="pwimp-hosts" class="sub small"></p>
+    <p id="pwimp-warn" class="pwimp-warn"></p>
+    <p id="pwimp-error" class="error" role="alert"></p>
+    <div class="actions">
+      <button id="pwimp-close" type="button" class="pill">Fermer</button>
+      <button id="pwimp-alt" type="button" class="pill"></button>
+      <button id="pwimp-ok" type="button" class="pill primary"></button>
+    </div>
+  </div>
+</section>
 </body>
 </html>

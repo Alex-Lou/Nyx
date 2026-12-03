@@ -325,6 +325,119 @@
     });
     updateLater.addEventListener('click', () => send('update', { action: 'later' }));
 
+    // Import des mots de passe (CSV de Chrome ou Brave) : état décidé par
+    // Rust (src/pw_import.rs). Aucun identifiant ni mot de passe n'arrive ici.
+    const pwBox = $('pwimp');
+    const pwOk = $('pwimp-ok');
+    const pwAlt = $('pwimp-alt');
+    const pwClose = $('pwimp-close');
+    const pwBar = $('pwimp-bar');
+    const PW_WARN = 'Ce fichier contient tous vos mots de passe en clair : n\'importe quelle personne ou ' +
+        'appli qui y accède peut les lire. Nous vous recommandons vivement de le supprimer maintenant.';
+    let pwOkAction = '';
+    let pwAltAction = '';
+
+    function renderPwImport(fresh) {
+        const show = Boolean(overlay) && overlay.kind === 'passwordImport';
+        pwBox.hidden = !show;
+        if (!show) return;
+        const stage = String(overlay.stage);
+        const v = overlay.view || {};
+        const n = (x) => Number(x) || 0;
+        const running = stage === 'running';
+        const done = stage === 'done';
+        const confirming = stage === 'confirmDelete';
+        let title = 'Importer des mots de passe';
+        let sub = '';
+        pwOkAction = '';
+        pwAltAction = '';
+        let ok = '';
+        let alt = '';
+        let close = 'Fermer';
+        if (stage === 'choose') {
+            sub = 'Chrome et Brave chiffrent leurs mots de passe : exportez-les en fichier CSV, puis ' +
+                'choisissez ce fichier. Les identifiants déjà enregistrés dans Nyx ne sont jamais remplacés.';
+            ok = 'Choisir le fichier…';
+            pwOkAction = 'pick';
+            close = 'Annuler';
+        } else if (running) {
+            title = 'Import en cours…';
+            sub = String(v.file || '');
+            close = '';
+            alt = 'Annuler';
+            pwAltAction = 'cancel';
+        } else if (done) {
+            title = v.cancelled ? 'Import interrompu' : 'Import terminé';
+            sub = v.cancelled ? 'Les mots de passe déjà ajoutés sont conservés ; relancer l\'import ne crée aucun doublon.'
+                : String(v.file || '');
+            if (!v.deleted) {
+                ok = 'Supprimer le fichier';
+                pwOkAction = 'delete';
+            }
+            alt = 'Importer un autre fichier';
+            pwAltAction = 'pick';
+            close = 'Terminé';
+        } else if (confirming) {
+            title = 'Supprimer le fichier exporté ?';
+            sub = `« ${String(v.file || '')} » sera supprimé définitivement (il ne passe pas par la Corbeille).`;
+            ok = 'Supprimer';
+            pwOkAction = 'deleteConfirmed';
+            close = 'Retour';
+        }
+        $('pwimp-title').textContent = title;
+        $('pwimp-sub').textContent = sub;
+        $('pwimp-sub').hidden = !sub;
+        $('pwimp-steps').hidden = stage !== 'choose';
+
+        $('pwimp-progress').hidden = !running;
+        const pct = Math.max(0, Math.min(100, n(v.perMille) / 10));
+        $('pwimp-fill').style.width = pct + '%';
+        pwBar.setAttribute('aria-valuenow', String(Math.round(pct)));
+        $('pwimp-count').textContent = `${n(v.done)} sur ${n(v.total)} · ${n(v.imported)} importés` +
+            (n(v.duplicates) ? ` · ${n(v.duplicates)} déjà présents` : '');
+
+        $('pwimp-summary').hidden = !done;
+        $('pwimp-imported').textContent = String(n(v.imported));
+        $('pwimp-duplicates').textContent = String(n(v.duplicates));
+        $('pwimp-conflicts').textContent = String(n(v.conflicts));
+        $('pwimp-invalid').textContent = String(n(v.invalid));
+        const hosts = Array.isArray(v.conflictHosts) ? v.conflictHosts.map(String) : [];
+        const more = n(v.conflictMore);
+        $('pwimp-hosts').textContent = done && hosts.length
+            ? `Autre mot de passe déjà enregistré pour : ${hosts.join(', ')}${more ? ` et ${more} autre(s)` : ''}.`
+            : '';
+        $('pwimp-hosts').hidden = !(done && hosts.length);
+
+        const warn = $('pwimp-warn');
+        warn.textContent = v.deleted ? 'Fichier exporté supprimé.' : PW_WARN;
+        warn.hidden = !(done || confirming);
+
+        $('pwimp-error').textContent = String(overlay.error || '');
+        pwOk.textContent = ok;
+        pwOk.hidden = !ok;
+        pwOk.classList.toggle('danger', pwOkAction === 'delete' || pwOkAction === 'deleteConfirmed');
+        pwAlt.textContent = alt;
+        pwAlt.hidden = !alt;
+        pwClose.textContent = close;
+        pwClose.hidden = !close;
+        if (fresh) (ok ? pwOk : alt ? pwAlt : pwClose).focus();
+    }
+
+    pwOk.addEventListener('click', () => pwOkAction && send('pwImport', { action: pwOkAction }));
+    pwAlt.addEventListener('click', () => pwAltAction && send('pwImport', { action: pwAltAction }));
+    pwClose.addEventListener('click', () => {
+        if (overlay && overlay.kind === 'passwordImport' && overlay.stage === 'confirmDelete') {
+            send('pwImport', { action: 'back' });
+        } else {
+            send('closeOverlay');
+        }
+    });
+    pwBox.addEventListener('keydown', (e) => {
+        if (e.key !== 'Escape' || !overlay) return;
+        if (overlay.stage === 'running') send('pwImport', { action: 'cancel' });
+        else pwClose.click();
+    });
+
     function createVault(master) {
         const extra = master ? { passphrase: pass.value, confirm: confirm.value } : {};
         send('create', Object.assign({
@@ -452,6 +565,7 @@
             capsuleCommand = String(s.capsuleCmd || '');
             renderLock(fresh);
             renderPair(fresh);
+            renderPwImport(fresh);
             renderMenu(s.menu || null);
             renderUpdate(s.update || null);
         },
