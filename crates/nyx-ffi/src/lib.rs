@@ -119,6 +119,14 @@ pub fn render_page(template: &str) -> String {
     theme::render_page(template)
 }
 
+/// « Suivre WuOS » : `{{TOKENS}}` depuis la palette WuOS (13 couleurs ARGB,
+/// ordre de [`theme::WuPalette::from_argb`]) et les URL de polices (`""` =
+/// absente). Palette incomplète → palette Nyx, comme [`render_page`].
+pub fn render_page_wu(template: &str, colors: &[i32], light: bool, font_text: &str, font_digits: &str) -> String {
+    let palette = theme::WuPalette::from_argb(colors, light).map(|p| p.with_fonts(font_text, font_digits));
+    theme::render_page_with(template, palette.as_ref())
+}
+
 /// Nom de fichier sûr pour un téléchargement (sanitizer de
 /// `download_policy`) : jamais vide, sans séparateur, NUL, contrôle ni bidi,
 /// ≤ 255 octets, ni `.`/`..`, noms réservés Windows préfixés.
@@ -189,6 +197,9 @@ mod tests {
     #[test]
     fn page_tokens() {
         assert!(!render_page("{{TOKENS}}").contains("{{"));
+        let wu = render_page_wu("{{TOKENS}}", &[0x7f00_00ff; 13], true, "/wuos/font-text", "");
+        assert!(wu.contains("color-scheme:light") && wu.contains("WuText"));
+        assert_eq!(render_page_wu("{{TOKENS}}", &[0; 3], true, "", ""), render_page("{{TOKENS}}"));
         assert_eq!(resource_type("https://x/a.js", ""), "script");
     }
 

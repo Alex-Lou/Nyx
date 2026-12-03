@@ -11,7 +11,7 @@
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
-use jni::objects::{JByteArray, JClass, JObjectArray, JString};
+use jni::objects::{JByteArray, JClass, JIntArray, JObjectArray, JString};
 use jni::sys::{jboolean, jstring, JNI_FALSE, JNI_TRUE};
 use jni::JNIEnv;
 
@@ -157,6 +157,36 @@ pub extern "system" fn Java_io_nyx_browser_NyxCore_renderPage<'local>(
     let page = catch_unwind(AssertUnwindSafe(|| {
         let template = read_string(&mut env, &template);
         crate::render_page(&template)
+    }))
+    .unwrap_or_default();
+    new_string(&mut env, &page)
+}
+
+/// `NyxCore.renderPageWu(template, colors: IntArray, light, fontText, fontDigits): String`
+/// — « Suivre WuOS » (cf. `crate::render_page_wu`).
+#[no_mangle]
+pub extern "system" fn Java_io_nyx_browser_NyxCore_renderPageWu<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    template: JString<'local>,
+    colors: JIntArray<'local>,
+    light: jboolean,
+    font_text: JString<'local>,
+    font_digits: JString<'local>,
+) -> jstring {
+    let page = catch_unwind(AssertUnwindSafe(|| {
+        let template = read_string(&mut env, &template);
+        let font_text = read_string(&mut env, &font_text);
+        let font_digits = read_string(&mut env, &font_digits);
+        let mut buf = Vec::new();
+        if !colors.is_null() {
+            let len = env.get_array_length(&colors).unwrap_or(0).clamp(0, 64);
+            buf = vec![0; len as usize];
+            if env.get_int_array_region(&colors, 0, &mut buf).is_err() {
+                buf.clear();
+            }
+        }
+        crate::render_page_wu(&template, &buf, light == JNI_TRUE, &font_text, &font_digits)
     }))
     .unwrap_or_default();
     new_string(&mut env, &page)
