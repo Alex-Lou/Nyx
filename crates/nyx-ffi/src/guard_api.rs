@@ -1,0 +1,425 @@
+//! NyxGuard côté Android — helpers purs (testés sur l'hôte) derrière les
+//! exports `NyxCore.guard*` / `shouldBlock` / `blockResponse`.
+//!
+//! État global :
+//!   • moteur courant `Arc<AdFilter>` derrière un `RwLock` : un nouveau
+//!     moteur (listes mises à jour) remplace l'ancien d'un coup, les
+//!     requêtes en cours finissent sur l'ancien ; un échec de construction
+//!     garde le précédent ;
+//!   • liste « Autoriser ce site » (hôtes, sous-domaines inclus) ;
+//!   • cache LRU borné du filtrage cosmétique par hôte, vidé à chaque
+//!     changement de moteur.
+//!
+//! Jamais de filtrage sur les pages internes de Nyx.
+
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::io::Write;
+use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::Instant;
+
+use nyx_core::adfilter::{gunzip_list, AdFilter, Decision, ListKind, ListSource, Verdict};
+use nyx_core::url;
+use serde_json::json;
+
+static ENGINE: RwLock<Option<Arc<AdFilter>>> = RwLock::new(None);
+static GENERATION: AtomicU64 = AtomicU64::new(0);
+static ALLOW: RwLock<Option<HashSet<String>>> = RwLock::new(None);
+static COSMETIC: Mutex<Option<Lru>> = Mutex::new(None);
+
+/// Hôtes des pages internes (Nouvel onglet, page de blocage, Windows).
+const INTERNAL_HOSTS: &[&str] = &["appassets.androidplatform.net", "nyx.localhost"];
+/// Entrées du cache cosmétique (une par hôte).
+const CACHE_HOSTS: usize = 48;
+/// Noms de classes / ids acceptés par message (le reste est ignoré).
+const MAX_NAMES: usize = 400;
+const MAX_NAME_LEN: usize = 120;
+
+/// Moteur courant (s'il est prêt).
+pub fn engine() -> Option<Arc<AdFilter>> {
+    ENGINE.read().ok().and_then(|g| g.clone())
+}
+
+/// Installe un nouveau moteur (remplace l'ancien, vide le cache).
+pub fn install(filter: AdFilter) {
+    if let Ok(mut g) = ENGINE.write() {
+        *g = Some(Arc::new(filter));
+    }
+    GENERATION.fetch_add(1, Ordering::Relaxed);
+    if let Ok(mut c) = COSMETIC.lock() {
+        *c = None;
+    }
+}
+
+/// Premier moteur depuis les listes intégrées, seulement si aucun n'est
+/// encore installé (un cache ou des listes téléchargées ont priorité).
+pub fn init_bundled(gz_lists: &[Vec<u8>]) -> bool {
+    if engine().is_some() {
+        return true;
+    }
+    let f = AdFilter::from_gz_lists(gz_lists.iter().map(Vec::as_slice));
+    if engine().is_none() {
+        install(f);
+    }
+    true
+}
+
+/// Texte d'une liste : gzip détecté par son en-tête, sinon UTF-8 (lossy).
+fn list_text(bytes: &[u8]) -> String {
+    if bytes.starts_with(&[0x1f, 0x8b]) {
+        gunzip_list(bytes)
+    } else {
+        String::from_utf8_lossy(bytes).into_owned()
+    }
+}
+
+/// Construit et installe un moteur depuis `lists` (`malware[i]` : liste de
+/// malveillance), puis l'écrit dans `cache_path` (vide = pas de cache).
+/// Renvoie un JSON de statistiques `{ok, ms, lines, cacheBytes}`. Coûteux :
+/// à appeler hors du thread UI.
+pub fn build(lists: &[Vec<u8>], malware: &[bool], cache_path: &str) -> String {
+    let t = Instant::now();
+    let texts: Vec<String> = lists.iter().map(|b| list_text(b)).collect();
+    let lines: usize = texts.iter().map(|t| t.lines().count()).sum();
+    if lines == 0 {
+        return json!({"ok": false, "error": "listes vides"}).to_string();
+    }
+    let sources: Vec<ListSource> = texts
+        .iter()
+        .enumerate()
+        .map(|(i, text)| ListSource {
+            text,
+            kind: if malware.get(i).copied().unwrap_or(false) { ListKind::Malware } else { ListKind::Ads },
+        })
+        .collect();
+    let filter = AdFilter::from_sources(&sources);
+    drop(sources);
+    drop(texts);
+    let mut cache_bytes = 0;
+    if !cache_path.is_empty() {
+        let data = filter.serialize();
+        cache_bytes = data.len();
+        if write_atomic(Path::new(cache_path), &data).is_err() {
+            cache_bytes = 0;
+        }
+    }
+    install(filter);
+    json!({"ok": true, "ms": t.elapsed().as_millis() as u64, "lines": lines, "cacheBytes": cache_bytes}).to_string()
+}
+
+fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    let tmp = path.with_extension("tmp");
+    let mut f = std::fs::File::create(&tmp)?;
+    f.write_all(data)?;
+    f.sync_all()?;
+    std::fs::rename(&tmp, path)
+}
+
+/// Relit un moteur sérialisé par [`build`] ; `false` si absent / périmé.
+pub fn load_cache(cache_path: &str) -> bool {
+    let Ok(data) = std::fs::read(cache_path) else { return false };
+    match AdFilter::deserialize(&data) {
+        Some(f) => {
+            install(f);
+            true
+        }
+        None => false,
+    }
+}
+
+// ── « Autoriser ce site » ──────────────────────────────────────────────
+
+/// Remplace la liste des sites autorisés (un hôte par ligne).
+pub fn set_allowlist(text: &str) {
+    let set: HashSet<String> = text
+        .lines()
+        .map(|l| l.trim().trim_start_matches("www.").to_ascii_lowercase())
+        .filter(|h| !h.is_empty() && !h.contains(['/', ' ']))
+        .collect();
+    if let Ok(mut g) = ALLOW.write() {
+        *g = Some(set);
+    }
+    if let Ok(mut c) = COSMETIC.lock() {
+        *c = None;
+    }
+}
+
+/// Hôte « de site » d'une page (sans `www.`) pour la liste d'autorisation.
+pub fn site_host(page_url: &str) -> String {
+    url::host_of(page_url).map(|h| h.trim_start_matches("www.").to_owned()).unwrap_or_default()
+}
+
+/// La page de premier niveau `page_url` est-elle autorisée (pas de filtrage) ?
+pub fn allowlisted(page_url: &str) -> bool {
+    let Some(host) = url::host_of(page_url) else { return false };
+    let Ok(g) = ALLOW.read() else { return false };
+    g.as_ref().is_some_and(|set| set.iter().any(|d| url::host_matches(&host, d)))
+}
+
+fn internal(page_url: &str) -> bool {
+    url::host_of(page_url).is_some_and(|h| INTERNAL_HOSTS.contains(&h.as_ref()))
+}
+
+/// Filtrage actif pour la page de premier niveau `top_url` ?
+fn active(top_url: &str) -> bool {
+    crate::guard().is_enabled() && !internal(top_url) && !allowlisted(top_url)
+}
+
+// ── Décisions ──────────────────────────────────────────────────────────
+
+/// Sous-ressource : `None` = laisser passer, `Some("")` = bloquer,
+/// `Some("data:…")` = réponse neutre de substitution. `top_url` = page de
+/// premier niveau de l'onglet (liste d'autorisation).
+pub fn block_response(url_: &str, source_url: &str, resource_type: &str, top_url: &str) -> Option<String> {
+    if resource_type == "document" || !matches!(url::scheme_of(url_).as_deref(), Some("http" | "https")) {
+        return None;
+    }
+    if !top_url.is_empty() && (allowlisted(top_url) || internal(top_url)) {
+        return None;
+    }
+    if crate::guard().should_block(url_) {
+        return Some(String::new());
+    }
+    if !crate::guard().is_enabled() {
+        return None;
+    }
+    match engine()?.check(url_, source_url, resource_type) {
+        Decision::Allow => None,
+        Decision::Block => Some(String::new()),
+        Decision::Redirect(data) => Some(data),
+    }
+}
+
+/// Nouvelle fenêtre vers `url_` ouverte par `opener` : `true` = refuser.
+pub fn check_popup(url_: &str, opener: &str) -> bool {
+    if !active(opener) {
+        return false;
+    }
+    if !matches!(url::scheme_of(url_).as_deref(), Some("http" | "https")) {
+        return false;
+    }
+    crate::guard().should_block(url_) || engine().is_some_and(|f| f.check_popup(url_, opener))
+}
+
+/// Navigation principale décidée par la page : `""`, `"ads"` ou `"malware"`.
+pub fn check_navigation(url_: &str, from: &str, gesture: bool) -> &'static str {
+    if !matches!(url::scheme_of(url_).as_deref(), Some("http" | "https")) || internal(url_) {
+        return "";
+    }
+    let Some(f) = engine() else { return "" };
+    // La malveillance est bloquée même sur un site autorisé ou bouclier coupé.
+    if f.check_typed(url_) == Verdict::Malware {
+        return Verdict::Malware.as_str();
+    }
+    if !active(from) || allowlisted(url_) {
+        return "";
+    }
+    f.check_navigation(url_, from, gesture).as_str()
+}
+
+/// Adresse tapée / favori : `"malware"` ou `""`.
+pub fn check_typed(url_: &str) -> &'static str {
+    if !matches!(url::scheme_of(url_).as_deref(), Some("http" | "https")) {
+        return "";
+    }
+    engine().map_or("", |f| f.check_typed(url_).as_str())
+}
+
+// ── Cosmétique & scriptlets ────────────────────────────────────────────
+
+struct Entry {
+    /// Paquet JSON pour le script de page.
+    payload: String,
+    /// Script des scriptlets (enveloppé), `""` si aucun.
+    scriptlets: String,
+    exceptions: HashSet<String>,
+    generichide: bool,
+}
+
+struct Lru {
+    generation: u64,
+    map: HashMap<String, Arc<Entry>>,
+    order: VecDeque<String>,
+}
+
+impl Lru {
+    fn get(&mut self, host: &str) -> Option<Arc<Entry>> {
+        let e = self.map.get(host)?.clone();
+        if let Some(pos) = self.order.iter().position(|h| h == host) {
+            self.order.remove(pos);
+        }
+        self.order.push_back(host.to_owned());
+        Some(e)
+    }
+
+    fn put(&mut self, host: String, e: Arc<Entry>) {
+        if self.map.insert(host.clone(), e).is_none() {
+            self.order.push_back(host);
+            while self.order.len() > CACHE_HOSTS {
+                if let Some(old) = self.order.pop_front() {
+                    self.map.remove(&old);
+                }
+            }
+        }
+    }
+}
+
+/// Enveloppe d'exécution des scriptlets : une seule fois par document,
+/// marqueur non énumérable (le script de page l'interroge).
+fn wrap_scriptlets(body: &str) -> String {
+    if body.trim().is_empty() {
+        return String::new();
+    }
+    format!(
+        "(function(){{if(window.__nyxSl)return;try{{Object.defineProperty(window,'__nyxSl',{{value:1}});}}catch(e){{}}\n{body}\n}})();"
+    )
+}
+
+fn entry_for(frame_url: &str) -> Option<Arc<Entry>> {
+    let host = url::host_of(frame_url)?.into_owned();
+    let generation = GENERATION.load(Ordering::Relaxed);
+    if let Ok(mut c) = COSMETIC.lock() {
+        if let Some(lru) = c.as_mut().filter(|l| l.generation == generation) {
+            if let Some(e) = lru.get(&host) {
+                return Some(e);
+            }
+        }
+    }
+    let f = engine()?;
+    let c = f.cosmetic(frame_url);
+    let scriptlets = wrap_scriptlets(&c.scriptlets);
+    let procedural: Vec<serde_json::Value> =
+        c.procedural.iter().filter_map(|p| serde_json::from_str(p).ok()).collect();
+    let payload = json!({
+        "css": c.css,
+        "proc": procedural,
+        "js": scriptlets,
+        "gh": c.generichide,
+    })
+    .to_string();
+    let entry = Arc::new(Entry { payload, scriptlets, exceptions: c.exceptions, generichide: c.generichide });
+    if let Ok(mut cache) = COSMETIC.lock() {
+        let lru = cache.get_or_insert_with(|| Lru { generation, map: HashMap::new(), order: VecDeque::new() });
+        if lru.generation != generation {
+            *lru = Lru { generation, map: HashMap::new(), order: VecDeque::new() };
+        }
+        lru.put(host, entry.clone());
+    }
+    Some(entry)
+}
+
+const OFF: &str = r#"{"off":true}"#;
+
+/// Paquet cosmétique du cadre `frame_url` (dans l'onglet dont la page de
+/// premier niveau est `top_url`) : `{"css","proc","js","gh"}` ou
+/// `{"off":true}` (bouclier coupé, site autorisé, page interne).
+pub fn cosmetic_json(frame_url: &str, top_url: &str) -> String {
+    let top = if top_url.is_empty() { frame_url } else { top_url };
+    if !active(top) || internal(frame_url) || !matches!(url::scheme_of(frame_url).as_deref(), Some("http" | "https")) {
+        return OFF.to_owned();
+    }
+    entry_for(frame_url).map_or_else(|| OFF.to_owned(), |e| e.payload.clone())
+}
+
+/// Scriptlets à injecter au début du document `url_` (amorçage synchrone
+/// du cadre principal) ; `""` si aucun.
+pub fn scriptlet_script(url_: &str) -> String {
+    if !active(url_) || !matches!(url::scheme_of(url_).as_deref(), Some("http" | "https")) {
+        return String::new();
+    }
+    entry_for(url_).map(|e| e.scriptlets.clone()).unwrap_or_default()
+}
+
+/// Masquage générique : `message` = `{"c":[classes…],"i":[ids…]}` envoyé
+/// par la page. CSS à ajouter (`""` si rien). Entrées bornées.
+pub fn generic_css(frame_url: &str, top_url: &str, message: &str) -> String {
+    let top = if top_url.is_empty() { frame_url } else { top_url };
+    if !active(top) || internal(frame_url) {
+        return String::new();
+    }
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(message) else { return String::new() };
+    let names = |k: &str| -> Vec<String> {
+        v.get(k)
+            .and_then(|a| a.as_array())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|s| s.as_str())
+                    .filter(|s| !s.is_empty() && s.len() <= MAX_NAME_LEN)
+                    .take(MAX_NAMES)
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let (classes, ids) = (names("c"), names("i"));
+    if classes.is_empty() && ids.is_empty() {
+        return String::new();
+    }
+    let Some(e) = entry_for(frame_url) else { return String::new() };
+    if e.generichide {
+        return String::new();
+    }
+    engine().map(|f| f.hidden_selectors(&classes, &ids, &e.exceptions)).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// L'état est global au processus de test : un seul test l'utilise.
+    #[test]
+    fn guard_end_to_end() {
+        let ads = b"||popads.example^$popup\n||adserver.example^\n||ads.example^\n##.ad-slot\nstream.example##.overlay\nstream.example##+js(nowoif)\n||ads.example/gpt.js$script,redirect=googletagservices_gpt.js\n".to_vec();
+        let bad = b"||evil.example^\n".to_vec();
+        let dir = std::env::temp_dir().join(format!("nyxguard-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cache = dir.join("engine.dat");
+        let stats = build(&[ads, bad], &[false, true], cache.to_str().unwrap());
+        assert!(stats.contains("\"ok\":true"), "{stats}");
+        assert!(cache.exists());
+        assert!(load_cache(cache.to_str().unwrap()));
+        assert!(!load_cache(dir.join("absent").to_str().unwrap()));
+
+        let page = "https://stream.example/watch";
+        assert_eq!(block_response("https://adserver.example/a.js", page, "script", page).as_deref(), Some(""));
+        assert!(block_response("https://ads.example/gpt.js", page, "script", page).is_some_and(|d| d.starts_with("data:")));
+        assert_eq!(block_response("https://stream.example/app.js", page, "script", page), None);
+        assert!(check_popup("https://popads.example/x", page));
+        assert!(!check_popup("https://docs.example/x", page));
+        assert_eq!(check_navigation("https://adserver.example/r", page, false), "ads");
+        assert_eq!(check_navigation("https://adserver.example/r", page, true), "");
+        assert_eq!(check_typed("https://evil.example/"), "malware");
+        assert_eq!(check_typed("https://adserver.example/"), "");
+
+        let p = cosmetic_json(page, page);
+        assert!(p.contains(".overlay{display:none!important}"), "{p}");
+        assert!(p.contains("noWindowOpenIf()"), "{p}");
+        assert!(scriptlet_script(page).starts_with("(function(){if(window.__nyxSl)"));
+        assert_eq!(scriptlet_script("https://news.example/"), "");
+        let css = generic_css("https://news.example/", "https://news.example/", r#"{"c":["ad-slot","x"],"i":[]}"#);
+        assert!(css.contains(".ad-slot{"), "{css}");
+        assert_eq!(generic_css(page, page, "pas du json"), "");
+        // Pages internes : jamais.
+        assert_eq!(cosmetic_json("https://appassets.androidplatform.net/newtab.html", ""), OFF);
+
+        // « Autoriser ce site » : plus de filtrage, sauf la malveillance.
+        set_allowlist("www.stream.example\n\n");
+        assert!(allowlisted("https://m.stream.example/x"));
+        assert_eq!(site_host("https://www.stream.example/x"), "stream.example");
+        assert_eq!(block_response("https://adserver.example/a.js", page, "script", page), None);
+        assert!(!check_popup("https://popads.example/x", page));
+        assert_eq!(cosmetic_json(page, page), OFF);
+        assert_eq!(check_navigation("https://evil.example/", page, true), "malware");
+        set_allowlist("");
+        assert!(!allowlisted(page));
+
+        // Cache LRU borné.
+        for i in 0..(CACHE_HOSTS + 10) {
+            let _ = cosmetic_json(&format!("https://h{i}.example/"), "");
+        }
+        let n = COSMETIC.lock().unwrap().as_ref().map_or(0, |l| l.map.len());
+        assert!(n <= CACHE_HOSTS, "{n}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

@@ -15,6 +15,8 @@ use jni::objects::{JByteArray, JClass, JIntArray, JObjectArray, JString};
 use jni::sys::{jboolean, jstring, JNI_FALSE, JNI_TRUE};
 use jni::JNIEnv;
 
+/// NyxGuard : listes, popups, navigations, cosmétique (méthodes de `NyxCore`).
+mod guard;
 /// `io.nyx.browser.NyxVault` (coffre SQLCipher).
 mod sync;
 /// `io.nyx.browser.NyxUpdate` : mises à jour intégrées.

@@ -7,8 +7,9 @@
 //!     aucune logique.
 //!
 //! Thread-safety : `WebViewClient.shouldInterceptRequest` tourne sur les
-//! threads réseau de la WebView. L'état global est donc en `OnceLock`
-//! (`AdFilter` et `NyxGuard` sont `Send + Sync`), lu sans verrou.
+//! threads réseau de la WebView. `NyxGuard` est en `OnceLock` (lu sans
+//! verrou) ; le moteur `AdFilter` (`Send + Sync`) est un `Arc` remplaçable
+//! d'un coup (listes mises à jour), cf. [`guard_api`].
 //!
 //! Coffre : module [`vault_api`] (helpers purs) + `jni_exports::vault`
 //! (`Java_io_nyx_browser_NyxVault_*`), même modèle. Les réglages lus dans
@@ -26,19 +27,19 @@
 
 use std::sync::{OnceLock, RwLock};
 
-use nyx_core::adfilter::{self, AdFilter};
+use nyx_core::adfilter;
 use nyx_core::download_policy;
 use nyx_core::nyxguard::NyxGuard;
 use nyx_core::state::settings::AppSettings;
 use nyx_core::{theme, url};
 
+pub mod guard_api;
 mod jni_exports;
 pub mod sync_api;
 pub mod update_api;
 pub mod vault_api;
 pub mod webapp_api;
 
-static FILTER: OnceLock<AdFilter> = OnceLock::new();
 static GUARD: OnceLock<NyxGuard> = OnceLock::new();
 /// Réglages courants (coffre ouvert) ; `None` = défauts.
 static SETTINGS: RwLock<Option<AppSettings>> = RwLock::new(None);
@@ -58,45 +59,37 @@ pub fn set_app_settings(s: AppSettings) {
     }
 }
 
-fn guard() -> &'static NyxGuard {
+pub(crate) fn guard() -> &'static NyxGuard {
     GUARD.get_or_init(NyxGuard::new)
 }
 
-/// Construit le moteur EasyList/EasyPrivacy depuis des listes gzippées.
-/// Idempotent : un second appel ne reconstruit rien. Coûteux (~1 s sur un
-/// téléphone) — à appeler hors du thread UI. Avant la fin de l'init, seul
-/// le jeu de règles intégré de `NyxGuard` s'applique.
+/// Construit le moteur depuis les listes gzippées intégrées, seulement si
+/// aucun moteur (cache, listes téléchargées) n'est déjà installé. Coûteux
+/// (~1 s sur un téléphone) — à appeler hors du thread UI. Avant la fin de
+/// l'init, seul le jeu de règles intégré de `NyxGuard` s'applique.
 pub fn init_filters(gz_lists: &[Vec<u8>]) -> bool {
-    FILTER.get_or_init(|| AdFilter::from_gz_lists(gz_lists.iter().map(Vec::as_slice)));
-    true
+    guard_api::init_bundled(gz_lists)
 }
 
-/// `true` une fois le moteur EasyList prêt.
+/// `true` une fois un moteur de listes prêt.
 pub fn filters_ready() -> bool {
-    FILTER.get().is_some()
+    guard_api::engine().is_some()
 }
 
 /// Décision de blocage d'une sous-ressource. Ne bloque JAMAIS un document
 /// principal (`resource_type == "document"`) ni un scheme non-http(s).
 pub fn should_block(url: &str, source_url: &str, resource_type: &str) -> bool {
-    if resource_type == "document" {
-        return false;
-    }
-    if !matches!(url::scheme_of(url).as_deref(), Some("http" | "https")) {
-        return false;
-    }
-    if guard().should_block(url) {
-        return true;
-    }
-    guard().is_enabled()
-        && FILTER
-            .get()
-            .is_some_and(|f| f.should_block(url, source_url, resource_type))
+    guard_api::block_response(url, source_url, resource_type, "").is_some()
 }
 
 /// Type adblock d'une requête dont la WebView ne donne que l'en-tête Accept.
 pub fn resource_type(url: &str, accept: &str) -> &'static str {
     adfilter::infer_resource_type(url, accept)
+}
+
+/// Type adblock, `Sec-Fetch-Dest` d'abord quand la WebView le transmet.
+pub fn resource_type_full(url: &str, accept: &str, dest: &str) -> &'static str {
+    adfilter::infer_resource_type_full(url, accept, dest)
 }
 
 /// Barre d'adresse → URL (ou recherche avec le moteur choisi, DuckDuckGo
