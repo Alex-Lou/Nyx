@@ -36,7 +36,7 @@ body.fx-rose #rose-fx { display: block; }
 /* Voile de profondeur + lisibilité du centre */
 .vignette {
     position: fixed; inset: 0; z-index: 1; pointer-events: none;
-    background: radial-gradient(ellipse 70% 60% at 50% 48%, transparent 45%, rgba(5,7,11,.55) 100%);
+    background: radial-gradient(ellipse 70% 60% at 50% 48%, transparent 45%, var(--nyx-vignette, rgba(5,7,11,.55)) 100%);
 }
 
 main {
@@ -197,6 +197,49 @@ main * { pointer-events: auto; }
     }
     function mixCol(a, b, t) { return [a[0]+(b[0]-a[0])*t, a[1]+(b[1]-a[1])*t, a[2]+(b[2]-a[2])*t]; }
 
+    // ── Palette « dessin » : jetons --nyx-art-* (nyx_core::theme::ArtRoles).
+    // Lue UNE fois par thème (jamais par image). Jeton absent (desktop,
+    // page brute) → couleurs historiques de la rose : rendu identique.
+    // `themed` = palette WuOS (sinon l'aurore et le tissage gardent leurs
+    // couleurs propres) ; `light` = thème clair (mélange additif impossible
+    // sur fond clair : les moteurs passent en 'source-over').
+    const ART_FALLBACK = {
+        a: '#ff4fa3', b: '#ffd6ea', mid: '#ff93c7', hi: '#ff84bf', shadow: '#a8366e',
+        leaf: '#38f2c0', line: '#1e1e40', glow: '#ffe9a8', bg: '#05070b', bg2: '#05070b', text: '#dde4ff',
+    };
+    const ART_TOKENS = { a: '--nyx-art-a', b: '--nyx-art-b', mid: '--nyx-art-mid', hi: '--nyx-art-hi',
+        shadow: '--nyx-art-shadow', leaf: '--nyx-art-leaf', line: '--nyx-art-line', glow: '--nyx-art-glow',
+        bg: '--nyx-bg', bg2: '--nyx-bg2', text: '--nyx-text' };
+    function readArtPalette() {
+        const cs = getComputedStyle(document.documentElement);
+        const art = {
+            themed: cs.getPropertyValue('--nyx-themed').trim() === '1',
+            light: cs.getPropertyValue('--nyx-light').trim() === '1',
+        };
+        for (const k in ART_TOKENS) {
+            const rgb = parseColor(cs.getPropertyValue(ART_TOKENS[k]).trim() || ART_FALLBACK[k]);
+            art[k] = [Math.round(rgb[0] * 255), Math.round(rgb[1] * 255), Math.round(rgb[2] * 255)];
+        }
+        if (!art.themed) art.light = false;
+        return art;
+    }
+    const mix255 = (a, b, t) => [Math.round(a[0] + (b[0] - a[0]) * t), Math.round(a[1] + (b[1] - a[1]) * t),
+        Math.round(a[2] + (b[2] - a[2]) * t)];
+    const hex255 = c => '#' + ((1 << 24) | (c[0] << 16) | (c[1] << 8) | c[2]).toString(16).slice(1);
+
+    // Mise à jour à chaud (Android : palette WuOS changée, page ouverte) :
+    // remplace le bloc de jetons puis prévient les moteurs (`nyx-theme`),
+    // qui recalculent leurs styles pré-calculés — rien par image.
+    window.nyxApplyTokens = function (css) {
+        if (typeof css !== 'string') return false;
+        const m = /^\s*<style[^>]*>([\s\S]*)<\/style>\s*$/i.exec(css);
+        let el = document.getElementById('nyx-tokens');
+        if (!el) { el = document.createElement('style'); el.id = 'nyx-tokens'; document.head.prepend(el); }
+        el.textContent = m ? m[1] : css;
+        dispatchEvent(new Event('nyx-theme'));
+        return true;
+    };
+
     function rebuildPalettes() {
         const cs = getComputedStyle(document.documentElement);
         const bg = parseColor(cs.getPropertyValue('--nyx-bg').trim() || '#05070b');
@@ -210,6 +253,7 @@ main * { pointer-events: auto; }
         A = AMB[mode] || AMB.nebula;
     }
     rebuildPalettes();
+    addEventListener('nyx-theme', () => { rebuildPalettes(); if (activeTheme === 'fluid' && fluidCtl) fluidCtl.kick(); });
 
     function setMode(name) {
         // Aurore, Tissage et Rose sont des moteurs Canvas-2D distincts ;
@@ -852,7 +896,40 @@ void main(){
 
         let raf = 0, running = false, lastT = 0;
         let onResize = null, onDown = null;
-        let inited = false, listening = false;
+        let inited = false, listening = false, still = false;
+
+        // Couleurs (recalculées au changement de thème, jamais par image).
+        // Hors WuOS : exactement les valeurs historiques.
+        let bgFill = '#06080f', blend = 'lighter';
+        let baseR = 110, baseG = 130, baseB = 200, accR = 140, accG = 240, accB = 220;
+        let pulseRGBA = 'rgba(180,230,255,', pulseDotRGBA = 'rgba(200,240,255,';
+        let trailRGBA = 'rgba(160,210,255,', pointRGBA = 'rgba(210,224,255,';
+        const pre = c => 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',';
+        function applyArt() {
+            const art = readArtPalette();
+            if (!art.themed) {
+                bgFill = '#06080f'; blend = 'lighter';
+                baseR = 110; baseG = 130; baseB = 200; accR = 140; accG = 240; accB = 220;
+                pulseRGBA = 'rgba(180,230,255,'; pulseDotRGBA = 'rgba(200,240,255,';
+                trailRGBA = 'rgba(160,210,255,'; pointRGBA = 'rgba(210,224,255,';
+                return;
+            }
+            // Fils : `line` rehaussé (un trait de bordure seul serait invisible
+            // en mélange additif) ; proximité souris → `a` ; points et
+            // constellations : reflets (sombre) ou ombres (clair).
+            const ink = art.light ? art.shadow : art.hi;
+            const base = mix255(art.line, ink, 0.55);
+            baseR = base[0]; baseG = base[1]; baseB = base[2];
+            accR = art.a[0]; accG = art.a[1]; accB = art.a[2];
+            pulseRGBA = pre(ink); pulseDotRGBA = pre(mix255(ink, art.a, 0.3));
+            trailRGBA = pre(mix255(ink, art.a, 0.5)); pointRGBA = pre(ink);
+            blend = art.light ? 'source-over' : 'lighter';
+            if (W && H) {
+                const g = lctx.createLinearGradient(0, 0, 0, H);
+                g.addColorStop(0, hex255(art.bg)); g.addColorStop(1, hex255(art.bg2));
+                bgFill = g;
+            }
+        }
 
         function resize() {
             dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -862,6 +939,7 @@ void main(){
             loomCanvas.style.width  = W + 'px';
             loomCanvas.style.height = H + 'px';
             lctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            applyArt();   // dégradé du fond à la nouvelle hauteur
             seed();
         }
 
@@ -983,7 +1061,7 @@ void main(){
 
         function render(now) {
             // Fond opaque indigo très sombre — pas de trail entre frames.
-            lctx.fillStyle = '#06080f';
+            lctx.fillStyle = bgFill;
             lctx.fillRect(0, 0, W, H);
 
             // Respiration globale : multiplicateur d'alpha [0.78..1.18].
@@ -998,12 +1076,11 @@ void main(){
             const Cd2  = Cd * Cd;
             const invCd = 1 / Cd;
 
-            // Palette : indigo froid (base) → cyan-aurora (boost proximité souris).
-            const baseR = 110, baseG = 130, baseB = 200;
-            const accR  = 140, accG  = 240, accB  = 220;
+            // Palette (applyArt) : indigo froid (base) → cyan-aurora (boost
+            // proximité souris) hors WuOS ; rôles dessin du thème sinon.
 
             // ── Filaments ─────────────────────────────────────────
-            lctx.globalCompositeOperation = 'lighter';
+            lctx.globalCompositeOperation = blend;
             lctx.lineWidth = 0.7;
 
             for (let i = 0; i < n; i++) {
@@ -1072,7 +1149,7 @@ void main(){
                     const B = points[ti[(i + 1) % TOPN]];
                     if (!A || !B) continue;
                     const a = fade * 0.55 * LOOM.pulseStrength;
-                    lctx.strokeStyle = 'rgba(180,230,255,' + a.toFixed(3) + ')';
+                    lctx.strokeStyle = pulseRGBA + a.toFixed(3) + ')';
                     lctx.beginPath();
                     lctx.moveTo(A.x, A.y);
                     lctx.lineTo(B.x, B.y);
@@ -1080,7 +1157,7 @@ void main(){
                 }
                 // Particule centrale qui s'élargit et s'estompe.
                 const pa = fade * 0.7 * LOOM.pulseStrength;
-                lctx.fillStyle = 'rgba(200,240,255,' + pa.toFixed(3) + ')';
+                lctx.fillStyle = pulseDotRGBA + pa.toFixed(3) + ')';
                 lctx.beginPath();
                 lctx.arc(P.x, P.y, 2.5 + t * 12, 0, Math.PI * 2);
                 lctx.fill();
@@ -1102,7 +1179,7 @@ void main(){
                 if (best < 0) continue;
                 const bp = points[best];
                 const a  = tAge * 0.35;
-                lctx.strokeStyle = 'rgba(160,210,255,' + a.toFixed(3) + ')';
+                lctx.strokeStyle = trailRGBA + a.toFixed(3) + ')';
                 lctx.beginPath();
                 lctx.moveTo(T.x, T.y);
                 lctx.lineTo(bp.x, bp.y);
@@ -1120,7 +1197,7 @@ void main(){
                 const baseAlpha = (0.55 + 0.35 * Math.sin(now * 0.0007 + p.phase)) * breathK;
                 const r = 0.9 + halo * 1.6;
                 const a = Math.min(1, baseAlpha * (0.7 + halo * 0.6) * LOOM.glowIntensity);
-                lctx.fillStyle = 'rgba(210,224,255,' + a.toFixed(3) + ')';
+                lctx.fillStyle = pointRGBA + a.toFixed(3) + ')';
                 lctx.beginPath();
                 lctx.arc(p.x, p.y, r, 0, Math.PI * 2);
                 lctx.fill();
@@ -1188,6 +1265,7 @@ void main(){
                 rebuildCells();
                 render(performance.now());
                 running = false;
+                still = true;
                 return;
             }
             listen(true);
@@ -1196,11 +1274,19 @@ void main(){
 
         function stop() {
             running = false;
+            still = false;
             if (raf) { cancelAnimationFrame(raf); raf = 0; }
             listen(false);
         }
 
         function kick() { schedule(); }
+
+        // Thème changé : couleurs recalculées ; image statique redessinée.
+        addEventListener('nyx-theme', () => {
+            if (!inited) return;
+            applyArt();
+            if (still) { rebuildCells(); render(performance.now()); }
+        });
 
         function dispose() {
             stop();
@@ -1228,7 +1314,7 @@ void main(){
         let W = 0, H = 0, dpr = 1, orbs = null, n = 0;
         let raf = 0, running = false, lastT = 0, mx = -1e4, my = -1e4;
         let onResize = null, onDown = null, onMove = null, onLeave = null, onUp = null;
-        let listening = false, inited = false, bgGrad = null;
+        let listening = false, inited = false, bgGrad = null, still = false;
         const PULSES = Array.from({ length: 6 }, () => ({ x: 0, y: 0, age: 9999, str: 1 }));
         let pulseAlive = 0;  // nb de pulses vivants (évite les boucles inutiles)
         let charge = null;   // etoile en formation pendant l'appui maintenu
@@ -1245,6 +1331,9 @@ void main(){
         const LV = [0, 0.25, 0.5, 0.75];
         let palRGB = [[74, 242, 200], [70, 214, 160], [138, 123, 255], [157, 110, 247], [123, 224, 255]];
         let palFil = [], sprites = [];
+        // Rôles du thème (readPalette) — hors WuOS : valeurs historiques.
+        let art = null, TOWARD = WHITE, blend = 'lighter', coreFill = '#ffffff';
+        let starLine = '#dffaff', ringLine = '#eafcff', starHot = 'rgba(255,255,255,0.98)', sparkHot = 'rgba(234,252,255,0.9)';
         const clamp01 = v => (v < 0 ? 0 : v > 1 ? 1 : v);
 
         function buildSprite(c) {
@@ -1259,13 +1348,35 @@ void main(){
             return cvs;
         }
         function readPalette() {
-            const cs = getComputedStyle(document.documentElement);
-            const a = hexRGB((cs.getPropertyValue('--nyx-aurora').trim()) || '#4af2c8');
-            const nb = hexRGB((cs.getPropertyValue('--nyx-nebula').trim()) || '#9d6ef7');
-            const st = hexRGB((cs.getPropertyValue('--nyx-star').trim()) || '#c8d6ff');
-            palRGB = [a, mixA(a, st, 0.4), nb, mixA(nb, a, 0.5), mixA(a, hexRGB('#7be0ff'), 0.5)];
-            palFil = palRGB.map(c => LV.map(t => rgbS(mixA(c, WHITE, t))));
+            art = readArtPalette();
+            if (art.themed) {
+                // Orbes et filaments : rôles dessin (dégradé a → mid → b, feuille, reflet).
+                palRGB = [art.a, art.mid, art.b, art.leaf, art.hi];
+                // Clair : les éclats tirent vers l'ombre (le blanc s'y perdrait).
+                const ink = art.light ? art.shadow : art.hi;
+                TOWARD = art.light ? art.shadow : WHITE;
+                blend = art.light ? 'source-over' : 'lighter';
+                coreFill = art.light ? hex255(art.shadow) : '#ffffff';
+                starLine = ringLine = hex255(art.light ? ink : mix255(ink, WHITE, 0.6));
+                starHot = rgbaA(art.light ? ink : WHITE, 0.98);
+                sparkHot = rgbaA(art.light ? ink : mix255(ink, WHITE, 0.7), 0.9);
+            } else {
+                const cs = getComputedStyle(document.documentElement);
+                const a = hexRGB((cs.getPropertyValue('--nyx-aurora').trim()) || '#4af2c8');
+                const nb = hexRGB((cs.getPropertyValue('--nyx-nebula').trim()) || '#9d6ef7');
+                const st = hexRGB((cs.getPropertyValue('--nyx-star').trim()) || '#c8d6ff');
+                palRGB = [a, mixA(a, st, 0.4), nb, mixA(nb, a, 0.5), mixA(a, hexRGB('#7be0ff'), 0.5)];
+                TOWARD = WHITE; blend = 'lighter'; coreFill = '#ffffff';
+                starLine = '#dffaff'; ringLine = '#eafcff';
+                starHot = 'rgba(255,255,255,0.98)'; sparkHot = 'rgba(234,252,255,0.9)';
+            }
+            palFil = palRGB.map(c => LV.map(t => rgbS(mixA(c, TOWARD, t))));
             sprites = palRGB.map(buildSprite);
+        }
+        function buildBg() {
+            bgGrad = ctx.createLinearGradient(0, 0, 0, H);
+            if (art && art.themed) { bgGrad.addColorStop(0, hex255(art.bg)); bgGrad.addColorStop(1, hex255(art.bg2)); }
+            else { bgGrad.addColorStop(0, '#070a14'); bgGrad.addColorStop(1, '#05070b'); }
         }
         // Respawn EN PLACE (aucune allocation).
         function resetOrb(o, spread) {
@@ -1282,8 +1393,7 @@ void main(){
             cv.width = Math.max(2, (W * dpr) | 0); cv.height = Math.max(2, (H * dpr) | 0);
             cv.style.width = W + 'px'; cv.style.height = H + 'px';
             ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-            bgGrad = ctx.createLinearGradient(0, 0, 0, H);
-            bgGrad.addColorStop(0, '#070a14'); bgGrad.addColorStop(1, '#05070b');
+            buildBg();
             seed();
         }
         function seed() {
@@ -1335,7 +1445,7 @@ void main(){
         function render(now) {
             ctx.globalAlpha = 1;
             ctx.fillStyle = bgGrad; ctx.fillRect(0, 0, W, H);
-            ctx.globalCompositeOperation = 'lighter';
+            ctx.globalCompositeOperation = blend;
             const CD = CFG.connectDist, CD2 = CD * CD, R = CFG.mouseRadius;
             // Filaments : proximité + ONDE DE LUMIERE des clics qui parcourt le
             // réseau (chaque filament traversé par le front s'illumine en blanc).
@@ -1368,7 +1478,7 @@ void main(){
                 }
             }
             // Orbes (boost 'born' à la naissance) : halo (sprite pré-rendu) + coeur.
-            ctx.fillStyle = '#ffffff';
+            ctx.fillStyle = coreFill;
             for (let i = 0; i < n; i++) {
                 const o = orbs[i];
                 const tw = 0.6 + 0.4 * Math.sin(o.tw + now * 0.001 * o.tws);
@@ -1392,7 +1502,7 @@ void main(){
                         topD[pos] = d2; topO[pos] = i;
                     }
                 }
-                ctx.strokeStyle = '#dffaff';
+                ctx.strokeStyle = starLine;
                 for (let t = 0; t < TOPK; t++) {
                     if (topO[t] < 0) break;
                     const d = Math.sqrt(topD[t]);
@@ -1405,14 +1515,14 @@ void main(){
                 const puls = 0.82 + 0.18 * Math.sin(now * 0.012);
                 const R2 = (12 + cr) * puls;
                 const grd = ctx.createRadialGradient(cx, cy, 0, cx, cy, R2 * 2.6);
-                grd.addColorStop(0, 'rgba(255,255,255,0.98)');
-                grd.addColorStop(0.22, rgbaA(mixA(palRGB[2], WHITE, 0.45), 0.7));
+                grd.addColorStop(0, starHot);
+                grd.addColorStop(0.22, rgbaA(mixA(palRGB[2], TOWARD, 0.45), 0.7));
                 grd.addColorStop(1, rgbaA(palRGB[2], 0));
                 ctx.fillStyle = grd;
                 ctx.beginPath(); ctx.arc(cx, cy, R2 * 2.6, 0, 6.2832); ctx.fill();
                 // Sparks en orbite : nombre et rayon croissent avec la charge.
                 const ns = 3 + (p01 * 4 | 0), orad = 14 + cr * 0.9;
-                const spC0 = 'rgba(234,252,255,0.9)', spC1 = rgbaA(palRGB[0], 0);
+                const spC0 = sparkHot, spC1 = rgbaA(palRGB[0], 0);
                 for (let k = 0; k < ns; k++) {
                     const ang = now * 0.004 + k * (6.2832 / ns);
                     const sxp = cx + Math.cos(ang) * orad, syp = cy + Math.sin(ang) * orad;
@@ -1426,7 +1536,7 @@ void main(){
                 const p = PULSES[q];
                 if (p.age >= PLIFE) continue;
                 const ring = p.age * PSPEED, a = 1 - p.age / PLIFE, st = Math.min(1.4, p.str);
-                ctx.strokeStyle = '#eafcff';
+                ctx.strokeStyle = ringLine;
                 ctx.globalAlpha = clamp01(a * a * 0.6 * st);
                 ctx.lineWidth = 1.4 + p.str * 2.0;
                 ctx.beginPath(); ctx.arc(p.x, p.y, ring, 0, 6.2832); ctx.stroke();
@@ -1503,17 +1613,25 @@ void main(){
             running = true; lastT = 0;
             // resize ignoré pendant l'arrêt (listener retiré) : on rattrape ici.
             if (W !== innerWidth || H !== innerHeight) resize();
-            if (reduce) { update(16, performance.now()); render(performance.now()); running = false; return; }
+            if (reduce) { update(16, performance.now()); render(performance.now()); running = false; still = true; return; }
             listen(true);
             schedule();
         }
         function stop() {
             running = false;
+            still = false;
             if (raf) { cancelAnimationFrame(raf); raf = 0; }
             listen(false);
             charge = null;
         }
         function kick() { schedule(); }
+        // Thème changé : palette, sprites et fond refaits (une fois), puis
+        // l'image statique éventuelle est redessinée.
+        addEventListener('nyx-theme', () => {
+            if (!inited) return;
+            readPalette(); buildBg();
+            if (still) render(performance.now());
+        });
         function dispose() { stop(); inited = false; }
         return { init, start, stop, kick, dispose, CFG };
     })();
@@ -1537,21 +1655,53 @@ void main(){
         // · Arrêt complet onglet caché / thème quitté (listeners retirés).
         const TAU = Math.PI * 2;
         const DPR_MAX = 1.5, IDLE_FRAME_MS = 33, GROW_END_S = 11;
-        const PETAL = [255, 79, 163], PETAL_CORE = [255, 214, 234];
-        const STEM = [56, 242, 192], FLY = [255, 233, 168];
+        // Couleurs : rôles dessin du thème (readArtPalette, cf.
+        // docs/wuos-dessins.md). Hors WuOS, les jetons valent exactement les
+        // couleurs historiques (pétale #FF4FA3, cœur #FFD6EA, tige #38F2C0,
+        // luciole #FFE9A8) et le rendu est inchangé.
+        let PETAL = [255, 79, 163], PETAL_CORE = [255, 214, 234];
+        let STEM = [56, 242, 192], FLY = [255, 233, 168];
         const rgba = (c, a) => 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',' + a + ')';
         const light = c => [Math.min(255, c[0] + 90), Math.min(255, c[1] + 90), Math.min(255, c[2] + 90)];
         // Styles néon pré-calculés : halo / lueur / cœur ; l'intensité passe
-        // par globalAlpha (aucune chaîne construite par image).
-        const neonStyle = c => ({ halo: rgba(c, 0.07), glow: rgba(c, 0.28), core: rgba(light(c), 0.95) });
-        const S_PETAL = neonStyle(PETAL), S_STEM = neonStyle(STEM), S_CORE = neonStyle(PETAL_CORE);
-        const LEAF_FILL = rgba(STEM, 0.06);
+        // par globalAlpha (aucune chaîne construite par image). Recalculés
+        // seulement au changement de thème (applyArt).
+        const neonStyle = (c, core = light(c), k = 1) =>
+            ({ halo: rgba(c, 0.07 * k), glow: rgba(c, 0.28 * k), core: rgba(core, 0.95) });
+        // S_LAYERS : un style par couronne de pétales (extérieure → cœur).
+        let art = null, S_LAYERS = null, S_STEM = null, S_CORE = null, LEAF_FILL = '', BLEND = 'lighter';
+        const WHITE3 = [255, 255, 255];
+        function applyArt() {
+            art = readArtPalette();
+            PETAL = art.a; PETAL_CORE = art.b; STEM = art.leaf; FLY = art.glow;
+            if (!art.themed) {
+                const sp = neonStyle(PETAL);
+                S_LAYERS = [sp, sp, sp, sp]; S_STEM = neonStyle(STEM); S_CORE = neonStyle(PETAL_CORE);
+                LEAF_FILL = rgba(STEM, 0.06); BLEND = 'lighter';
+            } else if (!art.light) {
+                // Sombre : néon additif. Couronnes a → mid → b (dégradé du
+                // thème), trait clair = reflet (30 % vers le blanc, art-hi pour a).
+                const st = c => neonStyle(c, mix255(c, WHITE3, 0.3));
+                S_LAYERS = [neonStyle(PETAL, art.hi), st(art.mid), st(PETAL_CORE), st(PETAL_CORE)];
+                S_STEM = neonStyle(STEM, mix255(STEM, WHITE3, 0.25));
+                S_CORE = neonStyle(art.hi, mix255(art.hi, WHITE3, 0.5));
+                LEAF_FILL = rgba(STEM, 0.08); BLEND = 'lighter';
+            } else {
+                // Clair : peinture ('source-over') ; trait plein foncé (ombre),
+                // halos plus marqués, sinon le dessin se dissout dans le fond.
+                const st = c => neonStyle(c, mix255(c, art.text, 0.2), 1.6);
+                S_LAYERS = [neonStyle(PETAL, art.shadow, 1.6), st(art.mid), st(PETAL_CORE), st(PETAL_CORE)];
+                S_STEM = neonStyle(STEM, mix255(STEM, art.text, 0.3), 1.6);
+                S_CORE = neonStyle(art.hi, art.shadow, 1.4);
+                LEAF_FILL = rgba(STEM, 0.16); BLEND = 'source-over';
+            }
+        }
         const clamp01 = v => (v < 0 ? 0 : v > 1 ? 1 : v);
         const ease = t => { t = clamp01(t); return t * t * (3 - 2 * t); };
         const easeOut = t => { t = clamp01(t); return 1 - Math.pow(1 - t, 3); };
         const span = (t, a, b) => ease((t - a) / (b - a));
 
-        let W = 0, H = 0, dpr = 1, raf = 0, running = false, inited = false, listening = false;
+        let W = 0, H = 0, dpr = 1, raf = 0, running = false, inited = false, listening = false, still = false;
         let t0 = 0, last = 0, lastDraw = 0, mxp = -1e4, myp = -1e4, shiver = 0;
         let L = null;                                   // géométrie (resize)
         let flies = [], flySprite = null, haloSprite = null, bg = null, petalFill = null;
@@ -1593,12 +1743,44 @@ void main(){
             cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
             ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
             layout();
+            buildGradients();
+        }
+
+        // Fond et remplissage des pétales (resize ou changement de thème).
+        function buildGradients() {
             bg = ctx.createLinearGradient(0, 0, 0, H);
-            bg.addColorStop(0, '#07060d'); bg.addColorStop(1, '#05070b');
             // Dégradé de remplissage commun à tous les pétales (même centre).
             petalFill = ctx.createRadialGradient(L.fx, L.fy, 0, L.fx, L.fy, L.u * 10);
-            petalFill.addColorStop(0, rgba(PETAL_CORE, 0.16));
-            petalFill.addColorStop(1, rgba(PETAL, 0.05));
+            if (!art.themed) {
+                bg.addColorStop(0, '#07060d'); bg.addColorStop(1, '#05070b');
+                petalFill.addColorStop(0, rgba(PETAL_CORE, 0.16));
+                petalFill.addColorStop(1, rgba(PETAL, 0.05));
+                return;
+            }
+            bg.addColorStop(0, hex255(art.bg)); bg.addColorStop(1, hex255(art.bg2));
+            // Cœur creusé (ombre) → b → mi-chemin → a au bord des pétales.
+            const k = art.light ? 2.4 : 1;
+            petalFill.addColorStop(0, rgba(art.shadow, 0.22 * k));
+            petalFill.addColorStop(0.35, rgba(PETAL_CORE, 0.16 * k));
+            petalFill.addColorStop(0.7, rgba(art.mid, 0.1 * k));
+            petalFill.addColorStop(1, rgba(PETAL, 0.06 * k));
+        }
+
+        // Sprites : luciole (lumière chaude) et halo de la fleur.
+        function buildSprites() {
+            if (!art.themed) {
+                flySprite = radialSprite(64, [[0, 'rgba(255,250,232,1)'], [0.08, 'rgba(255,244,210,0.95)'],
+                    [0.22, rgba(FLY, 0.32)], [0.55, rgba(FLY, 0.06)], [1, rgba(FLY, 0)]]);
+            } else if (!art.light) {
+                flySprite = radialSprite(64, [[0, rgba(mix255(FLY, [255, 255, 255], 0.75), 1)],
+                    [0.08, rgba(mix255(FLY, [255, 255, 255], 0.45), 0.95)],
+                    [0.22, rgba(FLY, 0.32)], [0.55, rgba(FLY, 0.06)], [1, rgba(FLY, 0)]]);
+            } else {
+                // Clair : luciole = point coloré net + halo doux (pas de blanc).
+                flySprite = radialSprite(64, [[0, rgba(FLY, 1)], [0.1, rgba(FLY, 0.9)],
+                    [0.24, rgba(FLY, 0.35)], [0.55, rgba(FLY, 0.08)], [1, rgba(FLY, 0)]]);
+            }
+            haloSprite = radialSprite(256, [[0, rgba(PETAL, 1)], [1, rgba(PETAL, 0)]]);
         }
 
         function seedFlies() {
@@ -1671,7 +1853,7 @@ void main(){
         }
 
         // Pétale : base au cœur, bord arrondi (cupule), légère encoche au bout.
-        function petal(cx, cy, ang, len, wid, alpha, fill) {
+        function petal(cx, cy, ang, len, wid, alpha, fill, st) {
             const ca = Math.cos(ang), sa = Math.sin(ang);
             // Repère local (a le long du pétale, b en travers) → écran.
             const X = (a, b) => cx + a * ca - b * sa, Y = (a, b) => cy + a * sa + b * ca;
@@ -1685,7 +1867,7 @@ void main(){
             if (fill > 0.003) {
                 ctx.globalAlpha = fill; ctx.fillStyle = petalFill; ctx.fill(); ctx.globalAlpha = 1;
             }
-            neon(S_PETAL, 1.1, alpha);
+            neon(st, 1.1, alpha);
         }
 
         // Rose : 4 couronnes de pétales larges qui se chevauchent + cœur en spirale.
@@ -1708,7 +1890,7 @@ void main(){
                         + (shiver > 0.01 ? shiver * Math.sin(now * 0.02 + i) * 0.05 : 0);
                     const len = u * ly.len * (0.42 + 0.58 * o) * bud * (1 + breath * 0.03);
                     const wid = u * ly.wid * (0.55 + 0.45 * o) * bud;
-                    petal(fx, fy, ang, len, wid, bud, o);
+                    petal(fx, fy, ang, len, wid, bud, o, S_LAYERS[l]);
                 }
             }
             if (open > 0.15) {
@@ -1841,7 +2023,7 @@ void main(){
             ctx.drawImage(haloSprite, L.fx - hr, L.fy - hr, hr * 2, hr * 2);
             ctx.globalAlpha = 1;
 
-            ctx.globalCompositeOperation = 'lighter';
+            ctx.globalCompositeOperation = BLEND;
             drawStem(grow, sway);
             drawLeaf(0.42, 1, leaf1, sway);
             drawLeaf(0.62, -1, leaf2, sway);
@@ -1874,9 +2056,8 @@ void main(){
         function init() {
             if (inited) return;
             inited = true;
-            flySprite = radialSprite(64, [[0, 'rgba(255,250,232,1)'], [0.08, 'rgba(255,244,210,0.95)'],
-                [0.22, rgba(FLY, 0.32)], [0.55, rgba(FLY, 0.06)], [1, rgba(FLY, 0)]]);
-            haloSprite = radialSprite(256, [[0, rgba(PETAL, 1)], [1, rgba(PETAL, 0)]]);
+            applyArt();
+            buildSprites();
             ctx.lineCap = 'round'; ctx.lineJoin = 'round';
             trail = new Array(TRAIL_MAX);
             for (let i = 0; i < TRAIL_MAX; i++) trail[i] = { x: 0, y: 0, vx: 0, vy: 0, life: 1, max: 0, r: 1, ph: 0, orbit: 0 };
@@ -1922,7 +2103,7 @@ void main(){
             running = true; t0 = 0; last = 0; lastDraw = 0; shiver = 0; pressed = false;
             onResize();   // ré-alloue la surface libérée par stop()
             if (reduce) {   // sans animation : rose déjà éclose, une seule image
-                running = false; const now = performance.now(); t0 = now - GROW_END_S * 1000; render(now, 0); return;
+                running = false; still = true; const now = performance.now(); t0 = now - GROW_END_S * 1000; render(now, 0); return;
             }
             seedFlies();
             listen(true);
@@ -1930,6 +2111,7 @@ void main(){
         }
         function stop() {
             running = false;
+            still = false;
             if (raf) { cancelAnimationFrame(raf); raf = 0; }
             listen(false);
             pressed = false; trailAlive = 0;
@@ -1939,6 +2121,15 @@ void main(){
             cv.width = cv.height = 0;
         }
         function kick() { schedule(); }
+        // Thème changé : styles, sprites et dégradés refaits UNE fois (la
+        // boucle n'alloue toujours rien) ; image statique redessinée.
+        addEventListener('nyx-theme', () => {
+            if (!inited) return;
+            applyArt(); buildSprites();
+            if (W && H && L) buildGradients();
+            if (still) render(performance.now(), 0);
+            else schedule();
+        });
         // Libère les surfaces (le canvas plein écran est le plus gros poste mémoire).
         function dispose() {
             stop(); inited = false;
