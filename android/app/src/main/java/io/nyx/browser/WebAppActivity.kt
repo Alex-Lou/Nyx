@@ -79,7 +79,11 @@ class WebAppActivity : AppCompatActivity() {
         app = found
         // Sans theme_color : barre d'état aux couleurs de Nyx / WuOS, re-teinte
         // si WuOS change de thème pendant que l'appli vit.
-        NyxTheme.track(this) { if (app.themeColor == null) applyBarColors() }
+        NyxTheme.track(this) {
+            if (app.themeColor == null) applyBarColors()
+            // Page Nouvel onglet ouverte dans l'appli : recolorée à chaud.
+            if (alive && NewTabPage.isNewTab(tab.pageUrl)) NewTabPage.applyLive(this, tab.webView)
+        }
         computeBarColors()
 
         WindowCompat.setDecorFitsSystemWindows(window, false)

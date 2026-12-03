@@ -224,10 +224,13 @@ class MainActivity : AppCompatActivity() {
         for (tab in tabs) tab.webView.setBackgroundColor(p.canvas)
     }
 
-    /** Palette changée (WuOS ou réglage) : interface re-teinte, Nouvel onglet relu. */
+    /**
+     * Palette changée (WuOS ou réglage) : interface re-teinte, Nouvel onglet
+     * recoloré à chaud (dessins compris, sans rechargement).
+     */
     private fun onPaletteChanged() {
         applyPalette()
-        for (tab in tabs) if (NewTabPage.isNewTab(tab.pageUrl)) tab.webView.reload()
+        for (tab in tabs) if (NewTabPage.isNewTab(tab.pageUrl)) NewTabPage.applyLive(this, tab.webView)
     }
 
     // ── Barre d'outils ─────────────────────────────────────────────────────

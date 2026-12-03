@@ -40,10 +40,15 @@ data class WuPalette(
     val line: Int,
     val font: String,
     val digits: String,
+    /** Fin du dégradé du fond (colonne facultative `bg2` ; = [bg] si absente). */
+    val bg2: Int = bg,
 ) {
-    /** Ordre de `nyx_core::theme::WuPalette::from_argb` (= [WuLook.COLOR_COLUMNS]). */
+    /**
+     * Ordre de `nyx_core::theme::WuPalette::from_argb` : [WuLook.COLOR_COLUMNS]
+     * puis [bg2] (14ᵉ valeur, facultative côté Rust).
+     */
     fun colors(): IntArray = intArrayOf(
-        bg, elev1, elev2, elev3, surface, text, text2, muted, accent, accent2, onAccent, danger, line,
+        bg, elev1, elev2, elev3, surface, text, text2, muted, accent, accent2, onAccent, danger, line, bg2,
     )
 }
 
@@ -161,7 +166,8 @@ object WuLook {
         val p = try {
             val o = JSONObject(json)
             val colors = o.getJSONArray("colors")
-            if (colors.length() != COLOR_COLUMNS.size) return
+            // 13 couleurs (avant bg2) ou 14 (avec bg2).
+            if (colors.length() != COLOR_COLUMNS.size && colors.length() != COLOR_COLUMNS.size + 1) return
             val c = IntArray(colors.length()) { colors.getInt(it) }
             WuPalette(
                 theme = o.optString("theme"),
@@ -171,6 +177,7 @@ object WuLook {
                 danger = c[11], line = c[12],
                 font = o.optString("font"),
                 digits = o.optString("digits"),
+                bg2 = c.getOrElse(COLOR_COLUMNS.size) { c[0] },
             )
         } catch (e: JSONException) {
             return
@@ -239,6 +246,9 @@ object WuLook {
             if (ci < 0 || c.isNull(ci)) return null
             colors[i] = c.getLong(ci).toInt()
         }
+        // Colonne facultative (contrat v1, évolution compatible) : fond uni sinon.
+        val bi = c.getColumnIndex("bg2")
+        val bg2 = if (bi < 0 || c.isNull(bi)) colors[0] else c.getLong(bi).toInt()
         val li = c.getColumnIndex("light")
         val light = li >= 0 && !c.isNull(li) && c.getInt(li) == 1
         fun text(name: String): String {
@@ -254,6 +264,7 @@ object WuLook {
             line = colors[12],
             font = text("font"),
             digits = text("digits"),
+            bg2 = bg2,
         )
     }
 
