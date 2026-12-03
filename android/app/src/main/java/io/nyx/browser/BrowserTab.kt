@@ -5,6 +5,8 @@ import android.webkit.ConsoleMessage
 import android.webkit.GeolocationPermissions
 import android.webkit.PermissionRequest
 import android.webkit.WebView
+import androidx.webkit.ScriptHandler
+import java.util.concurrent.atomic.AtomicInteger
 
 /** Un onglet = une WebView + l'état affiché dans la barre et le sélecteur. */
 class BrowserTab(val webView: WebView) {
@@ -25,6 +27,16 @@ class BrowserTab(val webView: WebView) {
 
     /** Console de la page (lecture seule, cf. [ConsoleLog]). */
     val console = ConsoleLog()
+
+    /** NyxGuard : éléments bloqués sur la page courante (threads réseau). */
+    val blocked = AtomicInteger()
+
+    /** NyxGuard : hôte accepté via « Continuer quand même » (thread UI). */
+    var guardBypassHost: String? = null
+
+    /** NyxGuard : scriptlets amorcés en début de document pour cette origine. */
+    var primeHandler: ScriptHandler? = null
+    var primedOrigin: String? = null
 
     /**
      * Demandes de la page en attente de réponse (dialogue ou permission

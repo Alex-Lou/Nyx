@@ -136,6 +136,8 @@ class MainActivity : AppCompatActivity() {
         capture = PasswordCapture(this)
         pip = VideoPip(this, { current }, { setup.isFullscreen })
         setup.onFullscreenChanged = { pip.update() }
+        // NyxGuard : nouvelle fenêtre autorisée → onglet d'arrière-plan.
+        setup.onPopup = { _, url -> openTab(url, foreground = false) }
         bindChrome()
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -275,7 +277,9 @@ class MainActivity : AppCompatActivity() {
 
     /** `nyx://…` → page Nouvel onglet ; le reste est déjà validé http(s). */
     private fun load(tab: BrowserTab, url: String) {
-        val target = if (url.startsWith("nyx://")) NewTabPage.URL else url
+        // NyxGuard : seule la liste de malveillance peut s'opposer (page avec
+        // « Continuer quand même ») ; scriptlets de l'hôte amorcés.
+        val target = setup.guardLoad(tab, if (url.startsWith("nyx://")) NewTabPage.URL else url)
         setup.prepareLoad(tab, target)
         tab.webView.loadUrl(target)
     }
@@ -331,6 +335,14 @@ class MainActivity : AppCompatActivity() {
         menu.menu.add(Menu.NONE, MENU_BOOKMARKS, Menu.NONE, R.string.bookmarks_title)
         menu.menu.add(Menu.NONE, MENU_HISTORY, Menu.NONE, R.string.history_title)
         menu.menu.add(Menu.NONE, MENU_PASSWORDS, Menu.NONE, R.string.passwords_title)
+        menu.menu.add(
+            Menu.NONE, MENU_GUARD_ALLOW, Menu.NONE,
+            getString(R.string.guard_menu_allow, tab?.blocked?.get() ?: 0),
+        ).apply {
+            isCheckable = true
+            isChecked = canStar && NyxGuardAndroid.isAllowed(url)
+            isEnabled = canStar
+        }
         menu.menu.add(Menu.NONE, MENU_SETTINGS, Menu.NONE, R.string.settings_title)
         menu.setOnMenuItemClickListener { item ->
             when (item.itemId) {
@@ -344,7 +356,11 @@ class MainActivity : AppCompatActivity() {
                 MENU_BOOKMARKS -> openLibrary(LibraryActivity.MODE_BOOKMARKS)
                 MENU_HISTORY -> openLibrary(LibraryActivity.MODE_HISTORY)
                 MENU_PASSWORDS -> openLibrary(LibraryActivity.MODE_PASSWORDS)
-                MENU_SETTINGS -> startActivity(Intent(this, SettingsActivity::class.java))
+                MENU_GUARD_ALLOW -> tab?.let { toggleGuardAllow(it) }
+                MENU_SETTINGS -> startActivity(
+                    Intent(this, SettingsActivity::class.java)
+                        .putExtra(GuardSettings.EXTRA_PAGE_BLOCKED, tab?.blocked?.get() ?: 0),
+                )
             }
             true
         }
@@ -358,6 +374,18 @@ class MainActivity : AppCompatActivity() {
         DesktopMode.remember(this, tab.pageUrl, on)
         setup.setDesktop(tab, on, reload = true)
         Toast.makeText(this, if (on) R.string.desktop_on else R.string.desktop_off, Toast.LENGTH_SHORT).show()
+    }
+
+    /** « Autoriser ce site » (NyxGuard) : bascule, scriptlets ré-amorcés, rechargement. */
+    private fun toggleGuardAllow(tab: BrowserTab) {
+        val host = NyxGuardAndroid.toggleAllow(tab.pageUrl)
+        if (host.isEmpty()) return
+        val allowed = NyxGuardAndroid.isAllowed(tab.pageUrl)
+        NyxGuardAndroid.unprime(tab)
+        NyxGuardAndroid.prime(tab, tab.pageUrl)
+        tab.webView.reload()
+        val msg = if (allowed) R.string.guard_allowed_on else R.string.guard_allowed_off
+        Toast.makeText(this, getString(msg, host), Toast.LENGTH_SHORT).show()
     }
 
     private fun bookmarkable(url: String): Boolean =
@@ -495,7 +523,8 @@ class MainActivity : AppCompatActivity() {
 
     // ── Onglets ────────────────────────────────────────────────────────────
 
-    private fun openTab(url: String?) {
+    /** `foreground = false` : popup autorisé par NyxGuard, ouvert sans quitter la page. */
+    private fun openTab(url: String?, foreground: Boolean = true) {
         // Contexte thématisé : prefers-color-scheme suit le `light` de WuOS.
         val webView = WebView(NyxTheme.ui(this))
         val tab = BrowserTab(webView)
@@ -509,7 +538,13 @@ class MainActivity : AppCompatActivity() {
         capture.attach(webView)
         pip.attach(webView)
         tabs.add(tab)
-        switchTo(tab)
+        if (foreground) {
+            switchTo(tab)
+        } else {
+            webView.onPause()
+            refreshTabCount()
+            Toast.makeText(this, R.string.guard_popup_tab, Toast.LENGTH_SHORT).show()
+        }
         load(tab, target)
     }
 
@@ -703,6 +738,7 @@ class MainActivity : AppCompatActivity() {
         // En miniature, la vidéo doit continuer : pas de onPause() WebView.
         if (!isInPictureInPictureMode) current?.webView?.onPause()
         CookieManager.getInstance().flush()
+        NyxGuardAndroid.flush()
         super.onPause()
     }
 
@@ -811,5 +847,6 @@ class MainActivity : AppCompatActivity() {
         const val MENU_INSTALL = 9
         const val MENU_SOURCE = 10
         const val MENU_CONSOLE = 11
+        const val MENU_GUARD_ALLOW = 12
     }
 }

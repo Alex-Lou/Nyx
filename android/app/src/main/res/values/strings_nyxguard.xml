@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- NyxGuard : protection contre les pubs, popups et redirections. -->
+<resources>
+    <string name="guard_section">Protection contre les pubs</string>
+    <string name="guard_level">Niveau</string>
+    <string name="guard_level_standard">Standard</string>
+    <string name="guard_level_standard_desc">Pubs, traqueurs, popups, redirections et sites malveillants</string>
+    <string name="guard_level_strict">Strict</string>
+    <string name="guard_level_strict_desc">Standard + désagréments : bandeaux de cookies, fenêtres d\'inscription, widgets sociaux</string>
+    <string name="guard_lists_never">Listes intégrées seulement (jamais mises à jour)</string>
+    <string name="guard_lists_date">Listes à jour le %1$s</string>
+    <string name="guard_lists_updating">Mise à jour des listes…</string>
+    <string name="guard_lists_failed">Dernière mise à jour impossible : %1$s</string>
+    <string name="guard_update_now">Mettre à jour les listes</string>
+    <string name="guard_count_page">Pubs bloquées sur cette page : %1$d</string>
+    <string name="guard_count_total">Au total : %1$s</string>
+    <string name="guard_allowed_sites">Sites autorisés : %1$d</string>
+    <string name="guard_allowed_clear">Tout réactiver</string>
+    <string name="guard_menu_allow">Autoriser ce site (%1$d bloquées)</string>
+    <string name="guard_allowed_on">NyxGuard désactivé sur %1$s</string>
+    <string name="guard_allowed_off">NyxGuard réactivé sur %1$s</string>
+    <string name="guard_popup_tab">Ouvert dans un nouvel onglet</string>
+</resources>
