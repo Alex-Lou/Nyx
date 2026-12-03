@@ -329,6 +329,9 @@ pub fn render_tokens(p: &WuPalette) -> String {
     let (_, r, g, b) = channels(p.bg);
     let veil = if p.light { 0.35 } else { 0.55 };
     let _ = write!(out, ";--nyx-vignette:rgba({r},{g},{b},{veil});--nyx-themed:1;{}", ArtRoles::from_palette(p).css());
+    if p.light {
+        out.push_str(&glass_tokens(p));
+    }
     // `:root body` l'emporte sur le `body {…}` des pages (spécificité).
     out.push_str("}:root,:root body{background:var(--nyx-bg)}");
     if let Some(url) = &p.font_text {
@@ -345,6 +348,46 @@ pub fn render_tokens(p: &WuPalette) -> String {
         out.push_str(":root body{font-family:'WuText',system-ui,sans-serif}");
     }
     out.push_str("</style>");
+    out
+}
+
+/// ARGB opaque + opacité `alpha` (0..1).
+fn with_alpha(argb: u32, alpha: f32) -> u32 {
+    let a = (alpha.clamp(0.0, 1.0) * 255.0).round() as u32;
+    (a << 24) | (argb & 0x00ff_ffff)
+}
+
+/// Verre clair des pages internes (champ de recherche, barre des
+/// ambiances, raccourcis) : la page Nouvel onglet garde son verre sombre
+/// historique (`var(--nyx-glass…, valeur d'origine)`) tant que ces jetons
+/// sont absents, c.-à-d. thème Nyx et thèmes WuOS sombres, rendu inchangé.
+/// En thème clair : verre `surface` adouci vers `bg`, bords et ombres
+/// teintés de `text`, focus `accent`, textes secondaires `text2`.
+fn glass_tokens(p: &WuPalette) -> String {
+    let base = mix(p.bg, p.surface, 0.5) | 0xff00_0000;
+    let (ink, accent, dim) = (p.text | 0xff00_0000, p.accent | 0xff00_0000, p.text2 | 0xff00_0000);
+    let tokens = [
+        ("glass", with_alpha(base, 0.66)),
+        ("glass-bar", with_alpha(base, 0.6)),
+        ("glass-edge", with_alpha(ink, 0.14)),
+        ("glass-sheen", with_alpha(WHITE, 0.55)),
+        ("glass-sheen-hi", with_alpha(WHITE, 0.7)),
+        ("glass-shade", with_alpha(ink, 0.12)),
+        ("glass-shade-hi", with_alpha(ink, 0.18)),
+        ("glass-focus", with_alpha(accent, 0.55)),
+        ("glass-ring", with_alpha(accent, 0.2)),
+        ("glass-glow", with_alpha(accent, 0.12)),
+        ("placeholder", with_alpha(dim, 0.8)),
+        ("hint", with_alpha(dim, 0.85)),
+        ("kbd-bg", with_alpha(ink, 0.05)),
+        ("kbd-edge", with_alpha(ink, 0.18)),
+        ("kbd-text", dim),
+        ("wordmark-hi", mix(p.text, p.accent2, 0.15) | 0xff00_0000),
+    ];
+    let mut out = String::with_capacity(512);
+    for (name, value) in tokens {
+        let _ = write!(out, ";--nyx-{name}:{}", css_color(value));
+    }
     out
 }
 
@@ -576,6 +619,24 @@ mod tests {
         let css = render_tokens(&p);
         assert!(css.contains("color-scheme:light"));
         assert!(css.contains("--nyx-bg:#ffffff"));
+    }
+
+    #[test]
+    fn glass_tokens_light_only() {
+        // Sombre (et thème Nyx) : aucun jeton de verre → verre sombre d'origine.
+        assert!(!render_tokens(&dark()).contains("--nyx-glass"));
+        assert!(!ROOT.contains("--nyx-glass"));
+
+        let vanille = theme(0xfffb_f6ec, 0xff3b_3226, 0xffc9_a66b, 0xffe8_d5b0, 0xffe2_d6c2, true);
+        let css = render_tokens(&vanille);
+        assert_eq!(token(&css, "glass"), "rgba(251,246,236,0.659)");
+        assert_eq!(token(&css, "glass-edge"), "rgba(59,50,38,0.141)");
+        assert_eq!(token(&css, "glass-focus"), "rgba(201,166,107,0.549)");
+        assert_eq!(token(&css, "kbd-text"), "#3b3226");
+        for name in ["glass-bar", "glass-sheen", "glass-shade", "glass-ring", "placeholder", "hint", "wordmark-hi"] {
+            assert!(!token(&css, name).is_empty(), "{name}");
+        }
+        assert!(css.ends_with("</style>"));
     }
 
     #[test]

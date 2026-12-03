@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Nyx</string>
-    <string name="address_hint">Rechercher ou saisir une adresse</string>
+    <string name="address_hint">Rechercher</string>
     <string name="cd_back">Précédent</string>
     <string name="cd_forward">Suivant</string>
     <string name="cd_reload">Recharger</string>

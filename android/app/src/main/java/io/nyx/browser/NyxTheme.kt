@@ -89,6 +89,15 @@ object NyxTheme {
         for (l in listeners) l()
     }
 
+    /**
+     * Écoute ponctuelle des changements de palette (thread principal), pour
+     * un élément éphémère affiché par-dessus un écran (menu [NyxMenu]).
+     * Toujours appairer avec [removeListener].
+     */
+    fun addListener(l: () -> Unit) { listeners.add(l) }
+
+    fun removeListener(l: () -> Unit) { listeners.remove(l) }
+
     // ── Réglage « Suivre le thème de WuOS » (préférence locale) ──────────
 
     private fun prefs(context: Context) =
