@@ -124,8 +124,8 @@ class PasswordImportActivity : AppCompatActivity() {
     // ── Fichier reçu ─────────────────────────────────────────────────────
 
     /** Uri d'un partage / d'une ouverture, si elle est acceptable. */
-    private fun receive(intent: Intent?): Uri? {
-        val uri = when (intent?.action) {
+    private fun receive(intent: Intent): Uri? {
+        val uri = when (intent.action) {
             Intent.ACTION_SEND -> IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
             Intent.ACTION_VIEW -> intent.data
             else -> null
@@ -295,12 +295,13 @@ class PasswordImportActivity : AppCompatActivity() {
     }
 
     /** `null` : lecture du fichier (barre indéterminée). */
-    private fun renderProgress(progress: PasswordImportJob.Progress?) {
+    private fun renderProgress(initial: PasswordImportJob.Progress?) {
         val box = card()
         val p = palette
+        val reading = initial == null
         barLabel = text(getString(R.string.pwimport_reading), 15f, bold = true).also { box.addView(it) }
         bar = LinearProgressIndicator(this).apply {
-            isIndeterminate = progress == null
+            isIndeterminate = reading
             max = 1000
             setIndicatorColor(p.accent)
             trackColor = p.line
@@ -313,13 +314,13 @@ class PasswordImportActivity : AppCompatActivity() {
             ).apply { setMargins(0, dp(10), 0, dp(10)) }
         }.also { box.addView(it) }
         barCounts = text("", 13f, R.color.nyx_dim).also { box.addView(it) }
-        if (progress != null) {
+        if (initial != null) {
             cancelButton = NyxUi.textButton(this, getString(R.string.pwimport_cancel)) {
                 PasswordImportJob.cancel()
                 cancelButton?.isEnabled = false
                 barCounts?.text = getString(R.string.pwimport_cancelling)
             }.also { box.addView(it) }
-            updateRunning(progress)
+            updateRunning(initial)
         }
         content.addView(box)
     }
