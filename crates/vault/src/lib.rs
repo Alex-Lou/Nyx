@@ -16,6 +16,7 @@ mod sync_tests;
 pub use chrome::read_chrome_history;
 pub use key::{Key, Passphrase, RawKey, RAW_KEY_LEN};
 pub use models::{Bookmark, HistoryEntry, Password};
+pub use passwords::ImportOutcome;
 pub use sync::{ApplyStats, Change, Record, RecordData, Table};
 
 use anyhow::Result;
@@ -95,6 +96,12 @@ impl Vault {
 
     pub fn add_password(&self, p: &Password) -> Result<i64> {
         passwords::add(&self.conn, &self.device, p)
+    }
+
+    /// Import d'un lot `(domaine, identifiant, mot de passe)` dans une
+    /// transaction, avec dédoublonnage (cf. [`ImportOutcome`]).
+    pub fn import_passwords(&self, items: &[(&str, &str, &str)]) -> Result<Vec<ImportOutcome>> {
+        passwords::import_batch(&self.conn, &self.device, items)
     }
 
     pub fn passwords_for(&self, domain: &str) -> Result<Vec<Password>> {
@@ -268,6 +275,33 @@ mod tests {
 
         vault.delete_password(id)?;
         assert!(vault.passwords_for("example.com")?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn import_passwords_dedupes_in_one_transaction() -> Result<()> {
+        use ImportOutcome::*;
+        let tmp = TempVault::new("import_passwords");
+        let vault = tmp.open("secret")?;
+        vault.add_password(&Password::new("a.com", "alex", "old"))?;
+        let got = vault.import_passwords(&[
+            ("a.com", "alex", "old"),
+            ("a.com", "alex", "new"),
+            ("a.com", "bob", "pw"),
+            ("b.com", "", "pw"),
+            ("b.com", "", "pw"),
+        ])?;
+        assert_eq!(got, vec![Duplicate, Conflict, Imported, Imported, Duplicate]);
+        assert_eq!(vault.passwords_for("a.com")?.len(), 2);
+        assert!(vault.passwords_for("a.com")?.iter().all(|p| p.password != "new"), "existant conservé");
+        // Ré-import : rien ne change.
+        let again = vault.import_passwords(&[("a.com", "bob", "pw"), ("b.com", "", "pw")])?;
+        assert_eq!(again, vec![Duplicate, Duplicate]);
+        // Une entrée supprimée (pierre tombale) peut être réimportée.
+        let id = vault.passwords_for("b.com")?[0].id.expect("id");
+        vault.delete_password(id)?;
+        assert_eq!(vault.import_passwords(&[("b.com", "", "pw")])?, vec![Imported]);
+        assert!(vault.import_passwords(&[])?.is_empty());
         Ok(())
     }
 
