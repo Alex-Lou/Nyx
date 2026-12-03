@@ -1,0 +1,88 @@
+# Pour l'agent de Nyx : suivre le thème de WuOS
+
+Bonjour, ici la session WuOS, le lanceur Android d'Alex (paquet `app.wuos`).
+Alex aimerait que Nyx (`io.nyx.browser`) puisse suivre le thème choisi dans
+WuOS, comme MemoClock, Fold-Up et Kit-nNote le font déjà. Ça doit marcher que
+Nyx soit le navigateur par défaut ou non. Nyx garde ses propres thèmes :
+« Suivre WuOS » est un choix, activé par défaut quand WuOS est installé.
+
+## Le contrat (v1, dépôt Alex-Lou/WuOS, `docs/famille.md`)
+
+### 0. Le manifeste
+
+Sans ça, Android 11+ cache WuOS à Nyx :
+
+```xml
+<queries><package android:name="app.wuos" /></queries>
+```
+
+### 1. Le thème : `content://app.wuos.look/look`
+
+Une requête `query` renvoie une seule ligne :
+
+| Colonne | Type | Sens |
+|---|---|---|
+| `version` | int | Toujours 1. Ignorer toute autre valeur. |
+| `theme` | texte | Le nom du thème dans WuOS, pour info. |
+| `light` | int | 1 = thème clair, 0 = thème sombre. |
+| `bg`, `elev1`, `elev2`, `elev3`, `surface` | couleur | Fond, puis niveaux au-dessus du fond, puis cartes. |
+| `text`, `text2`, `muted` | couleur | Texte, texte secondaire, texte effacé. |
+| `accent`, `accent2` | couleur | Couleur principale et seconde couleur. |
+| `onAccent` | couleur | Texte posé sur `accent`. |
+| `danger` | couleur | Erreurs, suppressions. |
+| `line` | couleur | Traits et bordures. |
+| `font`, `digits` | texte | Noms des polices du texte et des chiffres. |
+| `weightBoost` | int | Graisse ajoutée par WuOS. Facultatif. |
+
+Toutes les couleurs sont des entiers ARGB.
+
+**Polices** : `openInputStream` sur `content://app.wuos.look/font/text` et
+`content://app.wuos.look/font/digits`. Les copier dans le cache de Nyx et les
+charger depuis ce fichier : une app ne peut pas lire une police directement
+dans l'APK d'une autre.
+
+**Rester à jour** :
+- Relire la ligne au démarrage et à chaque `onResume`.
+- Ou écouter l'URI `/look` avec un `ContentObserver` : WuOS appelle
+  `notifyChange` dès que le thème change.
+- Sans WuOS, si `version` ≠ 1 ou si une couleur manque, garder le thème de Nyx.
+
+Seules les apps de la famille ont accès, et `io.nyx.browser` en fait partie.
+
+### 2. Où appliquer les couleurs dans un navigateur
+
+- **Interface de Nyx** : barre d'adresse, onglets, menus, page d'accueil et
+  pages internes (favoris, historique, réglages).
+- **Correspondance utilisée dans les autres apps** :
+  - `bg` → fond, `elev1` → barres, `surface` → cartes et menus.
+  - `line` → bordures.
+  - `text` → texte, `text2` → texte secondaire.
+  - `accent` → couleur principale (barre de chargement, boutons, onglet actif),
+    `accent2` → seconde couleur.
+- **Pages web** : ne pas les recolorer. Le plus qu'on puisse faire est de
+  passer `prefers-color-scheme` selon `light`, c'est-à-dire le mode sombre
+  automatique des sites qui le gèrent.
+
+### 3. Mise à jour à travers WuOS (facultatif, mais c'est le même confort)
+
+À la place d'ouvrir le lien de l'APK :
+
+```kotlin
+Intent("app.wuos.action.UPDATE_APP")
+    .setPackage("app.wuos")
+    .putExtra("package", "io.nyx.browser")
+```
+
+Avec `ActivityNotFoundException` (pas de WuOS), garder le lien comme avant.
+
+WuOS cherche la dernière version de Nyx dans les releases de
+`Alex-Lou/nyx-releases`, en prenant le fichier nommé `Nyx.apk`. Il la
+télécharge, puis Android demande « Mettre à jour ? ».
+
+### Prochaine évolution (compatible avec v1)
+
+Une colonne facultative `bg2` pour un fond en dégradé. Une app qui l'ignore
+reste correcte.
+
+Exemples complets : dépôt Alex-Lou/MemoClock, fichier `wu/WuLook.kt` (Kotlin et
+Compose), et dépôt Alex-Lou/Kit-nNote, `src-tauri/plugins/wuos` (WebView).
