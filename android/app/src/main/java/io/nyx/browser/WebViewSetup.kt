@@ -8,9 +8,13 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import android.os.Message
 import android.util.Log
 import android.view.View
 import android.view.ViewGroup
@@ -106,7 +110,11 @@ class WebViewSetup(
         s.allowFileAccess = false
         s.allowContentAccess = false
         s.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-        s.setSupportMultipleWindows(false)
+        // Fenêtres multiples ACTIVÉES : sans elles, window.open naviguait
+        // l'onglet courant (popunder). Chaque nouvelle fenêtre passe par
+        // onCreateWindow (geste exigé, cible vérifiée par NyxGuard) ; sans
+        // geste, Chromium la refuse d'office (ouverture auto désactivée).
+        s.setSupportMultipleWindows(true)
         s.javaScriptCanOpenWindowsAutomatically = false
         s.mediaPlaybackRequiresUserGesture = true
         s.setSupportZoom(true)
@@ -129,6 +137,8 @@ class WebViewSetup(
         webView.setDownloadListener { link, userAgent, contentDisposition, mimeType, _ ->
             startDownload(link, userAgent, contentDisposition, mimeType)
         }
+        // NyxGuard : cosmétique + scriptlets dans tous les cadres.
+        NyxGuardAndroid.attach(webView, tab)
     }
 
     /** Bascule Version ordinateur de l'onglet ; recharge si l'UA change. */
@@ -150,6 +160,143 @@ class WebViewSetup(
         if (!DesktopMode.apply(activity, view, wanted)) return false
         view.loadUrl(url)
         return true
+    }
+
+    // ── NyxGuard : popups et navigations ──────────────────────────────────
+
+    /**
+     * Nouvelle fenêtre autorisée (geste + cible propre) : l'activité l'ouvre
+     * en onglet d'arrière-plan. `null` (applis web) : ouverte dans le
+     * navigateur, jamais dans la fenêtre de l'appli.
+     */
+    var onPopup: ((BrowserTab, String) -> Unit)? = null
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    /**
+     * `window.open` / `target=_blank`. Sans geste : refusé. Avec geste :
+     * une WebView temporaire (JS coupé, rien chargé) reçoit la fenêtre le
+     * temps de lire l'URL visée, puis est détruite ; la cible est vérifiée
+     * comme popup (`$popup`, domaines publicitaires, malveillance).
+     */
+    private fun onCreateWindow(tab: BrowserTab, isUserGesture: Boolean, resultMsg: Message): Boolean {
+        if (!isUserGesture) {
+            NyxGuardAndroid.count(tab)
+            return false
+        }
+        val transport = resultMsg.obj as? WebView.WebViewTransport ?: return false
+        val temp = WebView(activity)
+        temp.settings.javaScriptEnabled = false
+        var done = false
+        val finish: (String?) -> Unit = finish@{ target ->
+            if (done) return@finish
+            done = true
+            // Jamais détruite depuis l'un de ses propres rappels.
+            mainHandler.post { destroyWebView(temp) }
+            if (target != null && isAlive(tab)) onPopupTarget(tab, target)
+        }
+        temp.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                finish(request.url.toString())
+                return true
+            }
+
+            override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+                if (url != null && url != "about:blank") {
+                    view.stopLoading()
+                    finish(url)
+                }
+            }
+
+            /** Thread réseau : rien n'est chargé, l'URL est relayée au thread UI. */
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse {
+                if (request.isForMainFrame) {
+                    val url = request.url.toString()
+                    mainHandler.post { finish(url) }
+                }
+                return blockedResponse()
+            }
+        }
+        transport.webView = temp
+        resultMsg.sendToTarget()
+        // Fenêtre jamais naviguée (window.open() vide puis abandonnée).
+        mainHandler.postDelayed({ finish(null) }, POPUP_RESOLVE_MS)
+        return true
+    }
+
+    private fun onPopupTarget(tab: BrowserTab, target: String) {
+        val scheme = Uri.parse(target).scheme?.lowercase()
+        if (scheme != "http" && scheme != "https") {
+            NyxGuardAndroid.count(tab)
+            return
+        }
+        if (NyxCore.loaded && NyxCore.guardCheckPopup(target, tab.pageUrl)) {
+            NyxGuardAndroid.count(tab)
+            return
+        }
+        val open = onPopup
+        if (open != null) {
+            open(tab, target)
+            return
+        }
+        try {
+            activity.startActivity(
+                Intent(Intent.ACTION_VIEW, Uri.parse(target))
+                    .setClass(activity, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        } catch (e: ActivityNotFoundException) {
+            Log.w(TAG, "Popup non ouvert", e)
+        }
+    }
+
+    /**
+     * Navigation principale décidée par la page. `true` = prise en charge
+     * (bloquée → page NyxGuard, ou « Continuer quand même »).
+     */
+    fun guardNavigation(tab: BrowserTab, view: WebView, request: WebResourceRequest): Boolean {
+        val uri = request.url
+        val url = uri.toString()
+        if (NewTabPage.isAppAssets(uri)) {
+            if (uri.path != NyxGuardAndroid.PROCEED_PATH) return false
+            // Seulement depuis la page NyxGuard, et sur un vrai geste.
+            val target = uri.getQueryParameter("u").orEmpty()
+            val scheme = Uri.parse(target).scheme?.lowercase()
+            if (request.hasGesture() && NyxGuardAndroid.isInterstitial(tab.pageUrl) && (scheme == "https" || scheme == "http")) {
+                tab.guardBypassHost = Uri.parse(target).host
+                NyxGuardAndroid.prime(tab, target)
+                prepareLoad(tab, target)
+                view.loadUrl(target)
+            }
+            return true
+        }
+        if (!NyxCore.loaded) return false
+        val bypass = uri.host != null && uri.host == tab.guardBypassHost
+        val verdict = if (bypass) "" else NyxCore.guardCheckNavigation(url, tab.pageUrl, request.hasGesture()).orEmpty()
+        if (verdict.isEmpty()) {
+            if (!bypass) tab.guardBypassHost = null
+            NyxGuardAndroid.prime(tab, url)
+            return false
+        }
+        NyxGuardAndroid.count(tab)
+        view.loadUrl(NyxGuardAndroid.interstitialUrl(url, verdict))
+        return true
+    }
+
+    /**
+     * Chargement décidé par l'app (barre d'adresse, favori, lien externe) :
+     * jamais bloqué, sauf site malveillant connu (page NyxGuard avec
+     * « Continuer quand même »). Renvoie l'URL à charger. Amorce aussi les
+     * scriptlets de l'hôte.
+     */
+    fun guardLoad(tab: BrowserTab, url: String): String {
+        if (!url.startsWith("http://") && !url.startsWith("https://")) return url
+        val host = Uri.parse(url).host
+        if (NyxCore.loaded && host != tab.guardBypassHost && NyxCore.guardCheckTyped(url).orEmpty().isNotEmpty()) {
+            return NyxGuardAndroid.interstitialUrl(url, "malware")
+        }
+        NyxGuardAndroid.prime(tab, url)
+        return url
     }
 
     /** Avant un `loadUrl` décidé par l'app (barre d'adresse, favori…). */
@@ -568,7 +715,8 @@ class WebViewSetup(
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             val uri = request.url
             return when (uri.scheme?.lowercase()) {
-                "http", "https" -> request.isForMainFrame && onMainFrameNavigation(view, request)
+                "http", "https" -> request.isForMainFrame &&
+                    (setup.guardNavigation(tab, view, request) || onMainFrameNavigation(view, request))
                 "intent", "market", "tel", "mailto" -> {
                     setup.launchExternal(view, uri.toString())
                     true
@@ -587,18 +735,30 @@ class WebViewSetup(
         /** Thread réseau : aucun appel aux méthodes de WebView ici. */
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
             val uri = request.url
+            // Page NyxGuard « redirection bloquée » : servie par l'app.
+            if (NyxGuardAndroid.isInterstitialRequest(uri)) {
+                return if (request.isForMainFrame) NyxGuardAndroid.interstitialResponse() else NewTabPage.notFound()
+            }
             // Polices WuOS : la page Nouvel onglet seulement (aucun site ne
             // peut sonder leur présence).
             if (NewTabPage.isFont(uri) && !NewTabPage.isNewTab(tab.pageUrl)) return NewTabPage.notFound()
             if (assetLoader != null && NewTabPage.isAppAssets(uri)) {
                 return assetLoader.shouldInterceptRequest(uri) ?: NewTabPage.notFound()
             }
-            if (request.isForMainFrame) return null
+            if (request.isForMainFrame) {
+                NyxGuardAndroid.resetPage(tab)
+                return null
+            }
             val scheme = uri.scheme?.lowercase()
             if (scheme != "http" && scheme != "https") return null
             val headers = request.requestHeaders
             val accept = headers["Accept"] ?: headers["accept"] ?: ""
-            return if (NyxCore.safeShouldBlock(uri.toString(), tab.pageUrl, accept)) blockedResponse() else null
+            val dest = headers["Sec-Fetch-Dest"] ?: headers["sec-fetch-dest"] ?: ""
+            // Source = page de premier niveau de l'onglet (tiers / premier,
+            // « Autoriser ce site ») : la WebView ne donne pas le cadre.
+            val decision = NyxCore.safeBlockResponse(uri.toString(), tab.pageUrl, accept, dest) ?: return null
+            NyxGuardAndroid.count(tab)
+            return if (decision.isEmpty()) blockedResponse() else NyxGuardAndroid.redirectResponse(decision) ?: blockedResponse()
         }
 
         /** Le renderer est mort : la WebView est inutilisable. */
@@ -615,6 +775,13 @@ class WebViewSetup(
         protected val setup: WebViewSetup,
         protected val tab: BrowserTab,
     ) : WebChromeClient() {
+
+        override fun onCreateWindow(
+            view: WebView,
+            isDialog: Boolean,
+            isUserGesture: Boolean,
+            resultMsg: Message,
+        ): Boolean = setup.onCreateWindow(tab, isUserGesture, resultMsg)
 
         override fun onShowCustomView(view: View, callback: WebChromeClient.CustomViewCallback) {
             setup.enterFullscreen(tab, view, callback)
@@ -659,6 +826,9 @@ class WebViewSetup(
 
     companion object {
         private const val TAG = "NyxWebView"
+
+        /** Délai maximal pour lire l'URL d'une nouvelle fenêtre. */
+        private const val POPUP_RESOLVE_MS = 4000L
 
         fun blockedResponse(): WebResourceResponse =
             WebResourceResponse(

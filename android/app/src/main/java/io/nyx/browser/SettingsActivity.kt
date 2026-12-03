@@ -40,6 +40,7 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var savePasswords: SwitchCompat
     private lateinit var desktopDefault: SwitchCompat
     private lateinit var videoPip: SwitchCompat
+    private lateinit var guard: GuardSettings
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -77,12 +78,14 @@ class SettingsActivity : AppCompatActivity() {
     override fun onStart() {
         super.onStart()
         SyncRepo.addListener(onSynced)
+        NyxGuardAndroid.addListener(guard.listener)
         UpdateChecker.addListener(onUpdate)
         refresh()
     }
 
     override fun onStop() {
         SyncRepo.removeListener(onSynced)
+        NyxGuardAndroid.removeListener(guard.listener)
         UpdateChecker.removeListener(onUpdate)
         super.onStop()
     }
@@ -138,6 +141,10 @@ class SettingsActivity : AppCompatActivity() {
         content.addView(NyxUi.section(this, getString(R.string.settings_privacy)))
         adblock = addSwitch(getString(R.string.settings_adblock))
         savePasswords = addSwitch(getString(R.string.settings_save_passwords))
+
+        // NyxGuard : niveau, listes, compteurs, sites autorisés.
+        guard = GuardSettings(this, intent.getIntExtra(GuardSettings.EXTRA_PAGE_BLOCKED, 0))
+        guard.build(content)
 
         buildAppearance()
 

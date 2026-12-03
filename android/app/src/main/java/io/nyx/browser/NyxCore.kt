@@ -25,6 +25,24 @@ object NyxCore {
     @JvmStatic external fun filtersReady(): Boolean
     @JvmStatic external fun shouldBlock(url: String, sourceUrl: String, resourceType: String): Boolean
     @JvmStatic external fun resourceType(url: String, accept: String): String?
+    @JvmStatic external fun resourceTypeFull(url: String, accept: String, secFetchDest: String): String?
+
+    // NyxGuard (crate nyx-ffi, guard_api) — cf. [NyxGuardAndroid].
+    /** `null` = laisser passer, `""` = bloquer, `data:…` = réponse neutre. */
+    @JvmStatic external fun blockResponse(url: String, sourceUrl: String, resourceType: String, topUrl: String): String?
+    @JvmStatic external fun guardBuild(lists: Array<ByteArray>, malware: BooleanArray, cachePath: String): String?
+    @JvmStatic external fun guardLoadCache(path: String): Boolean
+    @JvmStatic external fun guardSetAllowlist(hosts: String)
+    @JvmStatic external fun guardSiteHost(url: String): String?
+    @JvmStatic external fun guardIsAllowlisted(pageUrl: String): Boolean
+    @JvmStatic external fun guardCheckPopup(url: String, opener: String): Boolean
+    /** `""`, `"ads"` ou `"malware"`. */
+    @JvmStatic external fun guardCheckNavigation(url: String, from: String, gesture: Boolean): String?
+    @JvmStatic external fun guardCheckTyped(url: String): String?
+    @JvmStatic external fun guardCosmetic(frameUrl: String, topUrl: String): String?
+    @JvmStatic external fun guardScriptlets(url: String): String?
+    @JvmStatic external fun guardGenericCss(frameUrl: String, topUrl: String, message: String): String?
+
     @JvmStatic external fun resolveInput(text: String): String?
     @JvmStatic external fun isNavigable(url: String): Boolean
     @JvmStatic external fun renderPage(template: String): String?
@@ -67,6 +85,17 @@ object NyxCore {
         if (!loaded) return false
         val type = resourceType(url, accept) ?: "other"
         return shouldBlock(url, sourceUrl, type)
+    }
+
+    /**
+     * Sous-ressource : `null` = laisser passer, `""` = bloquer, `data:…` =
+     * réponse neutre. [topUrl] : page de premier niveau de l'onglet (source
+     * des décisions tiers/premier et de « Autoriser ce site »).
+     */
+    fun safeBlockResponse(url: String, topUrl: String, accept: String, secFetchDest: String): String? {
+        if (!loaded) return null
+        val type = resourceTypeFull(url, accept, secFetchDest) ?: "other"
+        return blockResponse(url, topUrl, type, topUrl)
     }
 
     /**

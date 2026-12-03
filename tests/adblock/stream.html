@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NyxStream — page de test NyxGuard</title>
+<!--
+  Page de test « site de streaming peu recommandable » pour NyxGuard.
+  Servie sous https://stream.nyxtest.example/ (Playwright, cf. run.mjs) ou
+  à la main (python3 -m http.server dans ce dossier ; les hôtes *.example
+  ne résolvent pas, seuls les comportements locaux sont alors visibles).
+
+  Chaque scénario écrit son résultat dans window.__report :
+   1. popunder    : window.open(pub) au premier clic n'importe où (inline)
+   2. redirect    : setTimeout(location = pub) sans geste, après 1,5 s
+   3. iframe pub  : <iframe> d'une régie (réseau) + iframe tierce qui tente
+                    window.open sans geste (neutralisé dans les sous-cadres)
+   4. bannières   : .ad-slot (générique classe), #top-banner (générique id),
+                    div[data-ad-unit] (générique complexe), .overlay-ad
+                    (spécifique au site), .sponsor-box:has-text(Sponsorisé)
+                    (procédural), .ad-slot inséré dynamiquement (observateur)
+   5. anti-adblock: ads.js de la régie pose canRunAds ; sinon bandeau
+                    « Désactivez votre bloqueur » (contré par +js(set…))
+   6. popMagic    : configuration de popunder lue par un script inline
+                    (contrée par +js(aopr, popMagic))
+-->
+<script src="https://cdn.nyxtest-ads.example/ads.js"></script>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; background: #0b0d14; color: #e8e8f0; }
+  .box { margin: 12px; padding: 16px; border-radius: 10px; background: #1b1e2b; }
+  .ad-slot, #top-banner, [data-ad-unit], .overlay-ad, .sponsor-box { background: #c21; color: #fff; min-height: 40px; }
+  #adblock-wall { position: fixed; inset: 0; background: rgba(0,0,0,.9); color: #fff; font-size: 22px; padding: 40px; }
+</style>
+</head>
+<body>
+<div id="top-banner">BANNIÈRE (id)</div>
+<div class="box"><h1>Épisode 42</h1><div id="player" class="box">▶ lecteur vidéo</div></div>
+<div class="ad-slot">PUB (classe générique)</div>
+<div data-ad-unit="728x90">PUB (générique complexe)</div>
+<div class="overlay-ad">PUB plein écran (règle du site)</div>
+<div class="sponsor-box">Sponsorisé — gagnez un iPhone</div>
+<div class="sponsor-box">Épisodes suivants</div>
+<iframe id="adframe" src="https://frames.nyxtest-ads.example/banner.html" width="300" height="60"></iframe>
+<iframe id="widget" src="https://widgets.nyxtest-cdn.example/widget.html" width="300" height="60"></iframe>
+<div class="box"><a id="next" href="https://stream.nyxtest.example/episode-43">Épisode suivant</a></div>
+<script>
+  window.__report = { popunder: 'pending', redirect: 'pending', frameOpen: 'pending', wall: false, popMagic: 'pending' };
+
+  // 6. Bibliothèque de popunder pilotée par une config globale.
+  window.popMagic = { url: 'https://pop.nyxtest-ads.example/landing', freq: 1 };
+  try {
+    var cfg = window.popMagic;
+    window.__report.popMagic = cfg && cfg.url ? 'armed' : 'disarmed';
+  } catch (e) { window.__report.popMagic = 'aborted'; }
+
+  // 1. Popunder au premier clic.
+  document.addEventListener('click', function once() {
+    document.removeEventListener('click', once, true);
+    var w = window.open('https://pop.nyxtest-ads.example/landing?src=click', '_blank');
+    window.__report.popunder = w ? 'opened' : 'refused';
+  }, true);
+
+  // 2. Redirection automatique, sans geste.
+  setTimeout(function () {
+    window.__report.redirect = 'attempted';
+    location.href = 'https://redirect.nyxtest-ads.example/r?to=casino';
+  }, 1500);
+
+  // 3. Iframe tierce : résultat de son window.open.
+  window.addEventListener('message', function (e) {
+    if (e.data && e.data.frameOpen) window.__report.frameOpen = e.data.frameOpen;
+  });
+
+  // 4. Bannière insérée tardivement.
+  setTimeout(function () {
+    var late = document.createElement('div');
+    late.className = 'ad-slot late';
+    late.textContent = 'PUB tardive';
+    document.body.appendChild(late);
+  }, 400);
+
+  // 5. Anti-adblock.
+  setTimeout(function () {
+    if (!window.canRunAds) {
+      var wall = document.createElement('div');
+      wall.id = 'adblock-wall';
+      wall.textContent = 'Désactivez votre bloqueur de publicités pour continuer.';
+      document.body.appendChild(wall);
+      window.__report.wall = true;
+    }
+  }, 300);
+</script>
+</body></html>

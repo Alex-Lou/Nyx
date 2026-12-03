@@ -14,8 +14,10 @@ getrandom = "0.2"
 serde_json = { workspace = true }
 # Bloqueur production (moteur Brave) — SANS la feature par défaut
 # `single-thread`, pour que `Engine` soit `Send + Sync` (partagé entre les
-# threads réseau d'Android). Cf. `adfilter.rs`.
-adblock   = { version = "0.12", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
+# threads réseau d'Android). Cf. `adfilter.rs`. `css-validation` : sélecteurs
+# invalides écartés et filtres procéduraux uBO (`:has-text`, `:upward`…)
+# reconnus au lieu d'être injectés tels quels.
+adblock   = { version = "0.12", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling", "css-validation"] }
 flate2    = "1.0"
 # Résolution d'URL relatives (manifestes d'applis web) : déjà dans l'arbre
 # via adblock, implémentation WHATWG de référence.

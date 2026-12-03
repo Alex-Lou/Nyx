@@ -56,6 +56,22 @@ pub fn should_block(target: &str, source_url: &str, resource_type: &str) -> bool
             .is_some_and(|f| f.should_block(target, source_url, resource_type))
 }
 
+/// Nouvelle fenêtre vers `target` ouverte par la page `opener` : popup
+/// publicitaire connu (`$popup`, domaine publicitaire, malveillance) ?
+/// Même moteur qu'Android (`AdFilter::check_popup`).
+///
+/// TODO(windows) : filtrage cosmétique et scriptlets (paquet
+/// `nyx_ffi::guard_api::cosmetic_json` + `assets/nyxguard/content.js`) —
+/// il faut un canal de réponse par cadre (WebView2 `PostWebMessageAsJson`
+/// vise le cadre principal seulement). Cf. docs/adblock.md.
+pub fn is_ad_popup(target: &str, opener: &str) -> bool {
+    if !matches!(url::scheme_of(target).as_deref(), Some("http" | "https")) {
+        return false;
+    }
+    guard().should_block(target)
+        || (guard().is_enabled() && FILTER.get().is_some_and(|f| f.check_popup(target, opener)))
+}
+
 /// WebView2 range les documents principaux ET les (i)frames sous le même
 /// contexte `DOCUMENT`. Seule la navigation principale en cours
 /// (`pending_main`) est un « document » ; le reste est une `subdocument`.
@@ -89,6 +105,14 @@ mod tests {
         assert!(!should_block("data:text/javascript,1", "", "script"));
         assert!(!should_block("https://nyx.localhost/newtab", "", "other"));
         assert!(!should_block("https://duckduckgo.com/", "", "xmlhttprequest"));
+    }
+
+    #[test]
+    fn ad_popups() {
+        // Règles intégrées NyxGuard, avant même le moteur de listes.
+        assert!(is_ad_popup("https://ad.doubleclick.net/click", "https://news.example/"));
+        assert!(!is_ad_popup("https://docs.example/", "https://news.example/"));
+        assert!(!is_ad_popup("nyx://settings", "https://news.example/"));
     }
 
     #[test]

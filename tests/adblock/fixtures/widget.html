@@ -1,0 +1,7 @@
+<!doctype html><meta charset="utf-8"><body style="background:#246;color:#fff;margin:0">widget tiers
+<script>
+  // Sous-cadre tiers : tente un popup sans geste dès le chargement.
+  var w = null;
+  try { w = window.open('https://pop.nyxtest-ads.example/from-frame', '_blank'); } catch (e) { }
+  parent.postMessage({ frameOpen: w ? 'opened' : 'refused' }, '*');
+</script></body>

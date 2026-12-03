@@ -76,7 +76,11 @@ pub fn build(
     let popup_proxy = proxy.clone();
     let on_new_window = move |target: String, _features| {
         // Jamais de fenêtre popup : nouvel onglet, après la même décision.
-        // Une action interne n'ouvre jamais d'onglet.
+        // Une action interne n'ouvre jamais d'onglet ; un popup publicitaire
+        // connu (NyxGuard) non plus.
+        if adblock::is_ad_popup(&target, &popup_shared.current.borrow()) {
+            return NewWindowResponse::Deny;
+        }
         let url = match nav::decide(&target, &popup_shared.current.borrow(), adblock::guard()) {
             Nav::Allow => Some(target),
             Nav::Redirect(to) => Some(to.to_string()),

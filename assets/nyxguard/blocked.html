@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NyxGuard</title>
+{{TOKENS}}
+<!--
+  Page NyxGuard « redirection bloquée » — servie par l'app sur son origine
+  interne (https://appassets.androidplatform.net/nyxguard/blocked.html),
+  jamais par le site. Paramètres : k = ads | malware, u = adresse visée.
+  L'adresse n'est insérée qu'en texte (textContent), jamais en HTML.
+  « Continuer quand même » passe par /nyxguard/proceed, que l'app
+  n'accepte que depuis cette page et après un geste de l'utilisateur.
+-->
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+    background: var(--nyx-void, #06060f); color: var(--nyx-text, #dde4ff);
+    font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; padding: 24px;
+  }
+  .card {
+    width: 100%; max-width: 440px; background: var(--nyx-surface, #0f0f22);
+    border: 1px solid var(--nyx-border, #1e1e40); border-radius: 18px; padding: 28px 24px;
+  }
+  .shield { width: 52px; height: 52px; margin-bottom: 14px; color: var(--nyx-aurora, #4af2c8); }
+  .malware .shield { color: var(--nyx-twilight, #ff7eb3); }
+  h1 { font-size: 19px; line-height: 1.35; margin: 0 0 10px; font-weight: 600; }
+  .host { color: var(--nyx-aurora, #4af2c8); word-break: break-all; }
+  .malware .host { color: var(--nyx-twilight, #ff7eb3); }
+  p { color: var(--nyx-dim, #7078a8); font-size: 14px; line-height: 1.5; margin: 0 0 22px; }
+  .url { font-family: ui-monospace, monospace; font-size: 12px; color: var(--nyx-ghost, #3d4466); word-break: break-all; margin-bottom: 22px; }
+  .actions { display: flex; flex-direction: column; gap: 10px; }
+  button {
+    font: inherit; font-size: 15px; border-radius: 12px; padding: 13px 16px; cursor: pointer; border: 0;
+  }
+  #back { background: var(--nyx-aurora, #4af2c8); color: var(--nyx-on-accent, #06060f); font-weight: 600; }
+  #go { background: transparent; color: var(--nyx-dim, #7078a8); border: 1px solid var(--nyx-border, #1e1e40); }
+</style>
+</head>
+<body>
+<main class="card" id="card">
+  <svg class="shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6l7-3z"/><path d="M9 12l2 2 4-4"/>
+  </svg>
+  <h1 id="title">NyxGuard a bloqué une redirection vers <span class="host" id="host"></span></h1>
+  <p id="why">Ce site a tenté de vous envoyer, sans que vous l'ayez demandé, vers une adresse connue pour ses publicités ou ses fenêtres surgissantes.</p>
+  <div class="url" id="url"></div>
+  <div class="actions">
+    <button id="back" type="button">Revenir</button>
+    <button id="go" type="button">Continuer quand même</button>
+  </div>
+</main>
+<script>
+  (function () {
+    var q = new URLSearchParams(location.search);
+    var target = q.get('u') || '';
+    var kind = q.get('k') === 'malware' ? 'malware' : 'ads';
+    var host = '';
+    try { host = new URL(target).hostname; } catch (e) { target = ''; }
+    if (!/^https?:\/\//i.test(target)) target = '';
+    document.getElementById('host').textContent = host || 'un site inconnu';
+    document.getElementById('url').textContent = target;
+    if (kind === 'malware') {
+      document.getElementById('card').className = 'card malware';
+      document.getElementById('title').firstChild.textContent = 'NyxGuard a bloqué un site dangereux : ';
+      document.getElementById('why').textContent =
+        'Cette adresse figure dans les listes de sites malveillants (hameçonnage, logiciels piégés, arnaques). Y aller peut mettre vos données en danger.';
+    }
+    document.getElementById('back').onclick = function () {
+      if (history.length > 1) history.back(); else location.replace('/newtab.html');
+    };
+    var go = document.getElementById('go');
+    if (!target) go.remove();
+    go.onclick = function () {
+      location.href = '/nyxguard/proceed?u=' + encodeURIComponent(target);
+    };
+  })();
+</script>
+</body></html>

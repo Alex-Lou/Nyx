@@ -1,0 +1,12 @@
+! Title: Liste de test NyxGuard (tests/adblock)
+! Règles représentatives : réseau, popup, cosmétique générique et
+! spécifique, procédural, scriptlets.
+||nyxtest-ads.example^
+||pop.nyxtest-ads.example^$popup
+##.ad-slot
+###top-banner
+##div[data-ad-unit]
+stream.nyxtest.example##.overlay-ad
+stream.nyxtest.example##.sponsor-box:has-text(Sponsorisé)
+stream.nyxtest.example##+js(set, canRunAds, true)
+stream.nyxtest.example##+js(aopr, popMagic)
