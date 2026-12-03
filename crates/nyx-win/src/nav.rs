@@ -53,6 +53,9 @@ pub enum Action {
     ClearHistory,
     ImportChrome(String),
     ImportCapsule,
+    /// Ouvrir le panneau d'import des mots de passe (CSV de Chrome ou
+    /// Brave). Décidé ici (propre à Windows), même règle : émetteur interne.
+    ImportPasswords,
     /// Ouvrir le panneau du mot de passe principal (saisie dans le chrome).
     MasterPassword(MasterOp),
     /// Appareils liés (`nyx://devices/…`, analysé par `devices::DeviceOp`).
@@ -71,6 +74,8 @@ pub const SOURCE_PATH: &str = "source";
 pub const CONSOLE_PATH: &str = "console";
 const CONSOLE_CLEAR_PATH: &str = "console/clear";
 const UPDATE_PREFIX: &str = "update/";
+/// Réglages › Importer › mots de passe (CSV de Chrome ou Brave).
+const IMPORT_PASSWORDS_PATH: &str = "import/passwords";
 
 /// Valeur du paramètre `key` d'une query (`a=1&b=2`), sans décodage : les
 /// paramètres attendus ici sont numériques ou des identifiants ASCII.
@@ -110,6 +115,13 @@ fn local_decide(target: &str, current: &str) -> Option<Nav> {
             }
             let filter = Filter::parse(query_param(query, "level").unwrap_or(""));
             Some(tab_param(query).map_or(Nav::Deny, |tab| Nav::Action(Action::ClearConsole(tab, filter))))
+        }
+        IMPORT_PASSWORDS_PATH => {
+            if !is_internal(current) {
+                nyx_core::sec_log::emit(nyx_core::sec_log::Level::Block, "nyx://import/passwords from remote page");
+                return Some(Nav::Deny);
+            }
+            Some(Nav::Action(Action::ImportPasswords))
         }
         p if p.starts_with(UPDATE_PREFIX) => {
             if !is_internal(current) {
@@ -381,6 +393,7 @@ mod tests {
             Nav::Action(Action::MoveBookmark("nyx://move?idx=1&to=A".into()))
         );
         assert_eq!(internal_action("nyx://import/capsule", SETTINGS_URL, &g()), Some(Action::ImportCapsule));
+        assert_eq!(internal_action("nyx://import/passwords", SETTINGS_URL, &g()), Some(Action::ImportPasswords));
         assert_eq!(
             internal_action("nyx://devices/revoke?id=ab", SETTINGS_URL, &g()),
             Some(Action::Devices("nyx://devices/revoke?id=ab".into()))
@@ -403,6 +416,17 @@ mod tests {
         // Le reste est inchangé.
         assert_eq!(decide_main("https://a.org/", HISTORY_URL, "https://evil.example/", &g()), Nav::Allow);
         assert_eq!(decide_main("nyx://settings", "", "", &g()), Nav::Redirect(SETTINGS_URL));
+    }
+
+    #[test]
+    fn import_passwords_is_internal_only() {
+        let remote = "https://evil.example/";
+        let url = format!("{INTERNAL_ORIGIN}import/passwords");
+        assert_eq!(decide(&url, SETTINGS_URL, &g()), Nav::Action(Action::ImportPasswords));
+        assert_eq!(decide(&url, remote, &g()), Nav::Deny);
+        assert_eq!(decide(&url, "", &g()), Nav::Deny);
+        assert_eq!(internal_action("nyx://import/passwords", remote, &g()), None);
+        assert!(!matches!(decide("nyx://import/passwords", remote, &g()), Nav::Action(_)));
     }
 
     #[test]

@@ -6,6 +6,7 @@
 //! vit dans le sous-module `vault`. Tant qu'il est verrouillé, le chrome
 //! couvre toute la fenêtre (écran de déverrouillage) et aucun onglet n'existe.
 
+mod pw_import;
 mod sync;
 mod tools;
 mod update;
@@ -69,6 +70,8 @@ pub enum UserEvent {
     Sync(crate::sync_service::Event),
     /// Mises à jour intégrées (vérification, progression, téléchargement).
     Update(crate::update::Event),
+    /// Import des mots de passe : insérer le lot suivant.
+    PwImportStep,
 }
 
 /// Question Oui/Non en attente (enregistrement d'un mot de passe).
@@ -120,6 +123,8 @@ struct App {
     updater: crate::update::Updater,
     /// Exe remplacé par une mise à jour : relancer après la fermeture.
     restart: bool,
+    /// Import des mots de passe (CSV de Chrome ou Brave) en cours ou à résumer.
+    pw_job: Option<crate::pw_import::Job>,
 }
 
 /// Lance Nyx. Ne rend la main qu'en cas d'erreur d'initialisation.
@@ -170,6 +175,7 @@ pub fn run() -> Result<(), String> {
         snapshots: crate::source::Snapshots::default(),
         updater: crate::update::Updater::default(),
         restart: false,
+        pw_job: None,
     };
     app.layout();
     app.start_vault();
@@ -409,6 +415,7 @@ impl App {
             UserEvent::Capsule(status) => self.on_capsule_probed(status),
             UserEvent::Sync(event) => self.on_sync_event(event),
             UserEvent::Update(event) => self.on_update_event(event),
+            UserEvent::PwImportStep => self.on_password_import_step(),
         }
         true
     }
@@ -461,7 +468,9 @@ impl App {
             ChromeMsg::RemoveMaster { passphrase } => self.on_remove_master(passphrase),
             ChromeMsg::RetryCapsule => self.probe_capsule_again(),
             ChromeMsg::CloseOverlay => {
-                if self.vault.is_some() && self.overlay.as_ref().is_some_and(|o| !o.is_locked_screen()) {
+                if matches!(self.overlay, Some(Overlay::PasswordImport { .. })) {
+                    self.close_password_import();
+                } else if self.vault.is_some() && self.overlay.as_ref().is_some_and(|o| !o.is_locked_screen()) {
                     self.close_devices_overlay();
                 }
             }
@@ -471,6 +480,7 @@ impl App {
             ChromeMsg::Menu { open } => self.set_menu(open),
             ChromeMsg::MenuItem { item } => self.on_menu_item(item),
             ChromeMsg::Update { action } => return self.on_update_cmd(action),
+            ChromeMsg::PwImport { action } => self.on_password_import(action),
         }
         true
     }

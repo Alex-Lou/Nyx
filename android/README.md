@@ -121,6 +121,38 @@ Fonctions du coffre :
 Android n'a pas encore de navigation privée : quand elle arrivera, ni
 historique, ni capture, ni pré-remplissage (déjà prévu côté Rust).
 
+### Importer les mots de passe de Chrome ou Brave
+
+Android interdit à une appli de lire les mots de passe d'une autre (bac à
+sable + chiffrement) : on passe par l'export CSV du navigateur.
+
+1. Réglages › **Importer des mots de passe (Chrome, Brave)** : l'écran
+   rappelle les 3 étapes et propose **Ouvrir Chrome** / **Ouvrir Brave**
+   (seulement s'ils sont installés).
+2. Dans le navigateur : ⋮ › Gestionnaire de mots de passe › Paramètres ›
+   **Exporter les mots de passe** › **Partager** › **Nyx**. Un fichier déjà
+   enregistré (Téléchargements…) se choisit avec **Choisir le fichier…**.
+3. Nyx confirme, demande le mot de passe principal si le coffre est
+   verrouillé, puis importe par lots de 50 (barre de progression,
+   **Annuler** entre deux lots, l'écran survit à la rotation).
+4. Résumé : importés, déjà présents, conflits (même site + identifiant
+   avec un autre mot de passe : **l'existant est conservé**), ignorés
+   (entrées d'applis `android://`, lignes incomplètes). Ré-importer le même
+   fichier ne crée aucun doublon.
+5. **Supprimez le fichier exporté** : il contient tous les mots de passe
+   en clair. Nyx le supprime lui-même quand le fichier vient du sélecteur
+   (et que son emplacement le permet) ; sinon l'écran explique comment le
+   faire depuis l'appli Fichiers.
+
+Sécurité : seule `PasswordImportActivity` est exportée en plus du
+navigateur, uniquement pour recevoir un CSV (`ACTION_SEND` / `ACTION_VIEW`).
+Uri `content://` seulement (jamais `file://` ni un fournisseur de Nyx),
+10 Mo au plus, lue en mémoire via le ContentResolver (jamais copiée sur le
+stockage), tampons effacés après l'analyse ; rien n'est importé sans
+confirmation. Logique commune avec Windows : `nyx_core::import::password_import`
+(analyse, lots, dédoublonnage) et `Vault::import_passwords` (un lot = une
+transaction).
+
 ## Suivre WuOS
 
 Nyx peut prendre le thème du lanceur WuOS (`app.wuos`), selon le contrat

@@ -105,6 +105,31 @@ clique **Réessayer** :
 wsl -d NyxCapsule -e true
 ```
 
+### Importer les mots de passe de Chrome ou Brave
+
+Chrome et Brave chiffrent leurs mots de passe avec une clé liée à
+l'application : Nyx ne les lit pas directement, on passe par leur export.
+
+1. Dans Chrome : `chrome://password-manager/settings` (Brave :
+   `brave://password-manager/settings`) › **Exporter les mots de passe** ›
+   enregistrer le fichier CSV.
+2. Nyx : Paramètres › Importer › **Mots de passe (fichier CSV de Chrome ou
+   Brave)** › **Choisir le fichier…** (sélecteur Windows natif).
+3. Import par lots de 50 avec barre de progression ; **Annuler** s'arrête
+   entre deux lots (ce qui est déjà ajouté reste). Fermer le panneau
+   n'interrompt pas l'import.
+4. Résumé : importés, déjà présents, conflits (même site + identifiant avec
+   un autre mot de passe : **l'existant est conservé**, sites listés),
+   ignorés (entrées `android://`, lignes incomplètes). Ré-importer le même
+   fichier ne crée aucun doublon.
+5. **Supprimer le fichier** (après confirmation, suppression définitive,
+   sans Corbeille) : fortement recommandé, il contient les mots de passe en
+   clair.
+
+Le fichier (10 Mo au plus) est lu en mémoire puis effacé après l'analyse ;
+il n'est jamais copié. Même code qu'Android : `nyx_core::import::password_import`
+et `Vault::import_passwords` (un lot = une transaction).
+
 ## Appareils liés (synchronisation PC ↔ téléphone, réseau local)
 
 Paramètres › **Appareils liés** : nom de ce PC, liste des appareils

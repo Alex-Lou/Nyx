@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Import des mots de passe exportés de Chrome ou Brave (PasswordImportActivity). -->
+<resources>
+    <string name="settings_import">Importer</string>
+    <string name="settings_import_passwords">Importer des mots de passe (Chrome, Brave)</string>
+    <string name="settings_import_passwords_desc">Depuis le fichier exporté par l\'autre navigateur</string>
+
+    <string name="pwimport_title">Importer des mots de passe</string>
+    <string name="pwimport_intro">Chrome et Brave ne laissent aucune appli lire leurs mots de passe. Exportez-les en fichier, puis donnez ce fichier à Nyx : tout reste sur cet appareil.</string>
+    <string name="pwimport_steps_title">Dans Chrome ou Brave</string>
+    <string name="pwimport_step1">1. Menu ⋮ › Gestionnaire de mots de passe</string>
+    <string name="pwimport_step2">2. Paramètres › Exporter les mots de passe</string>
+    <string name="pwimport_step3">3. Partager › Nyx</string>
+    <string name="pwimport_open_chrome">Ouvrir Chrome</string>
+    <string name="pwimport_open_brave">Ouvrir Brave</string>
+    <string name="pwimport_or_file">Fichier déjà enregistré (par exemple dans Téléchargements) :</string>
+    <string name="pwimport_choose">Choisir le fichier…</string>
+
+    <string name="pwimport_confirm">Importer les mots de passe de ce fichier dans votre coffre Nyx ?</string>
+    <string name="pwimport_confirm_note">Les identifiants déjà présents ne sont jamais remplacés.</string>
+    <string name="pwimport_go">Importer</string>
+    <string name="pwimport_reading">Lecture du fichier…</string>
+    <string name="pwimport_running">%1$d sur %2$d</string>
+    <string name="pwimport_cancel">Annuler</string>
+    <string name="pwimport_cancelling">Arrêt après le lot en cours…</string>
+
+    <string name="pwimport_done">Import terminé</string>
+    <string name="pwimport_cancelled">Import interrompu</string>
+    <string name="pwimport_cancelled_note">Les mots de passe déjà ajoutés sont conservés. Relancer l\'import ne crée aucun doublon.</string>
+    <string name="pwimport_count_imported">Importés</string>
+    <string name="pwimport_count_duplicates">Déjà présents</string>
+    <string name="pwimport_count_conflicts">Conflits (existant conservé)</string>
+    <string name="pwimport_count_invalid">Ignorés (applis, lignes incomplètes)</string>
+    <string name="pwimport_conflicts_hosts">Autre mot de passe déjà enregistré pour : %1$s</string>
+    <string name="pwimport_conflicts_more">et %1$d autre(s)</string>
+
+    <string name="pwimport_delete_title">Supprimez le fichier exporté</string>
+    <string name="pwimport_delete_warning">Il contient tous vos mots de passe en clair : n\'importe quelle appli ou personne qui y accède peut les lire. Nous vous recommandons vivement de le supprimer maintenant.</string>
+    <string name="pwimport_delete">Supprimer le fichier exporté</string>
+    <string name="pwimport_delete_confirm">Supprimer définitivement le fichier exporté ?</string>
+    <string name="pwimport_deleted">Fichier exporté supprimé</string>
+    <string name="pwimport_delete_failed">Suppression impossible : supprimez-le depuis l\'appli Fichiers.</string>
+    <string name="pwimport_delete_manual">Nyx ne peut pas le supprimer lui-même. Ouvrez l\'appli Fichiers › Téléchargements (ou le dossier choisi lors de l\'export), puis supprimez le fichier « Chrome Passwords.csv » ou « Brave Passwords.csv ». S\'il a seulement été partagé, le navigateur d\'origine l\'efface de lui-même.</string>
+    <string name="pwimport_finish">Terminé</string>
+    <string name="pwimport_retry">Choisir un autre fichier</string>
+
+    <string name="pwimport_error_title">Import impossible</string>
+    <string name="pwimport_unavailable">Coffre indisponible sur cet appareil</string>
+    <string name="pwimport_too_large">Fichier trop volumineux (10 Mo au plus)</string>
+    <string name="pwimport_unreadable">Fichier illisible</string>
+    <string name="pwimport_bad_uri">Fichier refusé : seul un fichier partagé ou choisi dans le sélecteur peut être importé.</string>
+    <string name="pwimport_busy">Un import est déjà en cours</string>
+    <string name="pwimport_locked">Déverrouillez le coffre pour importer.</string>
+</resources>

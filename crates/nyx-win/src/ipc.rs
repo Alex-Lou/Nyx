@@ -13,6 +13,7 @@ use nyx_core::security::MasterOp;
 use serde::{Deserialize, Serialize};
 
 use crate::menu::{MenuCmd, MenuView};
+use crate::pw_import::{PwAction, PwStage, PwView};
 use crate::secret::Secret;
 use crate::tabs::TabId;
 use crate::update::{Banner, UpdateCmd};
@@ -88,6 +89,8 @@ pub enum ChromeMsg {
     MenuItem { item: MenuCmd },
     /// Bouton du bandeau de mise à jour.
     Update { action: UpdateCmd },
+    /// Panneau d'import des mots de passe (CSV de Chrome ou Brave).
+    PwImport { action: PwAction },
 }
 
 impl ChromeMsg {
@@ -200,6 +203,8 @@ pub enum Overlay {
     },
     /// Appareils liés : confirmer le retrait de `name`.
     Revoke { id: String, name: String, error: String },
+    /// Réglages › Importer : mots de passe exportés de Chrome ou Brave.
+    PasswordImport { stage: PwStage, view: PwView, error: String },
 }
 
 impl Overlay {
@@ -214,7 +219,8 @@ impl Overlay {
         | Self::Capsule { error, .. }
         | Self::Master { error, .. }
         | Self::Pairing { error, .. }
-        | Self::Revoke { error, .. }) = self;
+        | Self::Revoke { error, .. }
+        | Self::PasswordImport { error, .. }) = self;
         *error = message.to_string();
     }
 
@@ -401,6 +407,26 @@ mod tests {
         assert!(!ChromeMsg::RemoveMaster { passphrase: Secret::default() }.allowed_while_locked());
         let set = ChromeMsg::SetMaster { passphrase: Secret::default(), confirm: Secret::default() };
         assert!(!set.allowed_while_locked());
+        assert!(!ChromeMsg::PwImport { action: PwAction::Pick }.allowed_while_locked());
+    }
+
+    #[test]
+    fn password_import_messages() {
+        assert_eq!(
+            ChromeMsg::parse(r#"{"cmd":"pwImport","action":"pick"}"#),
+            Some(ChromeMsg::PwImport { action: PwAction::Pick })
+        );
+        assert_eq!(
+            ChromeMsg::parse(r#"{"cmd":"pwImport","action":"deleteConfirmed"}"#),
+            Some(ChromeMsg::PwImport { action: PwAction::DeleteConfirmed })
+        );
+        assert_eq!(ChromeMsg::parse(r#"{"cmd":"pwImport","action":"pick","path":"C:\\x"}"#), None);
+        assert_eq!(ChromeMsg::parse(r#"{"cmd":"pwImport","action":"format"}"#), None);
+        let mut o = Overlay::PasswordImport { stage: PwStage::Choose, view: PwView::default(), error: String::new() };
+        o.set_error("oups");
+        let json = serde_json::to_value(&o).expect("json");
+        assert_eq!((json["kind"].as_str(), json["stage"].as_str(), json["error"].as_str()), (Some("passwordImport"), Some("choose"), Some("oups")));
+        assert!(!o.is_locked_screen());
     }
 
     #[test]

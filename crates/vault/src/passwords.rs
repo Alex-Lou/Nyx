@@ -15,6 +15,47 @@ pub fn add(conn: &Connection, device: &str, p: &Password) -> Result<i64> {
     Ok(conn.last_insert_rowid())
 }
 
+/// Sort d'un identifiant importé en lot (cf. [`import_batch`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImportOutcome {
+    /// Ajouté.
+    Imported,
+    /// Même domaine + identifiant + mot de passe déjà présent : ignoré.
+    Duplicate,
+    /// Même domaine + identifiant, autre mot de passe : l'existant est gardé.
+    Conflict,
+}
+
+/// Import d'un lot `(domaine, identifiant, mot de passe)` en UNE
+/// transaction (tout ou rien). Idempotent : un identifiant déjà présent
+/// n'est jamais réécrit (voir [`ImportOutcome`]) ; les doublons internes au
+/// lot sont traités comme s'ils étaient déjà en base.
+pub fn import_batch(conn: &Connection, device: &str, items: &[(&str, &str, &str)]) -> Result<Vec<ImportOutcome>> {
+    let tx = conn.unchecked_transaction()?;
+    let mut out = Vec::with_capacity(items.len());
+    {
+        let mut stmt = tx.prepare(
+            "SELECT password FROM passwords WHERE domain = ?1 AND username = ?2 AND deleted = 0",
+        )?;
+        for &(domain, username, password) in items {
+            let existing: Vec<String> = stmt
+                .query_map(params![domain, username], |r| r.get::<_, String>(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            let outcome = if existing.iter().any(|p| p == password) {
+                ImportOutcome::Duplicate
+            } else if !existing.is_empty() {
+                ImportOutcome::Conflict
+            } else {
+                add(&tx, device, &Password::new(domain, username, password))?;
+                ImportOutcome::Imported
+            };
+            out.push(outcome);
+        }
+    }
+    tx.commit()?;
+    Ok(out)
+}
+
 pub fn find_by_domain(conn: &Connection, domain: &str) -> Result<Vec<Password>> {
     let mut stmt = conn.prepare(
         "SELECT id, domain, username, password, created_at

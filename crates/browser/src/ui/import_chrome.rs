@@ -14,8 +14,17 @@ use gtk::{
     MessageDialog, MessageType, Orientation, RadioButton, ResponseType, Window,
 };
 use nyx_core::import::chrome::{self, ChromeProfile};
+use nyx_core::import::password_import::{Outcome, PasswordImport, BATCH_SIZE};
 use nyx_core::import::passwords;
-use vault::Vault;
+use vault::{ImportOutcome, Vault};
+
+fn outcome(o: ImportOutcome) -> Outcome {
+    match o {
+        ImportOutcome::Imported => Outcome::Imported,
+        ImportOutcome::Duplicate => Outcome::Duplicate,
+        ImportOutcome::Conflict => Outcome::Conflict,
+    }
+}
 
 use crate::state::bookmarks::{self, Bookmarks};
 use crate::state::vault_sync;
@@ -204,20 +213,24 @@ fn do_import(o: &Options, bm: &Bookmarks, vault: &Rc<Vault>) -> Summary {
 
     // Mots de passe : CSV exporté (jamais de déchiffrement Chrome).
     if let Some(path) = &o.csv {
-        match std::fs::read_to_string(path) {
-            Ok(text) => {
-                let parsed = passwords::parse(&text);
-                s.ignored += parsed.skipped;
-                for l in parsed.logins {
-                    let existing = vault.passwords_for(&l.host).unwrap_or_default();
-                    // Même hôte + identifiant : on garde l'existant (choix sûr).
-                    if existing.iter().any(|p| p.username == l.username) {
-                        s.ignored += 1;
-                    } else if vault.add_password(&vault::Password::new(l.host, l.username, l.password)).is_ok() {
-                        s.passwords += 1;
-                    } else {
-                        s.ignored += 1;
+        // Même import par lots que Windows et Android : même hôte +
+        // identifiant déjà présent → on garde l'existant (choix sûr).
+        let parsed = std::fs::read(path)
+            .map_err(|e| e.to_string())
+            .and_then(|bytes| PasswordImport::from_bytes(bytes).map_err(|e| e.to_string()));
+        match parsed {
+            Ok(mut import) => {
+                let sink = |chunk: &[passwords::Login]| {
+                    let items: Vec<(&str, &str, &str)> =
+                        chunk.iter().map(|l| (l.host.as_str(), l.username.as_str(), l.password.as_str())).collect();
+                    vault.import_passwords(&items).map(|o| o.into_iter().map(outcome).collect())
+                };
+                match import.run(BATCH_SIZE, sink, |_| true) {
+                    Ok(p) => {
+                        s.passwords += p.imported;
+                        s.ignored += p.invalid + p.duplicates + p.conflicts;
                     }
+                    Err(e) => s.errors.push(format!("Mots de passe : {e:#}")),
                 }
             }
             Err(e) => s.errors.push(format!("Fichier CSV : {e}")),
