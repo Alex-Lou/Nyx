@@ -292,6 +292,7 @@ fn entry_for(frame_url: &str) -> Option<Arc<Entry>> {
     let procedural: Vec<serde_json::Value> =
         c.procedural.iter().filter_map(|p| serde_json::from_str(p).ok()).collect();
     let payload = json!({
+        "t": "init",
         "css": c.css,
         "proc": procedural,
         "js": scriptlets,
@@ -309,11 +310,11 @@ fn entry_for(frame_url: &str) -> Option<Arc<Entry>> {
     Some(entry)
 }
 
-const OFF: &str = r#"{"off":true}"#;
+const OFF: &str = r#"{"t":"init","off":true}"#;
 
 /// Paquet cosmétique du cadre `frame_url` (dans l'onglet dont la page de
-/// premier niveau est `top_url`) : `{"css","proc","js","gh"}` ou
-/// `{"off":true}` (bouclier coupé, site autorisé, page interne).
+/// premier niveau est `top_url`) : `{"t":"init","css","proc","js","gh"}` ou
+/// `{"t":"init","off":true}` (bouclier coupé, site autorisé, page interne).
 pub fn cosmetic_json(frame_url: &str, top_url: &str) -> String {
     let top = if top_url.is_empty() { frame_url } else { top_url };
     if !active(top) || internal(frame_url) || !matches!(url::scheme_of(frame_url).as_deref(), Some("http" | "https")) {

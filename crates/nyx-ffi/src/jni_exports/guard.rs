@@ -197,7 +197,7 @@ pub extern "system" fn Java_io_nyx_browser_NyxCore_guardCosmetic<'l>(
     frame_url: JString<'l>,
     top_url: JString<'l>,
 ) -> jstring {
-    let json = guarded(r#"{"off":true}"#.to_string(), || {
+    let json = guarded(r#"{"t":"init","off":true}"#.to_string(), || {
         let frame = read_string(&mut env, &frame_url);
         let top = read_string(&mut env, &top_url);
         guard_api::cosmetic_json(&frame, &top)
