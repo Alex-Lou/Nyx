@@ -42,6 +42,11 @@ pub fn crumb(step: &str) {
 /// Note l'étape décrite par `Debug` sans jamais formater plus de 120
 /// caractères (un évènement peut porter de gros tampons).
 pub fn crumb_debug(value: &dyn std::fmt::Debug) {
+    crumb(&capped_debug(value));
+}
+
+/// `Debug` de `value`, coupé à 120 caractères sans formater le reste.
+pub fn capped_debug(value: &dyn std::fmt::Debug) -> String {
     struct Capped(String);
     impl std::fmt::Write for Capped {
         fn write_str(&mut self, s: &str) -> std::fmt::Result {
@@ -56,7 +61,7 @@ pub fn crumb_debug(value: &dyn std::fmt::Debug) {
     }
     let mut out = Capped(String::new());
     let _ = std::fmt::write(&mut out, format_args!("{value:?}"));
-    crumb(&out.0);
+    out.0
 }
 
 /// Retire tout texte entre guillemets (adresses, titres…) et borne la taille.
@@ -179,10 +184,9 @@ mod tests {
     #[test]
     fn crumbs_hide_quoted_text() {
         assert_eq!(scrub(r#"Load { tab: 3, url: "https://bank.example/" }"#), "Load { tab: 3, url: … }");
-        crumb("Navigation");
-        crumb_debug(&vec![7u8; 100_000]);
-        assert!(trail().lines().last().unwrap().len() < 130);
-        assert!(trail().contains("Navigation"));
+        // Fil global partagé avec les autres tests : vérifié par les
+        // fonctions pures seulement.
+        assert!(capped_debug(&vec![7u8; 100_000]).len() <= 120);
     }
 
     #[test]
