@@ -89,6 +89,9 @@ class MainActivity : AppCompatActivity() {
      */
     private val setup = WebViewSetup(this) { it in tabs }
 
+    /** Micro et scan QR au bout de la barre d'adresse (cf. [VoiceQr]) ; lanceurs seulement ici. */
+    private val voiceQr = VoiceQr(this)
+
     /** Onglets enregistrés (chiffrés) pour les retrouver au prochain lancement. */
     // Créée à la demande (après attachBaseContext) : à la construction de
     // l'activité, applicationContext n'existe pas encore → plantage au lancement.
@@ -161,6 +164,7 @@ class MainActivity : AppCompatActivity() {
         // suggestions distantes depuis un onglet privé.
         suggestions = Suggestions(this, address, container, { current?.isPrivate == true }) { go(it) }
         bindChrome()
+        voiceQr.bind(address) { go(it) }
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() = onBack()

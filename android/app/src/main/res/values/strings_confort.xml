@@ -34,4 +34,29 @@
     <string name="datasaver_mobile_only">Seulement sur données mobiles</string>
     <string name="datasaver_mobile_only_desc">Sur Wi-Fi (ou tout réseau non facturé), les pages restent complètes.</string>
     <string name="datasaver_fallback">Cette version de WebView ne permet pas le toucher image par image : les images restent masquées tant que le réglage est actif.</string>
+
+    <!-- Recherche vocale et scan QR -->
+    <string name="voice_prompt">Dites une adresse ou une recherche</string>
+    <string name="cd_voice_search">Recherche vocale</string>
+    <string name="cd_qr_scan">Scanner un code QR</string>
+    <string name="qr_scan_prompt">Visez un code QR</string>
+    <string name="qr_camera_denied">Accès à la caméra refusé : scan impossible</string>
+    <string name="qr_scan_unavailable">Scanner indisponible sur cet appareil</string>
+    <string name="qr_url_title">Lien scanné</string>
+    <string name="qr_text_title">Texte scanné</string>
+    <string name="qr_open">Ouvrir</string>
+    <string name="qr_search">Rechercher</string>
+    <string name="qr_copy">Copier</string>
+    <string name="qr_copied">Copié</string>
+    <string name="qr_verdict_ok">NyxGuard ne signale rien pour ce site.</string>
+    <string name="qr_verdict_unknown">Vérification NyxGuard indisponible.</string>
+    <string name="qr_verdict_malware">Site dangereux : %1$s est connu pour diffuser des logiciels malveillants ou des arnaques.</string>
+    <string name="qr_verdict_phishing">Faux site : %1$s est signalé pour hameçonnage (imitation d\'une banque, d\'une administration ou d\'un service connu).</string>
+    <string name="qr_verdict_ip">%1$s est une adresse IP sans nom de site : impossible de savoir qui est derrière.</string>
+    <string name="qr_verdict_blocked">Site bloqué : %1$s (pays bloqué ou dark web). Il ne sera pas ouvert.</string>
+    <string name="qr_verdict_lookalike">Site sosie : %1$s</string>
+    <string name="qr_verdict_why">Attention : %1$s.</string>
+    <string name="qr_verdict_other">NyxGuard signale ce site : %1$s</string>
+    <string name="qr_verdict_real">Adresse réelle : %1$s</string>
+    <string name="qr_never_auto">Rien n\'est ouvert sans votre accord.</string>
 </resources>

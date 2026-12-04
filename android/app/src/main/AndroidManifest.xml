@@ -19,6 +19,11 @@
             <category android:name="android.intent.category.BROWSABLE" />
             <data android:scheme="https" />
         </intent>
+        <!-- Barre d'adresse : micro affiché seulement si un service de
+             reconnaissance vocale répond (cf. VoiceQr). -->
+        <intent>
+            <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
+        </intent>
     </queries>
     <!-- Appareils liés : Wi-Fi actif ? (ConnectivityManager) et réception des
          annonces mDNS du PC (WifiManager.MulticastLock, pendant la
