@@ -90,7 +90,9 @@ class MainActivity : AppCompatActivity() {
     private val setup = WebViewSetup(this) { it in tabs }
 
     /** Onglets enregistrés (chiffrés) pour les retrouver au prochain lancement. */
-    private val session = TabSession(this) { sessionSnapshot() }
+    // Créée à la demande (après attachBaseContext) : à la construction de
+    // l'activité, applicationContext n'existe pas encore → plantage au lancement.
+    private val session by lazy { TabSession(this) { sessionSnapshot() } }
 
     /** Restauration en cours : splash maintenu, rien n'est enregistré. */
     private var restoring = false
