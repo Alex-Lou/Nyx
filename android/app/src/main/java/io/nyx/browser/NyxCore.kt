@@ -36,6 +36,8 @@ object NyxCore {
     @JvmStatic external fun guardSiteHost(url: String): String?
     @JvmStatic external fun guardIsAllowlisted(pageUrl: String): Boolean
     @JvmStatic external fun guardCheckPopup(url: String, opener: String): Boolean
+    /** Nouvelle fenêtre après un geste : `true` = l'ouvrir (même site, ou lien touché vers ce site). */
+    @JvmStatic external fun guardPopupAllowed(url: String, opener: String, anchor: String): Boolean
     /** `""`, `"ads"` ou `"malware"`. */
     @JvmStatic external fun guardCheckNavigation(url: String, from: String, gesture: Boolean): String?
     @JvmStatic external fun guardCheckTyped(url: String): String?

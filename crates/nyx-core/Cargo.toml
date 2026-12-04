@@ -22,6 +22,9 @@ flate2    = "1.0"
 # Résolution d'URL relatives (manifestes d'applis web) : déjà dans l'arbre
 # via adblock, implémentation WHATWG de référence.
 url       = "2"
+# Domaine enregistrable (liste des suffixes publics) : « même site » des
+# popups NyxGuard. Déjà dans l'arbre via adblock.
+psl       = "2"
 
 [lints]
 workspace = true

@@ -142,6 +142,23 @@ pub extern "system" fn Java_io_nyx_browser_NyxCore_resourceTypeFull<'l>(
     new_string(&mut env, rtype)
 }
 
+/// `NyxCore.guardPopupAllowed(url, opener, anchor): Boolean` — `true` = ouvrir en onglet.
+#[no_mangle]
+pub extern "system" fn Java_io_nyx_browser_NyxCore_guardPopupAllowed<'l>(
+    mut env: JNIEnv<'l>,
+    _c: JClass<'l>,
+    url: JString<'l>,
+    opener: JString<'l>,
+    anchor: JString<'l>,
+) -> jboolean {
+    guarded(JNI_FALSE, || {
+        let url = read_string(&mut env, &url);
+        let opener = read_string(&mut env, &opener);
+        let anchor = read_string(&mut env, &anchor);
+        to_jboolean(guard_api::popup_allowed(&url, &opener, &anchor))
+    })
+}
+
 /// `NyxCore.guardCheckPopup(url, opener): Boolean` — `true` = refuser.
 #[no_mangle]
 pub extern "system" fn Java_io_nyx_browser_NyxCore_guardCheckPopup<'l>(

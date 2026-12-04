@@ -184,6 +184,10 @@ class WebViewSetup(
             return false
         }
         val transport = resultMsg.obj as? WebView.WebViewTransport ?: return false
+        // Lien réellement touché (vide si le doigt n'était pas sur un lien :
+        // clic détourné par un script de pub → pop-under).
+        val hit = tab.webView.hitTestResult
+        val anchor = if (hit.type == WebView.HitTestResult.SRC_ANCHOR_TYPE) hit.extra.orEmpty() else ""
         val temp = WebView(activity)
         temp.settings.javaScriptEnabled = false
         var done = false
@@ -192,7 +196,7 @@ class WebViewSetup(
             done = true
             // Jamais détruite depuis l'un de ses propres rappels.
             mainHandler.post { destroyWebView(temp) }
-            if (target != null && isAlive(tab)) onPopupTarget(tab, target)
+            if (target != null && isAlive(tab)) onPopupTarget(tab, target, anchor)
         }
         temp.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
@@ -223,13 +227,18 @@ class WebViewSetup(
         return true
     }
 
-    private fun onPopupTarget(tab: BrowserTab, target: String) {
+    /**
+     * Cible d'une nouvelle fenêtre. Jamais hors du web (`intent:`, `market:`…),
+     * jamais vers une pub : seulement le même site, ou le site d'un lien
+     * réellement touché ; tout le reste est supprimé sans rien ouvrir.
+     */
+    private fun onPopupTarget(tab: BrowserTab, target: String, anchor: String) {
         val scheme = Uri.parse(target).scheme?.lowercase()
         if (scheme != "http" && scheme != "https") {
             NyxGuardAndroid.count(tab)
             return
         }
-        if (NyxCore.loaded && NyxCore.guardCheckPopup(target, tab.pageUrl)) {
+        if (NyxCore.loaded && !NyxCore.guardPopupAllowed(target, tab.pageUrl, anchor)) {
             NyxGuardAndroid.count(tab)
             return
         }
@@ -667,11 +676,20 @@ class WebViewSetup(
     // ── Navigation externe ─────────────────────────────────────────────────
 
     /**
-     * Confie `intent:`, `market:`, `tel:`, `mailto:` à Android. L'intent est
-     * assaini (catégorie BROWSABLE, ni composant ni sélecteur explicites)
-     * pour qu'une page ne puisse viser qu'une activité publique navigable.
+     * `intent:`, `market:`, `tel:`, `mailto:` demandés par une page.
+     *
+     * Nyx ne cède JAMAIS la main à un autre navigateur : un intent qui mène
+     * au web (données http(s), paquet d'un navigateur, `browser_fallback_url`)
+     * est ouvert ici même, après NyxGuard. Sans geste de l'utilisateur
+     * (redirection de pub vers le Play Store, une appli…) : supprimé.
+     * L'intent restant est assaini (BROWSABLE, ni composant ni sélecteur)
+     * et ne peut viser qu'une appli non-navigateur.
      */
-    fun launchExternal(view: WebView, url: String) {
+    fun launchExternal(tab: BrowserTab, view: WebView, url: String, gesture: Boolean) {
+        if (!gesture) {
+            NyxGuardAndroid.count(tab)
+            return
+        }
         val intent = try {
             if (url.startsWith("intent:", ignoreCase = true)) {
                 Intent.parseUri(url, Intent.URI_INTENT_SCHEME)
@@ -684,18 +702,66 @@ class WebViewSetup(
         intent.addCategory(Intent.CATEGORY_BROWSABLE)
         intent.component = null
         intent.selector = null
+
+        val web = webTarget(intent)
+        val pm = activity.packageManager
+        val handler = try {
+            pm.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName
+        } catch (e: RuntimeException) {
+            null
+        }
+        val toBrowser = web != null || (intent.`package` ?: handler)?.let { isBrowser(it) } == true
+        if (toBrowser) {
+            if (web != null) openWebHere(tab, view, web) else NyxGuardAndroid.count(tab)
+            return
+        }
         try {
             activity.startActivity(intent)
         } catch (e: ActivityNotFoundException) {
-            val fallback = intent.getStringExtra("browser_fallback_url")
-            if (fallback != null && (fallback.startsWith("https://") || fallback.startsWith("http://"))) {
-                view.loadUrl(fallback)
-            } else {
-                NyxToast.show(activity, R.string.no_app)
-            }
+            val fallback = intent.getStringExtra(EXTRA_FALLBACK)
+            if (fallback != null && isHttp(fallback)) openWebHere(tab, view, fallback) else NyxToast.show(activity, R.string.no_app)
         } catch (e: SecurityException) {
             Log.w(TAG, "Intent refusé", e)
         }
+    }
+
+    /** URL web portée par l'intent (données http(s), sinon repli `browser_fallback_url`). */
+    private fun webTarget(intent: Intent): String? {
+        val data = intent.dataString
+        if (data != null && isHttp(data)) return data
+        val fallback = intent.getStringExtra(EXTRA_FALLBACK)
+        // Repli seulement si l'intent vise un navigateur (sinon : l'appli d'abord).
+        val pkg = intent.`package`
+        return if (fallback != null && isHttp(fallback) && (pkg == null || isBrowser(pkg))) fallback else null
+    }
+
+    private fun isHttp(url: String): Boolean =
+        url.startsWith("https://", ignoreCase = true) || url.startsWith("http://", ignoreCase = true)
+
+    /** Paquets des navigateurs installés (Nyx exclu), lus une fois. */
+    private val browsers: Set<String> by lazy {
+        val probe = Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com")).addCategory(Intent.CATEGORY_BROWSABLE)
+        try {
+            activity.packageManager.queryIntentActivities(probe, PackageManager.MATCH_ALL)
+                .mapNotNull { it.activityInfo?.packageName }
+                .filter { it != activity.packageName }
+                .toSet()
+        } catch (e: RuntimeException) {
+            emptySet()
+        }
+    }
+
+    private fun isBrowser(pkg: String): Boolean = pkg in browsers
+
+    /** Page web demandée via un intent : chargée dans l'onglet, après NyxGuard. */
+    private fun openWebHere(tab: BrowserTab, view: WebView, url: String) {
+        if (NyxCore.loaded && NyxCore.guardCheckNavigation(url, tab.pageUrl, true).orEmpty().isNotEmpty()) {
+            NyxGuardAndroid.count(tab)
+            return
+        }
+        NyxGuardAndroid.prime(tab, url)
+        prepareLoad(tab, url)
+        view.loadUrl(url)
     }
 
     // ── Clients WebView de base ────────────────────────────────────────────
@@ -717,7 +783,12 @@ class WebViewSetup(
                 "http", "https" -> request.isForMainFrame &&
                     (setup.guardNavigation(tab, view, request) || onMainFrameNavigation(view, request))
                 "intent", "market", "tel", "mailto" -> {
-                    setup.launchExternal(view, uri.toString())
+                    // Sous-cadres (iframes de pub) : jamais.
+                    if (request.isForMainFrame || request.hasGesture()) {
+                        setup.launchExternal(tab, view, uri.toString(), request.hasGesture())
+                    } else {
+                        NyxGuardAndroid.count(tab)
+                    }
                     true
                 }
                 // Jamais depuis une page : système de fichiers, content providers, JS.
@@ -828,6 +899,7 @@ class WebViewSetup(
 
         /** Délai maximal pour lire l'URL d'une nouvelle fenêtre. */
         private const val POPUP_RESOLVE_MS = 4000L
+        private const val EXTRA_FALLBACK = "browser_fallback_url"
 
         fun blockedResponse(): WebResourceResponse =
             WebResourceResponse(

@@ -67,6 +67,23 @@ pub fn host_of(url: &str) -> Option<Cow<'_, str>> {
     (!host.is_empty()).then_some(host)
 }
 
+/// Site (domaine enregistrable, liste des suffixes publics) de l'URL :
+/// `https://m.video.example.co.uk/x` → `example.co.uk`. Hôte IP, local ou
+/// sans suffixe connu : l'hôte lui-même. `None` sans hôte.
+pub fn site_of(url: &str) -> Option<String> {
+    let host = host_of(url)?;
+    let host = host.trim_end_matches('.');
+    if host.starts_with('[') || host.parse::<std::net::Ipv4Addr>().is_ok() {
+        return Some(host.to_owned());
+    }
+    Some(psl::domain_str(host).unwrap_or(host).to_owned())
+}
+
+/// Même site (domaine enregistrable) pour deux URL ?
+pub fn same_site(a: &str, b: &str) -> bool {
+    matches!((site_of(a), site_of(b)), (Some(x), Some(y)) if x == y)
+}
+
 /// Origine canonique RFC 6454 pour `http(s)` : `scheme://host[:port]`,
 /// port par défaut retiré, host normalisé, IPv6 re-crocheté.
 /// `None` pour tout autre scheme (pas d'origine tuple exploitable).
@@ -155,6 +172,19 @@ pub fn filename_of(url: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn site_is_registrable_domain() {
+        use super::{same_site, site_of};
+        assert_eq!(site_of("https://m.video.example.co.uk/x").as_deref(), Some("example.co.uk"));
+        assert_eq!(site_of("https://www.youtube.com/watch").as_deref(), Some("youtube.com"));
+        assert_eq!(site_of("http://192.168.1.5:8080/").as_deref(), Some("192.168.1.5"));
+        assert_eq!(site_of("http://localhost/").as_deref(), Some("localhost"));
+        assert_eq!(site_of("about:blank"), None);
+        assert!(same_site("https://a.stream.tv/v", "https://cdn.stream.tv/p"));
+        assert!(!same_site("https://stream.tv/v", "https://ads-popunder.com/p"));
+        assert!(!same_site("https://a.github.io/", "https://b.github.io/"), "suffixe public partagé");
+    }
+
     #[test]
     fn filename_from_url_path() {
         use super::filename_of;

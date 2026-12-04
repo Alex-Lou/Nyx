@@ -12,6 +12,13 @@
              affichés seulement si le navigateur est installé. -->
         <package android:name="com.android.chrome" />
         <package android:name="com.brave.browser" />
+        <!-- NyxGuard : reconnaître les navigateurs installés pour ne JAMAIS
+             leur passer la main (intent: de pub → ouvert dans Nyx). -->
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="https" />
+        </intent>
     </queries>
     <!-- Appareils liés : Wi-Fi actif ? (ConnectivityManager) et réception des
          annonces mDNS du PC (WifiManager.MulticastLock, pendant la

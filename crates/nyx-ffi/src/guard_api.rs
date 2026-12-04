@@ -202,6 +202,24 @@ pub fn check_popup(url_: &str, opener: &str) -> bool {
     crate::guard().should_block(url_) || engine().is_some_and(|f| f.check_popup(url_, opener))
 }
 
+/// Nouvelle fenêtre (`window.open`, `target=_blank`) vers `url_` depuis la
+/// page `opener`, après un geste ; `anchor` = lien réellement touché (vide
+/// si le toucher n'était pas sur un lien). `true` = l'ouvrir en onglet.
+///
+/// Bouclier actif : seulement vers le même site, ou un lien touché qui
+/// mène à ce site — les pop-unders (clic n'importe où → `window.open` vers
+/// une régie) sont supprimés sans rien ouvrir. Bouclier coupé / site
+/// autorisé : listes seulement (`check_popup`).
+pub fn popup_allowed(url_: &str, opener: &str, anchor: &str) -> bool {
+    if !matches!(url::scheme_of(url_).as_deref(), Some("http" | "https")) || check_popup(url_, opener) {
+        return false;
+    }
+    if !active(opener) {
+        return true;
+    }
+    url::same_site(url_, opener) || (!anchor.is_empty() && url::same_site(anchor, url_))
+}
+
 /// Navigation principale décidée par la page : `""`, `"ads"` ou `"malware"`.
 pub fn check_navigation(url_: &str, from: &str, gesture: bool) -> &'static str {
     if !matches!(url::scheme_of(url_).as_deref(), Some("http" | "https")) || internal(url_) {
@@ -388,6 +406,14 @@ mod tests {
         assert_eq!(block_response("https://stream.example/app.js", page, "script", page), None);
         assert!(check_popup("https://popads.example/x", page));
         assert!(!check_popup("https://docs.example/x", page));
+        // Pop-under : clic hors lien → régie inconnue des listes : supprimé.
+        assert!(!popup_allowed("https://unknown-ads.example/pu", page, ""));
+        assert!(!popup_allowed("https://unknown-ads.example/pu", page, "https://stream.example/ep2"));
+        assert!(!popup_allowed("https://popads.example/x", page, "https://popads.example/x"));
+        assert!(!popup_allowed("intent://x#Intent;end", page, ""));
+        // Même site, ou lien touché vers ce site : ouvert.
+        assert!(popup_allowed("https://cdn.stream.example/player", page, ""));
+        assert!(popup_allowed("https://docs.example/x", page, "https://docs.example/x"));
         assert_eq!(check_navigation("https://adserver.example/r", page, false), "ads");
         assert_eq!(check_navigation("https://adserver.example/r", page, true), "");
         assert_eq!(check_typed("https://evil.example/"), "malware");
@@ -410,6 +436,7 @@ mod tests {
         assert_eq!(site_host("https://www.stream.example/x"), "stream.example");
         assert_eq!(block_response("https://adserver.example/a.js", page, "script", page), None);
         assert!(!check_popup("https://popads.example/x", page));
+        assert!(popup_allowed("https://unknown-ads.example/pu", page, ""));
         assert_eq!(cosmetic_json(page, page), OFF);
         assert_eq!(check_navigation("https://evil.example/", page, true), "malware");
         set_allowlist("");
