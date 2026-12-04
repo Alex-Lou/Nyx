@@ -152,6 +152,8 @@ class WebViewSetup(
         }
         // NyxGuard : cosmétique + scriptlets dans tous les cadres.
         NyxGuardAndroid.attach(webView, tab)
+        // Économie de données : images au toucher (cf. DataSaver).
+        DataSaver.attach(activity, tab)
     }
 
     /** Magasin de cookies de [webView] : celui du profil privé pour un onglet privé. */
@@ -576,6 +578,7 @@ class WebViewSetup(
         if (fileCallbackTab === tab) cancelFileChooser()
         if (customViewTab === tab) exitFullscreen(notifyPage = true)
         settlePagePermissions(tab)
+        DataSaver.detach(tab)
     }
 
     /** Aucune fuite : détachée du parent, chargement arrêté, puis détruite. */
@@ -1134,6 +1137,8 @@ class WebViewSetup(
             if (assetLoader != null && NewTabPage.isAppAssets(uri)) {
                 return assetLoader.shouldInterceptRequest(uri) ?: NewTabPage.notFound()
             }
+            // Économie de données : images refusées tant qu'elles ne sont pas touchées.
+            DataSaver.intercept(tab, request)?.let { return it }
             if (request.isForMainFrame) {
                 NyxGuardAndroid.resetPage(tab)
                 // Pays bloqué / dark web : jamais, même par l'historique ou

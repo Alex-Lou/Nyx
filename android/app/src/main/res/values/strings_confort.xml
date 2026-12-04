@@ -27,4 +27,11 @@
     <string name="downloads_state_missing">Fichier supprimé</string>
     <string name="cd_downloads_share">Partager le fichier</string>
     <string name="cd_downloads_delete">Supprimer le fichier</string>
+
+    <!-- Économie de données -->
+    <string name="datasaver_setting">Économie de données — images chargées au toucher</string>
+    <string name="datasaver_setting_desc">Les images ne sont plus chargées d\'office : un cadre les remplace, touchez-le pour charger l\'image. Les vidéos ne démarrent plus seules. Vaut à partir du prochain chargement de chaque page.</string>
+    <string name="datasaver_mobile_only">Seulement sur données mobiles</string>
+    <string name="datasaver_mobile_only_desc">Sur Wi-Fi (ou tout réseau non facturé), les pages restent complètes.</string>
+    <string name="datasaver_fallback">Cette version de WebView ne permet pas le toucher image par image : les images restent masquées tant que le réglage est actif.</string>
 </resources>
