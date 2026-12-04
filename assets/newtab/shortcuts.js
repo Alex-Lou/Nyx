@@ -27,7 +27,8 @@
     const strip = document.getElementById('sc-strip');
     const panel = document.getElementById('sc-panel');
     const form = document.querySelector('.search');
-    const input = form && form.querySelector('input');
+    // Champ de recherche visible (les champs cachés kak/kax… de DuckDuckGo le précèdent).
+    const input = form && form.querySelector('input[name="q"]');
     const STRIP_MAX = 6, LONG_MS = 500, BACK_MS = 1200;
 
     let mode = 'off', items = [], recent = [], max = 8, open = false;
