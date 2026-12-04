@@ -15,6 +15,8 @@ pub mod hsts_policy;
 pub mod home_shortcuts;
 pub mod https_first;
 pub mod import;
+/// Journal de diagnostic : niveaux, domaines, masquage, lignes, rotation.
+pub mod journal;
 pub mod magic_bytes;
 pub mod mode;
 pub mod newtab_assets;
