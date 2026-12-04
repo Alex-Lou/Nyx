@@ -6,6 +6,7 @@
 pub mod address_autofill;
 pub mod adfilter;
 pub mod cookie_policy;
+pub mod datasaver;
 pub mod domain_risk;
 pub mod download_policy;
 pub mod downloads;

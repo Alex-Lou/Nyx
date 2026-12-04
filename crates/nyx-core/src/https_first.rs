@@ -80,6 +80,21 @@ impl Exceptions {
         url::host_of(u).is_some_and(|h| self.set.contains(h.as_ref()))
     }
 
+    /// Hôtes retenus, du plus ancien au plus récent.
+    pub fn hosts(&self) -> Vec<String> {
+        self.order.iter().cloned().collect()
+    }
+
+    /// Oublie `host` (HTTPS d'abord de nouveau) ; `""` : tous.
+    pub fn forget(&mut self, host: &str) {
+        if host.is_empty() {
+            self.set.clear();
+            self.order.clear();
+        } else if self.set.remove(host) {
+            self.order.retain(|h| h != host);
+        }
+    }
+
     pub fn len(&self) -> usize {
         self.set.len()
     }
@@ -132,5 +147,15 @@ mod tests {
         assert!(!e.allowed("http://old.example/"), "le plus ancien est oublié");
         e.allow("nyx://x");
         assert!(!e.is_empty());
+        let hosts = e.hosts();
+        assert_eq!(hosts.len(), MAX_EXCEPTIONS);
+        assert!(hosts.contains(&format!("h{}.example", MAX_EXCEPTIONS + 4)));
+        e.forget(&hosts[0]);
+        assert_eq!(e.len(), MAX_EXCEPTIONS - 1);
+        assert!(!e.allowed(&format!("http://{}/", hosts[0])));
+        e.forget("absent.example");
+        assert_eq!(e.hosts().len(), MAX_EXCEPTIONS - 1);
+        e.forget("");
+        assert!(e.is_empty() && e.hosts().is_empty());
     }
 }

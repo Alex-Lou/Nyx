@@ -119,8 +119,30 @@ pub fn list_kind(code: i32) -> ListKind {
 /// Comme [`build`], chaque liste avec sa nature (pubs, malveillance,
 /// hameçonnage).
 pub fn build_kinds(lists: &[Vec<u8>], kinds: &[ListKind], cache_path: &str) -> String {
-    let t = Instant::now();
     let texts: Vec<String> = lists.iter().map(|b| list_text(b)).collect();
+    build_texts(texts, kinds, cache_path)
+}
+
+/// Comme [`build_kinds`], en consommant les listes : chaque liste non
+/// compressée devient son texte sans copie (pic mémoire d'une
+/// reconstruction réduit d'autant, l'ancien moteur servant pendant ce
+/// temps). Windows : fil `nyx-adfilter`.
+pub fn build_kinds_owned(lists: Vec<Vec<u8>>, kinds: &[ListKind], cache_path: &str) -> String {
+    let texts: Vec<String> = lists
+        .into_iter()
+        .map(|b| {
+            if b.starts_with(&[0x1f, 0x8b]) {
+                gunzip_list(&b)
+            } else {
+                String::from_utf8(b).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
+            }
+        })
+        .collect();
+    build_texts(texts, kinds, cache_path)
+}
+
+fn build_texts(texts: Vec<String>, kinds: &[ListKind], cache_path: &str) -> String {
+    let t = Instant::now();
     let lines: usize = texts.iter().map(|t| t.lines().count()).sum();
     if lines == 0 {
         return json!({"ok": false, "error": "listes vides"}).to_string();
@@ -485,6 +507,21 @@ pub fn https_allow(url_: &str) {
     }
 }
 
+/// Hôtes « Continuer en HTTP » de la session (Réglages), du plus ancien au
+/// plus récent.
+pub fn https_exceptions() -> Vec<String> {
+    HTTP_OK.lock().ok().and_then(|g| g.as_ref().map(Exceptions::hosts)).unwrap_or_default()
+}
+
+/// Réglages : HTTPS d'abord de nouveau pour `host` (`""` : tous).
+pub fn https_forget(host: &str) {
+    if let Ok(mut g) = HTTP_OK.lock() {
+        if let Some(e) = g.as_mut() {
+            e.forget(host);
+        }
+    }
+}
+
 // ── Alertes ────────────────────────────────────────────────────────────
 
 /// Détails d'une alerte pour l'UI (JSON) : `kind`, `host` et, selon le
@@ -806,6 +843,10 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("nyxguard-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let cache = dir.join("engine.dat");
+        // Version qui consomme les listes (Windows) : listes vides refusées
+        // sans rien installer, octets invalides lus sans panique.
+        assert!(build_kinds_owned(vec![Vec::new()], &[], "").contains("\"ok\":false"));
+        assert!(build_kinds_owned(vec![vec![0xff, 0xfe]], &[], "").contains("\"ok\":true"));
         let stats = build_kinds(&[ads, bad, phish], &[ListKind::Ads, ListKind::Malware, list_kind(2)], cache.to_str().unwrap());
         assert!(stats.contains("\"ok\":true"), "{stats}");
         assert!(cache.exists());
@@ -959,6 +1000,10 @@ mod tests {
         assert_eq!(https_upgrade("http://192.168.1.2/"), "");
         https_allow("http://plain.example/");
         assert_eq!(https_upgrade("http://plain.example/y"), "");
+        assert!(https_exceptions().contains(&"plain.example".to_owned()));
+        https_forget("plain.example");
+        assert_eq!(https_upgrade("http://plain.example/y"), "https://plain.example/y");
+        https_allow("http://plain.example/");
 
         // Téléchargements, anti-empreinte.
         assert!(download_alert("app.apk", "", "https://files.example/app.apk", page, "").contains("\"level\":\"danger\""));
