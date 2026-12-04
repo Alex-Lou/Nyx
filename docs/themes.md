@@ -44,7 +44,7 @@ Onglet caché : aucune image planifiée. Mouvement réduit : une image fixe,
 redessinée seulement au doigt, au redimensionnement ou au changement de palette.
 
 Le choix validé est enregistré dans `localStorage` (`nyx.theme`, accès
-protégé par `try/catch`) et restauré au chargement ; Nébuleuse par défaut.
+protégé par `try/catch`) et restauré au chargement ; Méduses par défaut (repli Nébuleuse si WebGL est indisponible).
 
 ### Couleurs
 

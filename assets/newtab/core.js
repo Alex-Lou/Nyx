@@ -323,8 +323,11 @@
     }
 
     // Démarrage : tous les scripts `defer` sont exécutés avant DOMContentLoaded.
+    // Sans choix enregistré (première ouverture, ou ambiance jamais validée) :
+    // Méduses. Repli Nébuleuse si la scène 3D ne peut pas démarrer (NT.use).
+    const DEFAULT_THEME = 'meduses';
     document.addEventListener('DOMContentLoaded', () => {
         const s = NT.saved();
-        NT.use(s && byId[s] ? s : 'nebula');
+        NT.use(s && byId[s] ? s : DEFAULT_THEME);
     });
 })();
