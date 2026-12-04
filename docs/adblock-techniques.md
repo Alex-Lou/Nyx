@@ -13,7 +13,11 @@ applique les mêmes défenses avec les mêmes décisions Rust et le même
 `content.js` (passe « Windows » du banc), à quelques limites près de
 WebView2 détaillées dans [`adblock.md`](adblock.md#limites-de-webview2)
 (`window.open()` vide, tab-under à rebours, canal des iframes selon le
-runtime, liste de malveillance téléchargée pas encore portée).
+runtime). Les listes téléchargées sont désormais les mêmes sur les deux
+plateformes (catalogue partagé `nyx_core::filter_lists`, niveaux Standard
+et Strict) ; les défenses du lecteur vidéo (substituts IMA / VAST,
+`m3u-prune`, pièges à clic) passent par le même `content.js` et les mêmes
+ressources de scriptlets, vérifiées par la colonne Windows du banc.
 
 Légende : ✅ couvert · ◐ partiel · ✗ non couvert.
 « uBO » = uBlock Origin, « AG » = AdGuard. Les numéros `[n]` renvoient aux

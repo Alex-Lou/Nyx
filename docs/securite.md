@@ -11,8 +11,16 @@ Toutes les décisions sont prises en Rust (`nyx-core`, testé sur l'hôte) :
 `download_policy::alert`, `tld_block`, `filter_lists` ; le script
 anti-empreinte est `assets/nyxguard/fp.js`. Android (`WebViewSetup.kt`,
 `NyxGuardAndroid.kt`, exports JNI `jni_exports/secu.rs`) et Windows
-(`crates/nyx-win/src/guard.rs`, `webview2.rs`, `app/guard.rs`) ne font
-que la plomberie.
+(`crates/nyx-win/src/guard.rs`, `webview2.rs`, `app/guard.rs`,
+`app/bouclier.rs`) ne font que la plomberie. Mêmes listes des deux côtés
+(`filter_lists::CATALOG`, lu par Windows et transmis à Android par JNI).
+
+Réglages : aucune de ces protections n'a d'interrupteur, ni sur Android ni
+sous Windows (on les coupe site par site avec « Autoriser ce site », sauf
+la malveillance, les pays bloqués et le dark web). Windows liste en plus,
+dans Paramètres › NyxGuard, les exceptions « Continuer en HTTP » de la
+session et permet de les retirer (`guard_api::https_exceptions`,
+`https_forget`).
 
 ## Les protections
 
@@ -114,5 +122,7 @@ quand même » ou « Autoriser ce site » le règle.
 - Rust : `domain_risk`, `https_first`, `download_policy`, `tld_block`,
   `filter_lists`, `url` (réseau local), `guard_api` (bout en bout),
   `nyx-win` `guard.rs` (navigations, chargements tapés, HTTPS, repli,
-  téléchargements), `nav.rs` (liens de la page d'alerte), `lists.rs`.
+  téléchargements), `nav.rs` (liens de la page d'alerte, actions
+  `nyx://bouclier/…` refusées depuis une page distante), `lists.rs`,
+  `bouclier.rs`.
 - Navigateur : `tests/adblock/run.mjs`, volet « sûreté & défense ».

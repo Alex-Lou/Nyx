@@ -93,8 +93,11 @@ générés pour Nyx (ffmpeg, silence / image noire), sans contenu tiers.
 Intégrées (hors-ligne, toujours présentes) : **EasyList** et
 **EasyPrivacy** (`assets/filterlists/*.txt.gz`, `scripts/update-filterlists.sh`).
 
-Téléchargées à l'exécution par l'app Android (jamais redistribuées dans le
-dépôt ni l'APK) — HTTPS uniquement, 6 Mio max par fichier (12 Mio avec ses
+Téléchargées à l'exécution, **mêmes listes sur Android et sous Windows**
+(jamais redistribuées dans le dépôt, l'APK ni l'installeur). Catalogue,
+niveaux et bornes : **une seule source**, `nyx_core::filter_lists`
+(`CATALOG`, `Level`) ; Windows le lit directement, Android le reçoit en
+JSON par JNI (`NyxCore.guardListCatalog`). HTTPS uniquement, 6 Mio max par fichier (12 Mio avec ses
 `!#include`, résolus dans le même dossier, 24 max), une fois par semaine sur
 réseau non facturé à l'usage (tout réseau si jamais téléchargées), ou via
 « Mettre à jour les listes ». Listes de sécurité (uBlock badware,
@@ -103,7 +106,11 @@ réseau au-delà de 3 jours), vérifié au retour dans l'app. Une liste ajoutée
 mise à jour de Nyx est récupérée sans attendre la semaine (un essai par
 jour, mêmes conditions de réseau). Analyse sur un fil d'arrière-plan ; en cas
 d'échec, le moteur précédent reste en place. Directives `!#if` évaluées
-pour Chromium mobile.
+pour Chromium mobile. Windows : au démarrage (fil `nyx-adfilter`), puis
+quand une liste est due (sécurité : chaque jour, pubs : chaque semaine ;
+15 min tant qu'une liste n'a jamais pu être téléchargée), ou via
+« Mettre à jour les listes » et le changement de niveau ; miroirs essayés
+dans l'ordre, réponses gzip acceptées, taille bornée après décompression.
 
 | Liste | URL (miroir de repli) | Licence |
 |---|---|---|
@@ -144,13 +151,36 @@ relecture du cache (≈ taille du fichier) est payée. Paquet cosmétique
 d'un site sans règle propre : ~35 Kio de CSS générique, calculé en < 1 ms
 puis mis en cache par hôte.
 
-## Réglages (Android)
+Windows : même moteur, même cache (`%LOCALAPPDATA%\Nyx\lists\engine.dat`,
+clé = version de Nyx + niveau + taille/date des listes ; le format porte
+son `MAGIC`). Reconstruction sur le fil `nyx-adfilter`, listes lues puis
+**consommées** (`guard_api::build_kinds_owned` : chaque liste devient son
+texte sans copie), l'ancien moteur sert jusqu'à l'échange atomique ; pic
+mesuré comme ci-dessus, ancien moteur en plus (~10–15 Mio).
 
-« Protection contre les pubs » : niveau Standard / Strict (+ désagréments),
-« Listes à jour le … », « Mettre à jour les listes », compteurs (page
-courante, total). Menu ⋮ → « Autoriser ce site (N bloquées) » : liste
-locale (préférences, jamais synchronisée), le site et ses sous-domaines ne
-sont plus filtrés (sauf la malveillance).
+## Réglages (Android et Windows)
+
+« Protection contre les pubs » (Android) / section « NyxGuard » des
+Paramètres (Windows, `crates/nyx-win/src/bouclier.rs`) : niveau Standard /
+Strict (+ désagréments), « Listes à jour le … », « Mettre à jour les
+listes » (état poussé en direct à la page ouverte), compteurs (page
+courante, total), « Sites autorisés : N » (Windows : liste, retrait un par
+un, « Tout réactiver »), lien « Pays bloqués ». Windows ajoute les
+protections toujours actives (HTTPS d'abord et ses exceptions « Continuer
+en HTTP » de la session, retirables ; alertes de téléchargement ;
+anti-empreinte — sans interrupteur, comme sur Android) et l'économie de
+données. Menu ⋮ → « Autoriser ce site (N bloquées) » : liste locale
+(préférences, jamais synchronisée), le site et ses sous-domaines ne sont
+plus filtrés (sauf la malveillance). Préférences Windows :
+`%LOCALAPPDATA%\Nyx\nyxguard-prefs.txt` (niveau, économie de données,
+compteur total), jamais synchronisées.
+
+Windows, bouclier à côté de la barre d'adresse (comme Brave) : compteur
+discret de la page (rafraîchi au plus deux fois par seconde), bulle
+« N éléments bloqués », « Autoriser ce site » / « Réactiver NyxGuard »,
+« Signaler un problème » (note locale préremplie — adresse, site, compteur,
+niveau, date des listes, version —, à copier ; **rien n'est envoyé**),
+« Réglages ».
 
 ## Tests
 
@@ -165,8 +195,13 @@ sont plus filtrés (sauf la malveillance).
   `guard_bridge.js`, `page_message`, lien touché par `tap`), cf. son README.
 - Windows : `crates/nyx-win/src/guard.rs` (canal, secrets, fenêtres,
   navigations, tab-under, dialogues, chargements de l'app, liste
-  d'autorisation, amorçage), `menu.rs`, `ipc.rs` ; câblage COM vérifié
-  par `cargo clippy --target x86_64-pc-windows-gnu`.
+  d'autorisation, amorçage, compteurs), `lists.rs` (catalogue, niveaux,
+  échéances, échecs), `adblock.rs` (fil des listes et ses commandes),
+  `bouclier.rs` (préférences, section des Paramètres, bulle, note),
+  `media.rs`, `menu.rs`, `ipc.rs` ; câblage COM vérifié par
+  `cargo clippy --target x86_64-pc-windows-gnu`. Banc du chrome
+  `tests/chrome/run.mjs` : bouclier, bulle, section NyxGuard de la vraie
+  page des Paramètres.
 - Catalogue des techniques et de leur couverture :
   [`adblock-techniques.md`](adblock-techniques.md).
 
@@ -269,14 +304,31 @@ partout), `webview2.rs` (seul module `unsafe`), `app/guard.rs`.
 - WebSocket : WebView2 ne les présente pas toujours à
   `WebResourceRequested` ; la défense est celle de `content.js` (messages
   reçus dans les premières millisecondes non couverts).
-- Listes : EasyList + EasyPrivacy intégrées ; listes de sécurité
-  téléchargées comme sur Android (uBlock badware, URLhaus,
-  phishing-filter — catalogue et règles partagés :
-  `nyx_core::filter_lists`, transport `ureq` rustls, HTTPS seulement)
-  dans `%LOCALAPPDATA%\Nyx\lists\`, au démarrage puis chaque jour ;
-  moteur sérialisé (`engine.dat`, clé = version + listes présentes),
-  reconstruit seulement si une liste change. Les listes publicitaires
-  téléchargées d'Android (uBlock filters, AdGuard…) ne sont pas portées.
+- Listes : celles d'Android, toutes (cf. « Listes » : même catalogue
+  `nyx_core::filter_lists`, transport `ureq` rustls + gzip, HTTPS
+  seulement) dans `%LOCALAPPDATA%\Nyx\lists\`. Pas de notion de réseau
+  facturé à l'usage : les listes sont vérifiées sur tout réseau.
+
+## Vidéo et streaming (Windows)
+
+`crates/nyx-win/src/media.rs` (pur, testé), `app/bouclier.rs`,
+`webview2.rs`. Au niveau d'Android :
+
+| Fonction | Windows (WebView2) | Android |
+|---|---|---|
+| Défenses du lecteur (IMA / VAST, `m3u-prune`, pièges à clic, appâts) | même `content.js`, mêmes ressources de scriptlets ; colonne Windows du banc | idem |
+| Vidéo en incrustation | ⋮ › « Vidéo en incrustation » : `crates/nyx-win/src/pip.js` exécuté dans le cadre principal (API standard `requestPictureInPicture`, vidéo qui joue sinon la plus grande) ; `disablePictureInPicture` posé par la page levé **seulement** sur cette action ; si Chromium exige un geste dans la page, le clic suivant (10 s) la lance ; même commande = sortie. Vidéo d'une iframe d'un autre site : hors d'atteinte (son propre bouton reste) | miniature automatique au bouton d'accueil (`VideoPip.kt`) |
+| Plein écran HTML | `ContainsFullScreenElementChanged` : chrome retiré, fenêtre en plein écran, onglet sur toute la fenêtre ; Échap (`AcceleratorKeyPressed`, jamais retenue) ou tout autre raccourci en sort | vue plein écran de la WebView |
+| Touches multimédia, commandes multimédia de Windows (SMTC) | Media Session API gérée par Chromium ; `--enable-features=HardwareMediaKeyHandling` ; rien dans Nyx ne coupe `navigator.mediaSession` | notification média du système |
+| Son en arrière-plan | jamais suspendu : aucun `TrySuspend`, fenêtre réduite ignorée par la mise en page, onglets cachés seulement masqués (`IsVisible`) | idem (service de lecture) |
+| Lecture automatique | `--autoplay-policy=document-user-activation-required` : avec le son seulement après une interaction avec la page (une vidéo muette peut démarrer) ; permission `Autoplay` laissée au runtime | `mediaPlaybackRequiresUserGesture` |
+| Économie de données | Paramètres › NyxGuard : images refusées par le filtre réseau (contexte `IMAGE`, `nyx_core::datasaver`), `assets/datasaver/datasaver.js` (cadres à cliquer, vidéos sans lecture automatique) par le pont `nyxdatasaver` de `guard_bridge.js` (préfixe « D » sur le même canal secret) ; pas de « seulement sur données mobiles » (PC) | `DataSaver.kt`, même script |
+| DRM (Netflix, Prime Video…) | PlayReady pris en charge par le runtime WebView2 (Widevine selon le runtime installé) ; Nyx ne pose aucune CSP sur les pages web et ne refuse pas les permissions inconnues (`Other` → décision du runtime) : rien ne bloque `protected-media` | Widevine de la WebView |
+
+Limites : WebView2 n'a pas de miniature automatique quand on quitte la
+fenêtre (l'incrustation reste une commande) ; un runtime qui refuse
+l'incrustation (`pictureInPictureEnabled` faux, politique de la page)
+donne « Incrustation indisponible sur cette page ».
 
 ## Risques connus
 
