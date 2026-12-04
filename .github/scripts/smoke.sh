@@ -25,7 +25,7 @@ check() {  # $1 = étape
   if ! adb shell pidof $PKG >/dev/null; then
     # Processus tué par le système lui-même (retrait de tâche, mémoire de
     # l'émulateur) : pas un plantage de Nyx — on relance une fois.
-    if grep -qE "am_kill.*$PKG.*(remove task|low ?mem|lmk)" "$OUT/cur.txt"; then
+    if grep -qE "am_kill.*$PKG.*(remove task|low ?mem|lmk|depends on provider|dying proc)" "$OUT/cur.txt"; then
       echo "Système : Nyx arrêté par Android ($1), relance"
       adb shell monkey -p $PKG -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
       sleep 12
