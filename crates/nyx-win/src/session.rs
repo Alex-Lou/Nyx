@@ -452,11 +452,17 @@ impl Writer {
                         }
                         None => {
                             if let Some(json) = pending.take() {
-                                if let Err(e) = store(&path, &json, &seal) {
-                                    nyx_core::sec_log::emit(
-                                        nyx_core::sec_log::Level::Warn,
-                                        &format!("session non enregistrée ({e})"),
-                                    );
+                                match store(&path, &json, &seal) {
+                                    Ok(()) => crate::journal::detail(crate::journal::area::SESSION, || {
+                                        format!("Session enregistrée ({} octets chiffrés)", json.len())
+                                    }),
+                                    Err(e) => {
+                                        nyx_core::sec_log::emit(
+                                            nyx_core::sec_log::Level::Warn,
+                                            &format!("session non enregistrée ({e})"),
+                                        );
+                                        crate::journal::erreur(crate::journal::area::SESSION, format!("Session non enregistrée : {e}"));
+                                    }
                                 }
                             }
                         }

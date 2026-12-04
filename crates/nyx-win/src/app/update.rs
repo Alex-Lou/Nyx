@@ -206,6 +206,10 @@ impl App {
                         if let Some(vault) = &self.vault {
                             let _ = vault.set_setting(update::LAST_KEY, &now.to_string());
                         }
+                        match &found {
+                            Some(m) => crate::journal::info(crate::journal::area::MISES_A_JOUR, format!("Vérification : {} disponible", m.version)),
+                            None => crate::journal::info(crate::journal::area::MISES_A_JOUR, format!("Vérification : à jour ({})", current_version())),
+                        }
                         match found {
                             Some(m) => {
                                 self.toast(&format!("Nyx {} est disponible", m.version));
@@ -220,6 +224,7 @@ impl App {
                         }
                     }
                     Err(message) => {
+                        crate::journal::avert(crate::journal::area::MISES_A_JOUR, format!("Vérification impossible : {message}"));
                         self.updater.stage = Stage::Idle;
                         if manual {
                             self.toast(&format!("Vérification impossible : {message}"));
@@ -236,6 +241,10 @@ impl App {
             }
             Event::Downloaded(result) => {
                 let Stage::Downloading(m, _) = std::mem::take(&mut self.updater.stage) else { return };
+                match &result {
+                    Ok(_) => crate::journal::info(crate::journal::area::MISES_A_JOUR, format!("Nyx {} téléchargé et vérifié", m.version)),
+                    Err(e) => crate::journal::erreur(crate::journal::area::MISES_A_JOUR, format!("Téléchargement de {} en échec : {e}", m.version)),
+                }
                 self.updater.stage = match result {
                     Ok(path) => Stage::Ready(m, path),
                     Err(e) => Stage::Failed(m, e),
@@ -305,7 +314,12 @@ impl App {
         let Stage::Ready(m, path) = &self.updater.stage else { return false };
         let (manifest, path) = (m.clone(), path.clone());
         let Ok(exe) = std::env::current_exe() else { return false };
-        match update::swap_exe(&exe, &path, &manifest.windows) {
+        let swapped = update::swap_exe(&exe, &path, &manifest.windows);
+        match &swapped {
+            Ok(()) => crate::journal::info(crate::journal::area::MISES_A_JOUR, format!("Installation de {} : redémarrage", manifest.version)),
+            Err(e) => crate::journal::erreur(crate::journal::area::MISES_A_JOUR, format!("Installation de {} impossible : {e}", manifest.version)),
+        }
+        match swapped {
             Ok(()) => {
                 self.restart = true;
                 true

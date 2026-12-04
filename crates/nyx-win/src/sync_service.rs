@@ -311,6 +311,7 @@ impl<E: Fn(Event)> Worker<E> {
     fn serve(&self, st: &State, stream: TcpStream) {
         // Échecs entrants (appareil inconnu, connexion coupée) : silencieux.
         let Ok(r) = nyx_sync::serve_stream(&st.engine, stream) else { return };
+        crate::journal::info(crate::journal::area::SYNCHRO, crate::diagnostic::sync_report_text(&r, true));
         let last = LastSync {
             at_ms: now_ms(),
             ok: true,
@@ -337,12 +338,14 @@ impl<E: Fn(Event)> Worker<E> {
                 if !manual && s.reports.is_empty() && s.failures.is_empty() {
                     return;
                 }
+                crate::diagnostic::log_sync_summary(&s);
                 (LastSync { at_ms: now_ms(), ok: s.ok(), message: s.message() }, s.changed())
             }
             Err(e) => {
                 if !manual {
                     return;
                 }
+                crate::journal::avert(crate::journal::area::SYNCHRO, format!("Découverte réseau impossible : {e:#}"));
                 (LastSync { at_ms: now_ms(), ok: false, message: format!("Découverte réseau impossible : {e:#}") }, false)
             }
         };
