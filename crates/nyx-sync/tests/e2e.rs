@@ -454,3 +454,32 @@ fn mdns_annonce_et_decouverte() {
     drop(ad);
     assert!(found.iter().any(|f| f.device.device_id == v.device_id() && f.addrs.iter().all(|a| a.port() == 47_999)));
 }
+
+#[test]
+fn adresses_synchronisees_entre_appareils_appaires() {
+    let (pc, phone) = (Tmp::new("addr_pc"), Tmp::new("addr_phone"));
+    pair(&pc, &phone, "Pixel");
+    let uuid = {
+        let v = pc.vault();
+        v.save_address(&vault::Address {
+            label: "Maison".into(),
+            street: "12 rue des Lilas".into(),
+            postal_code: "75011".into(),
+            city: "Paris".into(),
+            ..vault::Address::default()
+        })
+        .unwrap()
+    };
+    let (s, c) = sync(&pc, &phone);
+    assert!(c.received.applied >= 1, "{c:?}");
+    assert!(s.sent >= 1);
+    let p = phone.vault();
+    assert_eq!(p.address(&uuid).unwrap().unwrap().city, "Paris");
+    // Suppression depuis le téléphone : propagée au PC.
+    assert!(p.delete_address(&uuid).unwrap());
+    drop(p);
+    sync(&pc, &phone);
+    let v = pc.vault();
+    assert!(v.address(&uuid).unwrap().is_none());
+    assert_converged(&v, &phone.vault());
+}

@@ -1,7 +1,7 @@
 //! Métadonnées de synchronisation du coffre (schéma v3).
 //!
 //! Chaque ligne des tables synchronisées (`passwords`, `bookmarks`,
-//! `history`, `settings`) porte :
+//! `history`, `settings`, et depuis le schéma v4 `addresses`) porte :
 //! * `uuid` — identité stable, la même sur tous les appareils ;
 //! * `updated_at` — HLC de la dernière modification *logique* (voyage avec
 //!   l'enregistrement, sert au « dernier écrivain gagne ») ;
@@ -41,10 +41,18 @@ pub enum Table {
     Bookmarks,
     History,
     Settings,
+    /// Adresses postales (schéma v4). Les pairs d'avant la v4 ne la
+    /// connaissent pas : `nyx-sync` ne l'échange qu'avec ceux qui
+    /// l'annoncent.
+    Addresses,
 }
 
 impl Table {
-    pub const ALL: [Table; 4] = [Table::Passwords, Table::Bookmarks, Table::History, Table::Settings];
+    pub const ALL: [Table; 5] =
+        [Table::Passwords, Table::Bookmarks, Table::History, Table::Settings, Table::Addresses];
+
+    /// Tables du schéma v3 (protocole d'origine : connues de tous les pairs).
+    pub const V3: [Table; 4] = [Table::Passwords, Table::Bookmarks, Table::History, Table::Settings];
 
     pub fn as_str(self) -> &'static str {
         match self {
@@ -52,6 +60,7 @@ impl Table {
             Table::Bookmarks => "bookmarks",
             Table::History => "history",
             Table::Settings => "settings",
+            Table::Addresses => "addresses",
         }
     }
 }
@@ -67,6 +76,17 @@ pub enum RecordData {
     Bookmark { url: String, title: String, folder: String, tags: Vec<String>, created_at: String },
     History { url: String, title: String, visited_at: String },
     Setting { key: String, value: String },
+    Address {
+        label: String,
+        name: String,
+        street: String,
+        postal_code: String,
+        city: String,
+        country: String,
+        phone: String,
+        email: String,
+        created_at: String,
+    },
 }
 
 impl RecordData {
@@ -76,6 +96,7 @@ impl RecordData {
             RecordData::Bookmark { .. } => Table::Bookmarks,
             RecordData::History { .. } => Table::History,
             RecordData::Setting { .. } => Table::Settings,
+            RecordData::Address { .. } => Table::Addresses,
         }
     }
 
@@ -100,6 +121,17 @@ impl RecordData {
                 RecordData::History { url: String::new(), title: String::new(), visited_at: String::new() }
             }
             RecordData::Setting { key, .. } => RecordData::Setting { key: key.clone(), value: String::new() },
+            RecordData::Address { .. } => RecordData::Address {
+                label: String::new(),
+                name: String::new(),
+                street: String::new(),
+                postal_code: String::new(),
+                city: String::new(),
+                country: String::new(),
+                phone: String::new(),
+                email: String::new(),
+                created_at: String::new(),
+            },
         }
     }
 
@@ -113,6 +145,9 @@ impl RecordData {
             }
             RecordData::History { url, title, visited_at } => url.len() + title.len() + visited_at.len(),
             RecordData::Setting { key, value } => key.len() + value.len(),
+            RecordData::Address { label, name, street, postal_code, city, country, phone, email, created_at } => {
+                [label, name, street, postal_code, city, country, phone, email, created_at].iter().map(|s| s.len()).sum()
+            }
         }
     }
 }
@@ -285,7 +320,8 @@ pub(crate) fn migrate_v3(conn: &Connection) -> Result<()> {
     )?;
     let device = device_id(conn)?;
 
-    for t in Table::ALL {
+    // Tables du schéma v3 seulement : `addresses` (v4) naît avec ses colonnes.
+    for t in Table::V3 {
         let name = t.as_str();
         for (col, decl) in [
             ("uuid", "TEXT"),
@@ -306,6 +342,7 @@ pub(crate) fn migrate_v3(conn: &Connection) -> Result<()> {
                 Table::Settings => "SELECT rowid, key, '' FROM settings WHERE uuid IS NULL ORDER BY rowid",
                 Table::Passwords => "SELECT rowid, '', '' FROM passwords WHERE uuid IS NULL ORDER BY rowid",
                 Table::Bookmarks => "SELECT rowid, '', '' FROM bookmarks WHERE uuid IS NULL ORDER BY rowid",
+                Table::Addresses => continue,
             };
             let mut stmt = conn.prepare(sql)?;
             let it = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
@@ -337,7 +374,7 @@ pub(crate) fn migrate_v3(conn: &Connection) -> Result<()> {
             )?;
         }
     }
-    for t in Table::ALL {
+    for t in Table::V3 {
         let name = t.as_str();
         conn.execute_batch(&format!(
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_{name}_uuid ON {name}(uuid);
@@ -423,6 +460,11 @@ fn select_sql(t: Table) -> &'static str {
             "SELECT uuid, updated_at, deleted, origin_device, local_hlc, key, value
              FROM settings WHERE uuid IS NOT NULL AND substr(key, 1, 6) <> 'local.' AND "
         }
+        Table::Addresses => {
+            "SELECT uuid, updated_at, deleted, origin_device, local_hlc, label, name, street, postal_code, city,
+               country, phone, email, created_at
+             FROM addresses WHERE uuid IS NOT NULL AND "
+        }
     }
 }
 
@@ -443,6 +485,17 @@ fn change_from_row(t: Table, r: &Row) -> rusqlite::Result<Change> {
         },
         Table::History => RecordData::History { url: r.get(5)?, title: r.get(6)?, visited_at: r.get(7)? },
         Table::Settings => RecordData::Setting { key: r.get(5)?, value: r.get(6)? },
+        Table::Addresses => RecordData::Address {
+            label: r.get(5)?,
+            name: r.get(6)?,
+            street: r.get(7)?,
+            postal_code: r.get(8)?,
+            city: r.get(9)?,
+            country: r.get(10)?,
+            phone: r.get(11)?,
+            email: r.get(12)?,
+            created_at: r.get(13)?,
+        },
     };
     Ok(Change {
         local_hlc: r.get::<_, i64>(4)? as u64,
@@ -546,6 +599,18 @@ fn write_record(conn: &Connection, r: &Record, local_hlc: u64) -> Result<()> {
                origin_device = excluded.origin_device, local_hlc = excluded.local_hlc",
             params![key, value, u, at, d, o, l],
         )?,
+        RecordData::Address { label, name, street, postal_code, city, country, phone, email, created_at } => conn
+            .execute(
+                "INSERT INTO addresses (uuid, label, name, street, postal_code, city, country, phone, email, created_at,
+                   updated_at, deleted, origin_device, local_hlc)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+                 ON CONFLICT(uuid) DO UPDATE SET label = excluded.label, name = excluded.name,
+                   street = excluded.street, postal_code = excluded.postal_code, city = excluded.city,
+                   country = excluded.country, phone = excluded.phone, email = excluded.email,
+                   created_at = excluded.created_at, updated_at = excluded.updated_at, deleted = excluded.deleted,
+                   origin_device = excluded.origin_device, local_hlc = excluded.local_hlc",
+                params![u, label, name, street, postal_code, city, country, phone, email, created_at, at, d, o, l],
+            )?,
     };
     Ok(())
 }

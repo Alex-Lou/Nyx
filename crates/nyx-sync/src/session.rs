@@ -17,6 +17,13 @@
 //! Chaque `Batch` est appliqué dans une transaction qui avance aussi le
 //! filigrane (`upto` = `local_hlc` de l'émetteur) : une session coupée
 //! reprend au dernier lot validé, et rejouer un lot ne change rien.
+//!
+//! Compatibilité : `Hello` porte deux champs facultatifs, ignorés par les
+//! pairs plus anciens (serde ignore les champs inconnus) — `features`
+//! (capacités : [`FEATURE_ADDRESSES`]…) et `ext_watermarks` (filigranes des
+//! tables apparues après le protocole d'origine). Une table ou un message
+//! nouveau n'est JAMAIS envoyé à un pair qui ne l'a pas annoncé : un ancien
+//! Nyx continue de se synchroniser normalement, sans les nouveautés.
 
 use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
@@ -35,10 +42,28 @@ pub const BATCH_RECORDS: usize = 256;
 /// Taille visée d'un lot sérialisé.
 pub const BATCH_BYTES: usize = 512 * 1024;
 
+/// Capacité « table des adresses » (schéma v4 du coffre).
+pub const FEATURE_ADDRESSES: &str = "addresses";
+
+/// Capacités annoncées par cette version.
+const FEATURES: &[&str] = &[FEATURE_ADDRESSES];
+
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "m", rename_all = "snake_case")]
 enum Msg {
-    Hello { device_id: String, profile: Profile, watermarks: BTreeMap<Table, u64> },
+    Hello {
+        device_id: String,
+        profile: Profile,
+        /// Filigranes des tables du protocole d'origine ([`Table::V3`]).
+        watermarks: BTreeMap<Table, u64>,
+        /// Capacités du pair (absent chez les anciens : aucune).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        features: Vec<String>,
+        /// Filigranes des tables plus récentes, par nom (un nom inconnu est
+        /// ignoré au lieu de rendre tout le message illisible).
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        ext_watermarks: BTreeMap<String, u64>,
+    },
     Batch { table: Table, records: Vec<Record>, upto: u64 },
     Done,
 }
@@ -178,10 +203,22 @@ fn run(engine: &SyncEngine, mut ch: Channel, peer: Device, initiator: bool) -> R
     }
     let vault = engine.vault();
     let mut wm = BTreeMap::new();
+    let mut ext = BTreeMap::new();
     for t in Table::ALL {
-        wm.insert(t, vault.sync_watermark(&peer.device_id, t)?);
+        let w = vault.sync_watermark(&peer.device_id, t)?;
+        if Table::V3.contains(&t) {
+            wm.insert(t, w);
+        } else {
+            ext.insert(t.as_str().to_string(), w);
+        }
     }
-    let hello = Msg::Hello { device_id: engine.device_id().to_string(), profile: engine.profile()?, watermarks: wm };
+    let hello = Msg::Hello {
+        device_id: engine.device_id().to_string(),
+        profile: engine.profile()?,
+        watermarks: wm,
+        features: FEATURES.iter().map(|f| f.to_string()).collect(),
+        ext_watermarks: ext,
+    };
     let theirs = if initiator {
         ch.send_json(&hello)?;
         ch.recv_json::<Msg>()?
@@ -190,7 +227,9 @@ fn run(engine: &SyncEngine, mut ch: Channel, peer: Device, initiator: bool) -> R
         ch.send_json(&hello)?;
         m
     };
-    let Msg::Hello { device_id, profile, watermarks } = theirs else { bail!(SyncError::Protocol("Hello attendu")) };
+    let Msg::Hello { device_id, profile, mut watermarks, features, ext_watermarks } = theirs else {
+        bail!(SyncError::Protocol("Hello attendu"))
+    };
     if device_id != peer.device_id {
         bail!(SyncError::Protocol("identité annoncée ≠ clé authentifiée"));
     }
@@ -204,12 +243,18 @@ fn run(engine: &SyncEngine, mut ch: Channel, peer: Device, initiator: bool) -> R
         bail!(SyncError::UnknownPeer);
     }
 
+    for (name, w) in ext_watermarks {
+        if let Some(t) = table_named(&name) {
+            watermarks.entry(t).or_insert(w);
+        }
+    }
+    let tables = shared_tables(&features);
     let (sent, received) = if initiator {
-        let s = send_changes(engine, &mut ch, &watermarks)?;
+        let s = send_changes(engine, &mut ch, &watermarks, &tables)?;
         (s, recv_changes(engine, &mut ch, &peer)?)
     } else {
         let r = recv_changes(engine, &mut ch, &peer)?;
-        (send_changes(engine, &mut ch, &watermarks)?, r)
+        (send_changes(engine, &mut ch, &watermarks, &tables)?, r)
     };
     Ok(SyncReport { peer, sent, received })
 }
@@ -236,9 +281,29 @@ fn split_batches(changes: Vec<Change>) -> Result<Vec<(Vec<Record>, u64)>> {
     Ok(out)
 }
 
-fn send_changes(engine: &SyncEngine, ch: &mut Channel, their_wm: &BTreeMap<Table, u64>) -> Result<usize> {
+/// Table désignée par son nom de protocole (`None` : inconnue ici).
+fn table_named(name: &str) -> Option<Table> {
+    Table::ALL.into_iter().find(|t| t.as_str() == name)
+}
+
+/// Tables à envoyer à un pair selon ses capacités : celles du protocole
+/// d'origine, plus chaque table récente qu'il a annoncée.
+fn shared_tables(features: &[String]) -> Vec<Table> {
+    let mut out = Table::V3.to_vec();
+    if features.iter().any(|f| f == FEATURE_ADDRESSES) {
+        out.push(Table::Addresses);
+    }
+    out
+}
+
+fn send_changes(
+    engine: &SyncEngine,
+    ch: &mut Channel,
+    their_wm: &BTreeMap<Table, u64>,
+    tables: &[Table],
+) -> Result<usize> {
     let mut sent = 0;
-    for t in Table::ALL {
+    for &t in tables {
         let mut after = their_wm.get(&t).copied().unwrap_or(0);
         loop {
             let changes = engine.vault().sync_changes(t, after, BATCH_RECORDS)?;
@@ -312,6 +377,51 @@ mod tests {
         assert_eq!(s.message(), "Synchronisé avec PC (0 reçus, 4 envoyés) · échec avec Tél : délai dépassé");
         s.reports.push(report("Pixel", 3, 0));
         assert!(s.changed());
+    }
+
+    /// Forme du `Hello` des versions d'avant les capacités.
+    #[derive(Serialize, Deserialize)]
+    #[serde(tag = "m", rename_all = "snake_case")]
+    enum LegacyMsg {
+        Hello { device_id: String, profile: Profile, watermarks: BTreeMap<Table, u64> },
+        Done,
+    }
+
+    fn profile() -> Profile {
+        Profile::new(Device { device_id: "d".into(), name: "PC".into(), public_key: [1; 32], added_at: 0, revoked: false })
+            .unwrap()
+    }
+
+    #[test]
+    fn hello_compatible_dans_les_deux_sens() {
+        let mut wm = BTreeMap::new();
+        wm.insert(Table::Passwords, 7);
+        let new = Msg::Hello {
+            device_id: "d".into(),
+            profile: profile(),
+            watermarks: wm.clone(),
+            features: vec![FEATURE_ADDRESSES.into(), "futur".into()],
+            ext_watermarks: [("addresses".to_string(), 3), ("inconnue".to_string(), 9)].into_iter().collect(),
+        };
+        let json = serde_json::to_vec(&new).unwrap();
+        // Un ancien pair lit le nouveau Hello (champs en plus ignorés).
+        let LegacyMsg::Hello { watermarks, .. } = serde_json::from_slice::<LegacyMsg>(&json).unwrap() else {
+            panic!("Hello attendu")
+        };
+        assert_eq!(watermarks, wm);
+        // Un nouveau pair lit l'ancien Hello : aucune capacité.
+        let old = serde_json::to_vec(&LegacyMsg::Hello { device_id: "d".into(), profile: profile(), watermarks: wm })
+            .unwrap();
+        let Msg::Hello { features, ext_watermarks, .. } = serde_json::from_slice::<Msg>(&old).unwrap() else {
+            panic!("Hello attendu")
+        };
+        assert!(features.is_empty() && ext_watermarks.is_empty());
+        assert_eq!(shared_tables(&features), Table::V3.to_vec(), "rien de nouveau pour un ancien pair");
+        assert_eq!(shared_tables(&[FEATURE_ADDRESSES.into()]).last(), Some(&Table::Addresses));
+        assert_eq!(table_named("addresses"), Some(Table::Addresses));
+        assert_eq!(table_named("inconnue"), None);
+        // Fin de lot : l'ancien pair comprend toujours `Done`.
+        assert!(matches!(serde_json::from_slice::<LegacyMsg>(&serde_json::to_vec(&Msg::Done).unwrap()), Ok(LegacyMsg::Done)));
     }
 
     #[test]

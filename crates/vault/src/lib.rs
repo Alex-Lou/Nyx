@@ -1,3 +1,4 @@
+pub mod addresses;
 mod bookmarks;
 mod chrome;
 mod db;
@@ -12,7 +13,10 @@ mod settings;
 pub mod sync;
 #[cfg(test)]
 mod sync_tests;
+#[cfg(test)]
+mod addresses_tests;
 
+pub use addresses::Address;
 pub use chrome::read_chrome_history;
 pub use key::{Key, Passphrase, RawKey, RAW_KEY_LEN};
 pub use history::VisitedUrl;
@@ -167,6 +171,27 @@ impl Vault {
 
     pub fn set_setting(&self, key: &str, value: &str) -> Result<()> {
         settings::set(&self.conn, &self.device, key, value)
+    }
+
+    // ── Adresses ───────────────────────────────────────────────────────────
+
+    /// Adresses actives, les plus récemment modifiées d'abord.
+    pub fn list_addresses(&self) -> Result<Vec<Address>> {
+        addresses::list(&self.conn)
+    }
+
+    pub fn address(&self, uuid: &str) -> Result<Option<Address>> {
+        addresses::get(&self.conn, uuid)
+    }
+
+    /// Ajoute (`uuid` vide) ou modifie une adresse ; rend son uuid.
+    pub fn save_address(&self, a: &Address) -> Result<String> {
+        addresses::save(&self.conn, &self.device, a)
+    }
+
+    /// Supprime (pierre tombale synchronisée) ; `false` si introuvable.
+    pub fn delete_address(&self, uuid: &str) -> Result<bool> {
+        addresses::delete(&self.conn, &self.device, uuid)
     }
 
     // ── Synchronisation (bas niveau, utilisé par `nyx-sync`) ───────────────
