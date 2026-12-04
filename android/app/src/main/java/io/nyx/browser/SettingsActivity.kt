@@ -283,6 +283,9 @@ class SettingsActivity : AppCompatActivity() {
             )
         })
 
+        // Journal de diagnostic : mode détaillé, afficher, partager, effacer.
+        NyxLogSettings.build(this, content)
+
         content.addView(NyxUi.section(this, getString(R.string.settings_sync)))
         content.addView(NyxUi.row(this).apply {
             isClickable = true

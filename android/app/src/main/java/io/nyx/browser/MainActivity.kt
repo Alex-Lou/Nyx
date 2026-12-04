@@ -153,6 +153,8 @@ class MainActivity : AppCompatActivity() {
 
         WindowCompat.setDecorFitsSystemWindows(window, false)
         setContentView(R.layout.activity_main)
+        // Fin anormale au lancement précédent : avis « Voir le rapport » (NyxCrash).
+        NyxCrash.attach(this)
 
         root = findViewById(R.id.root)
         container = findViewById(R.id.web_container)

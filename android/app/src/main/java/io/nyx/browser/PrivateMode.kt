@@ -64,12 +64,15 @@ object PrivateMode {
             WebViewCompat.setProfile(webView, PROFILE)
             // NyxGuard : les service workers de ce profil sont filtrés aussi.
             NyxGuardAndroid.watchServiceWorkers(WebViewCompat.getProfile(webView).serviceWorkerController)
+            NyxLog.i(NyxLog.PRIVE, "Onglet privé : profil WebView « $PROFILE » prêt")
             true
         } catch (e: IllegalStateException) {
             Log.w(TAG, "Profil privé refusé", e)
+            NyxLog.w(NyxLog.PRIVE, "Profil privé refusé : ${e.javaClass.simpleName}")
             false
         } catch (e: IllegalArgumentException) {
             Log.w(TAG, "Profil privé refusé", e)
+            NyxLog.w(NyxLog.PRIVE, "Profil privé refusé : ${e.javaClass.simpleName}")
             false
         }
     }

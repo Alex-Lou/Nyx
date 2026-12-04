@@ -716,12 +716,16 @@ class WebViewSetup(
             request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name)
             val dm = activity.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
             val id = dm.enqueue(request)
+            // Journal : type et extension seulement, jamais le nom du fichier.
+            val ext = name.substringAfterLast('.', "").take(8)
+            NyxLog.i(NyxLog.TELECHARGEMENTS, "Téléchargement lancé (${mimeType ?: "type inconnu"}, .$ext) depuis ${NyxLog.host(url, tab.isPrivate)}")
             // Écran « Téléchargements » : onglets normaux seulement (cf. DownloadIndex).
             if (!tab.isPrivate) DownloadIndex.record(activity, id, name, mimeType, tab.pageUrl, url)
             NyxToast.show(activity, activity.getString(R.string.download_started, name))
         } catch (e: RuntimeException) {
             // IllegalState (stockage indisponible), Security, IllegalArgument…
             Log.w(TAG, "Téléchargement refusé", e)
+            NyxLog.w(NyxLog.TELECHARGEMENTS, "Téléchargement refusé : ${e.javaClass.simpleName}")
             NyxToast.show(activity, R.string.download_failed)
         }
     }
@@ -1168,6 +1172,9 @@ class WebViewSetup(
 
         /** HTTPS d'abord : échec de connexion / délai sur la tentative https. */
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+            if (request.isForMainFrame) {
+                NyxLog.i(NyxLog.RESEAU, "Échec de navigation (code ${error.errorCode}) vers ${NyxLog.host(request.url.toString(), tab.isPrivate)}")
+            }
             if (request.isForMainFrame && error.errorCode in HTTPS_FAILURES) {
                 if (setup.onHttpsFailed(tab, view, request.url.toString())) return
             }
@@ -1177,11 +1184,15 @@ class WebViewSetup(
         /** Certificat invalide : toujours refusé ; sur une tentative https, repli proposé. */
         override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
             handler.cancel()
+            NyxLog.w(NyxLog.RESEAU, "Certificat refusé (erreur ${error.primaryError}) pour ${NyxLog.host(error.url, tab.isPrivate)}")
             setup.onHttpsFailed(tab, view, error.url.orEmpty())
         }
 
         /** Le renderer est mort : la WebView est inutilisable. */
         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+            val why = if (detail.didCrash()) "plantage" else "arrêté par Android (mémoire)"
+            val kind = if (tab.isPrivate) " (onglet privé)" else ""
+            NyxLog.e(NyxLog.WEBVIEW, "Processus de rendu disparu : $why, priorité ${detail.rendererPriorityAtExit()}$kind")
             view.post { onRendererGone() }
             return true
         }

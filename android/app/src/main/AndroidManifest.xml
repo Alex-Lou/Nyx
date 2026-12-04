@@ -209,6 +209,24 @@
             </intent-filter>
         </activity>
 
+        <!-- Journal de diagnostic (lecture, filtres, partage du .txt). -->
+        <activity
+            android:name=".NyxLogActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Nyx"
+            android:windowSoftInputMode="adjustResize" />
+        <!-- Partage du journal : fichier .txt du cache (sous-dossier
+             « journal » seulement), lecture accordée à l'appli choisie. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="io.nyx.browser.journal"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/nyx_log_paths" />
+        </provider>
+
         <!-- Code source (instantané, lecture seule). -->
         <activity
             android:name=".SourceActivity"
