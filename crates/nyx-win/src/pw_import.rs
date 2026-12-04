@@ -1,17 +1,23 @@
-//! Réglages › Importer › « Mots de passe (fichier CSV de Chrome ou Brave) »
-//! — logique pure (testée partout avec de vrais coffres SQLCipher).
+//! Réglages › Importer › « Mots de passe (fichier CSV) » — logique pure
+//! (testée partout avec de vrais coffres SQLCipher). Sert le panneau
+//! historique (`app::pw_import`) et l'étape « Mots de passe » de l'import
+//! guidé depuis un autre navigateur (`browser_import`).
 //!
-//! Chrome (comme Brave) chiffre ses mots de passe avec une clé liée à
-//! l'application : Nyx ne les lit pas directement. L'utilisateur les exporte
-//! (`chrome://password-manager/settings` › Exporter), choisit le fichier dans
-//! le sélecteur natif (`file_dialog`), puis l'import se fait par lots via
-//! `nyx_core::import::password_import` (même code qu'Android) : un lot par
-//! événement de la boucle UI, ce qui laisse la barre de progression du
-//! chrome se redessiner et le bouton Annuler agir entre deux lots.
+//! Chrome 127+ (comme Brave, Edge…) chiffre ses mots de passe avec une clé
+//! liée à l'application : Nyx ne les lit pas directement, et ne lit le
+//! magasin d'aucun autre navigateur. L'utilisateur les exporte (Chrome :
+//! `chrome://password-manager/settings` › Exporter ; Firefox :
+//! `about:logins` › ⋯ › Exporter), choisit le fichier dans le sélecteur
+//! natif (`file_dialog`) ou le dépose sur la fenêtre, puis l'import se fait
+//! par lots via `nyx_core::import::password_import` (même code qu'Android,
+//! formats reconnus à l'en-tête) : un lot par événement de la boucle UI, ce
+//! qui laisse la barre de progression se redessiner et le bouton Annuler
+//! agir entre deux lots.
 //!
 //! Le fichier (mots de passe en clair) n'est jamais copié ; son contenu
-//! est effacé après l'analyse. Le résumé propose de le supprimer
-//! (`std::fs::remove_file`, après confirmation).
+//! est effacé après l'analyse. Le résumé propose de le supprimer après
+//! confirmation : contenu écrasé (zéros, écrits sur le disque) puis fichier
+//! supprimé ([`secure_delete`]).
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -41,6 +47,8 @@ pub enum PwStage {
 pub struct PwView {
     /// Nom du fichier choisi (sans le dossier).
     pub file: String,
+    /// Format reconnu (« Firefox », « Bitwarden »…).
+    pub format: String,
     pub done: usize,
     pub total: usize,
     /// Avancement 0..=1000.
@@ -156,6 +164,7 @@ impl Job {
         let hosts = self.import.conflict_hosts();
         PwView {
             file: self.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+            format: self.import.format().label().to_string(),
             done: p.done,
             total: p.total,
             per_mille: p.per_mille(),
@@ -176,15 +185,38 @@ impl Job {
         nyx_core::import::password_import::summary_text(&self.import.progress())
     }
 
-    /// Supprime le fichier exporté (après confirmation de l'utilisateur).
+    /// Supprime le fichier exporté (après confirmation de l'utilisateur) :
+    /// écrasé puis supprimé, cf. [`secure_delete`].
     pub fn delete_file(&mut self) -> Result<(), String> {
         if self.deleted {
             return Ok(());
         }
-        std::fs::remove_file(&self.path).map_err(|e| format!("Suppression impossible : {e}"))?;
+        secure_delete(&self.path).map_err(|e| format!("Suppression impossible : {e}"))?;
         self.deleted = true;
         Ok(())
     }
+}
+
+/// Écrase le contenu du fichier par des zéros (même longueur, écrits sur
+/// le disque : `sync_all`), puis le supprime — il ne passe pas par la
+/// Corbeille. Sur un SSD ou un dossier synchronisé (OneDrive…), d'anciennes
+/// copies peuvent subsister ailleurs : l'interface le dit, c'est un
+/// effacement « au mieux ». Un lien symbolique n'est jamais suivi.
+pub fn secure_delete(path: &Path) -> std::io::Result<()> {
+    use std::io::Write;
+    let meta = std::fs::symlink_metadata(path)?;
+    if meta.is_file() {
+        let mut file = std::fs::OpenOptions::new().write(true).open(path)?;
+        let zeros = vec![0u8; 64 * 1024];
+        let mut left = meta.len();
+        while left > 0 {
+            let n = left.min(zeros.len() as u64) as usize;
+            file.write_all(&zeros[..n])?;
+            left -= n as u64;
+        }
+        file.sync_all()?;
+    }
+    std::fs::remove_file(path)
 }
 
 #[cfg(test)]
@@ -269,11 +301,36 @@ mod tests {
         let tmp = Tmp::new("bad");
         let other = tmp.0.join("bookmarks.csv");
         std::fs::write(&other, "title,link\nx,https://a\n").expect("write");
-        assert!(Job::open(other).unwrap_err().contains("Chrome ou Brave"));
+        assert!(Job::open(other).unwrap_err().contains("pas un export de mots de passe"));
         assert!(Job::open(tmp.0.join("absent.csv")).unwrap_err().starts_with("Fichier illisible"));
         let big = tmp.0.join("big.csv");
         std::fs::write(&big, vec![b'a'; MAX_CSV_BYTES + 1]).expect("write");
         assert!(Job::open(big).unwrap_err().contains("10 Mo"));
+    }
+
+    #[test]
+    fn firefox_csv_and_secure_delete() {
+        let tmp = Tmp::new("firefox");
+        let csv = tmp.0.join("logins.csv");
+        std::fs::write(
+            &csv,
+            "\"url\",\"username\",\"password\",\"httpRealm\",\"formActionOrigin\",\"guid\",\"timeCreated\",\"timeLastUsed\",\"timePasswordChanged\"\r\n\
+             \"https://www.mozilla.org\",\"alice\",\"m0z\",,\"https://www.mozilla.org\",\"{1}\",\"1\",\"1\",\"1\"\r\n",
+        )
+        .expect("write");
+        let vault = Vault::open(&tmp.0.join("v.db"), "pw").expect("vault");
+        let mut job = Job::open(csv.clone()).expect("open");
+        assert_eq!(job.view().format, "Firefox");
+        while job.step(&vault).expect("step") {}
+        assert_eq!(job.view().imported, 1);
+        // Écrasement puis suppression ; un fichier absent est une erreur claire.
+        let probe = tmp.0.join("probe.csv");
+        std::fs::write(&probe, "secret").expect("write");
+        secure_delete(&probe).expect("secure delete");
+        assert!(!probe.exists());
+        assert!(secure_delete(&probe).is_err());
+        job.delete_file().expect("delete");
+        assert!(!csv.exists());
     }
 
     #[test]

@@ -1,5 +1,5 @@
 //! Sélecteur de fichier natif (`IFileOpenDialog`, Windows Vista+) pour
-//! l'import des mots de passe exportés de Chrome ou Brave. Aucune crate en
+//! l'import des mots de passe exportés d'un autre navigateur. Aucune crate en
 //! plus : les liaisons `windows` déjà présentes (features Shell + COM).
 //!
 //! SÛRETÉ : appelé sur le thread UI (STA, COM déjà initialisé par
@@ -52,7 +52,7 @@ fn pick(hwnd: HWND) -> Option<PathBuf> {
         let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
         dialog.SetFileTypes(&filters).ok()?;
         dialog.SetFileTypeIndex(1).ok()?;
-        dialog.SetTitle(w!("Choisir le fichier exporté de Chrome ou Brave")).ok()?;
+        dialog.SetTitle(w!("Choisir le fichier de mots de passe exporté (CSV)")).ok()?;
         let options = dialog.GetOptions().ok()?;
         dialog.SetOptions(options | FOS_FILEMUSTEXIST | FOS_PATHMUSTEXIST | FOS_FORCEFILESYSTEM).ok()?;
         // Annulation : HRESULT_FROM_WIN32(ERROR_CANCELLED) → None.
