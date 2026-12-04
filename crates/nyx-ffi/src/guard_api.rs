@@ -236,6 +236,82 @@ pub fn check_navigation(url_: &str, from: &str, gesture: bool) -> &'static str {
     f.check_navigation(url_, from, gesture).as_str()
 }
 
+/// « Tab-under » : la page vient de tenter d'ouvrir une fenêtre (geste
+/// détourné) et, dans la foulée, emmène l'onglet lui-même vers un autre
+/// site — la vraie destination part en arrière-plan, la pub prend la place
+/// de la page. `anchor` = lien réellement touché (`""` sinon), `popup` =
+/// cible de la fenêtre tentée (`""` si inconnue). `true` = annuler cette
+/// navigation (sur place). À n'appeler que dans la courte fenêtre qui suit
+/// une tentative de popup (décidée par l'appelant).
+pub fn tab_under(url_: &str, from: &str, anchor: &str, popup: &str) -> bool {
+    if !matches!(url::scheme_of(url_).as_deref(), Some("http" | "https")) || internal(url_) {
+        return false;
+    }
+    if from.is_empty() || !active(from) || allowlisted(url_) || url::same_site(url_, from) {
+        return false;
+    }
+    // Le lien touché mène bien là : c'est la navigation voulue.
+    if !anchor.is_empty() && url::same_site(anchor, url_) {
+        return false;
+    }
+    // Repli d'une fenêtre refusée vers sa propre cible (paiement, connexion
+    // tierce : « la fenêtre n'a pas pu s'ouvrir, on y va dans l'onglet »),
+    // sauf si cette cible est elle-même une pub connue.
+    !(!popup.is_empty() && url::same_site(popup, url_) && !check_popup(popup, from))
+}
+
+/// Dialogues JS consécutifs tolérés par page avant de les taire.
+const MAX_DIALOGS: u32 = 3;
+
+/// Boîte de dialogue demandée par un cadre (`kind` : `alert`, `confirm`,
+/// `prompt`, `beforeunload`) ; `shown` = dialogues de ce type déjà montrés
+/// pour cette page (compteur tenu par l'appelant, remis à zéro à chaque
+/// document principal). `true` = la montrer ; `false` = la taire (alerte
+/// acquittée, confirmation / saisie annulées, départ de la page accepté).
+///
+/// • cadre d'un autre site que la page (iframe de pub) : jamais ;
+/// • « Quitter la page ? » : une seule fois par page (les pièges à
+///   répétition qui empêchent de partir sont tus) ;
+/// • alertes en boucle : au plus [`MAX_DIALOGS`] par page.
+pub fn dialog_allowed(kind: &str, frame_url: &str, top_url: &str, shown: u32) -> bool {
+    let top = if top_url.is_empty() { frame_url } else { top_url };
+    if !active(top) {
+        return true;
+    }
+    if !frame_url.is_empty() && frame_url != top && !url::same_site(frame_url, top) {
+        return false;
+    }
+    match kind {
+        "beforeunload" => shown == 0,
+        _ => shown < MAX_DIALOGS,
+    }
+}
+
+/// WebSocket ouvert par un cadre (la WebView ne présente pas ces
+/// connexions à `shouldInterceptRequest`) : `true` = le fermer.
+pub fn websocket_blocked(url_: &str, frame_url: &str, top_url: &str) -> bool {
+    if !matches!(url::scheme_of(url_).as_deref(), Some("ws" | "wss")) {
+        return false;
+    }
+    let top = if top_url.is_empty() { frame_url } else { top_url };
+    if top.is_empty() || !active(top) || internal(frame_url) {
+        return false;
+    }
+    if crate::guard().should_block(url_) {
+        return true;
+    }
+    engine().is_some_and(|f| f.check(url_, frame_url, "websocket") != Decision::Allow)
+}
+
+/// Requête émise par un service worker (`ServiceWorkerClient`, jamais vue
+/// par `shouldInterceptRequest`) : même décision qu'une sous-ressource,
+/// avec le `Referer` comme page source quand il existe.
+pub fn worker_response(url_: &str, referer: &str, accept: &str, dest: &str) -> Option<String> {
+    let resource_type = crate::resource_type_full(url_, accept, dest);
+    let source = if matches!(url::scheme_of(referer).as_deref(), Some("http" | "https")) { referer } else { "" };
+    block_response(url_, source, resource_type, source)
+}
+
 /// Adresse tapée / favori : `"malware"` ou `""`.
 pub fn check_typed(url_: &str) -> &'static str {
     if !matches!(url::scheme_of(url_).as_deref(), Some("http" | "https")) {
@@ -419,6 +495,33 @@ mod tests {
         assert_eq!(check_typed("https://evil.example/"), "malware");
         assert_eq!(check_typed("https://adserver.example/"), "");
 
+        // Tab-under : juste après une tentative de popup, l'onglet part
+        // ailleurs que vers le lien touché.
+        assert!(tab_under("https://unknown-ads.example/lp", page, "", ""));
+        assert!(tab_under("https://unknown-ads.example/lp", page, "https://stream.example/ep2", "https://stream.example/ep2"));
+        assert!(!tab_under("https://docs.example/x", page, "https://docs.example/x", ""));
+        assert!(!tab_under("https://cdn.stream.example/ep2", page, "", ""));
+        assert!(!tab_under("intent://x#Intent;end", page, "", ""));
+        // Repli d'une fenêtre refusée vers sa propre cible : permis, sauf pub.
+        assert!(!tab_under("https://pay.example/checkout", page, "", "https://www.pay.example/popup"));
+        assert!(tab_under("https://popads.example/lp", page, "", "https://popads.example/x"));
+
+        // Dialogues : cadre tiers jamais, boucles taries, « Quitter ? » une fois.
+        assert!(dialog_allowed("alert", page, page, 0));
+        assert!(dialog_allowed("confirm", "https://m.stream.example/f", page, 2));
+        assert!(!dialog_allowed("alert", page, page, 3));
+        assert!(!dialog_allowed("alert", "https://adserver.example/f", page, 0));
+        assert!(dialog_allowed("beforeunload", page, page, 0));
+        assert!(!dialog_allowed("beforeunload", page, page, 1));
+
+        // WebSocket et service worker.
+        assert!(websocket_blocked("wss://adserver.example/feed", page, page));
+        assert!(!websocket_blocked("wss://chat.stream.example/ws", page, page));
+        assert!(!websocket_blocked("https://adserver.example/", page, page));
+        assert_eq!(worker_response("https://adserver.example/a.js", page, "*/*", "script").as_deref(), Some(""));
+        assert_eq!(worker_response("https://adserver.example/a.js", "", "*/*", "script").as_deref(), Some(""));
+        assert_eq!(worker_response("https://stream.example/app.js", page, "*/*", "script"), None);
+
         let p = cosmetic_json(page, page);
         assert!(p.contains(".overlay{display:none!important}"), "{p}");
         assert!(p.contains("noWindowOpenIf()"), "{p}");
@@ -439,6 +542,10 @@ mod tests {
         assert!(popup_allowed("https://unknown-ads.example/pu", page, ""));
         assert_eq!(cosmetic_json(page, page), OFF);
         assert_eq!(check_navigation("https://evil.example/", page, true), "malware");
+        assert!(!tab_under("https://unknown-ads.example/lp", page, "", ""));
+        assert!(dialog_allowed("alert", "https://adserver.example/f", page, 9));
+        assert!(!websocket_blocked("wss://adserver.example/feed", page, page));
+        assert_eq!(worker_response("https://adserver.example/a.js", page, "*/*", "script"), None);
         set_allowlist("");
         assert!(!allowlisted(page));
 

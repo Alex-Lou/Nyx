@@ -15,6 +15,7 @@ import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.os.Message
+import android.os.SystemClock
 import android.util.Log
 import android.view.View
 import android.view.ViewGroup
@@ -23,6 +24,8 @@ import android.view.inputmethod.InputMethodManager
 import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import android.webkit.GeolocationPermissions
+import android.webkit.JsPromptResult
+import android.webkit.JsResult
 import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.URLUtil
@@ -179,6 +182,9 @@ class WebViewSetup(
      * comme popup (`$popup`, domaines publicitaires, malveillance).
      */
     private fun onCreateWindow(tab: BrowserTab, isUserGesture: Boolean, resultMsg: Message): Boolean {
+        // Toute tentative ouvre la fenêtre « tab-under » (cf. guardNavigation).
+        tab.lastPopupAt = SystemClock.uptimeMillis()
+        tab.lastPopupTarget = ""
         if (!isUserGesture) {
             NyxGuardAndroid.count(tab)
             return false
@@ -238,6 +244,7 @@ class WebViewSetup(
             NyxGuardAndroid.count(tab)
             return
         }
+        tab.lastPopupTarget = target
         if (NyxCore.loaded && !NyxCore.guardPopupAllowed(target, tab.pageUrl, anchor)) {
             NyxGuardAndroid.count(tab)
             return
@@ -281,6 +288,10 @@ class WebViewSetup(
         if (!NyxCore.loaded) return false
         val bypass = uri.host != null && uri.host == tab.guardBypassHost
         val verdict = if (bypass) "" else NyxCore.guardCheckNavigation(url, tab.pageUrl, request.hasGesture()).orEmpty()
+        if (verdict.isEmpty() && !bypass && isTabUnder(tab, url)) {
+            NyxGuardAndroid.count(tab)
+            return true
+        }
         if (verdict.isEmpty()) {
             if (!bypass) tab.guardBypassHost = null
             NyxGuardAndroid.prime(tab, url)
@@ -290,6 +301,36 @@ class WebViewSetup(
         // rien n'est chargé à sa place, l'historique ne bouge pas.
         NyxGuardAndroid.count(tab)
         if (verdict == "malware") confirmDangerous(tab, view, url)
+        return true
+    }
+
+    /**
+     * « Tab-under » : juste après une tentative de popup (geste détourné,
+     * popunder), la page emmène l'onglet vers un autre site que le lien
+     * touché — la pub prendrait la place de la page. Annulé sur place.
+     */
+    private fun isTabUnder(tab: BrowserTab, url: String): Boolean {
+        if (SystemClock.uptimeMillis() - tab.lastPopupAt > TAB_UNDER_MS) return false
+        val hit = tab.webView.hitTestResult
+        val anchor = if (hit.type == WebView.HitTestResult.SRC_ANCHOR_TYPE) hit.extra.orEmpty() else ""
+        return NyxCore.guardTabUnder(url, tab.pageUrl, anchor, tab.lastPopupTarget)
+    }
+
+    /**
+     * Dialogues JS (`alert`, `confirm`, `prompt`, « Quitter la page ? ») :
+     * NyxGuard décide (cadre d'un autre site, boucles, pièges au départ).
+     * `false` = dialogue habituel de la WebView ; sinon tu en silence
+     * (alerte acquittée, confirmation / saisie annulées, départ accepté).
+     */
+    fun onJsDialog(tab: BrowserTab, kind: String, url: String?, result: JsResult): Boolean {
+        if (!NyxCore.loaded) return false
+        val shown = if (kind == DIALOG_UNLOAD) tab.unloadDialogs else tab.dialogs
+        if (NyxCore.guardDialogAllowed(kind, url.orEmpty(), tab.pageUrl, shown.get())) {
+            shown.incrementAndGet()
+            return false
+        }
+        NyxGuardAndroid.count(tab)
+        if (kind == DIALOG_ALERT || kind == DIALOG_UNLOAD) result.confirm() else result.cancel()
         return true
     }
 
@@ -880,6 +921,23 @@ class WebViewSetup(
             resultMsg: Message,
         ): Boolean = setup.onCreateWindow(tab, isUserGesture, resultMsg)
 
+        override fun onJsAlert(view: WebView, url: String?, message: String?, result: JsResult): Boolean =
+            setup.onJsDialog(tab, DIALOG_ALERT, url, result)
+
+        override fun onJsConfirm(view: WebView, url: String?, message: String?, result: JsResult): Boolean =
+            setup.onJsDialog(tab, DIALOG_CONFIRM, url, result)
+
+        override fun onJsPrompt(
+            view: WebView,
+            url: String?,
+            message: String?,
+            defaultValue: String?,
+            result: JsPromptResult,
+        ): Boolean = setup.onJsDialog(tab, DIALOG_PROMPT, url, result)
+
+        override fun onJsBeforeUnload(view: WebView, url: String?, message: String?, result: JsResult): Boolean =
+            setup.onJsDialog(tab, DIALOG_UNLOAD, url, result)
+
         override fun onShowCustomView(view: View, callback: WebChromeClient.CustomViewCallback) {
             setup.enterFullscreen(tab, view, callback)
         }
@@ -926,6 +984,14 @@ class WebViewSetup(
 
         /** Délai maximal pour lire l'URL d'une nouvelle fenêtre. */
         private const val POPUP_RESOLVE_MS = 4000L
+
+        /** Fenêtre « tab-under » après une tentative de popup. */
+        private const val TAB_UNDER_MS = 1500L
+
+        private const val DIALOG_ALERT = "alert"
+        private const val DIALOG_CONFIRM = "confirm"
+        private const val DIALOG_PROMPT = "prompt"
+        private const val DIALOG_UNLOAD = "beforeunload"
         private const val EXTRA_FALLBACK = "browser_fallback_url"
 
         fun blockedResponse(): WebResourceResponse =

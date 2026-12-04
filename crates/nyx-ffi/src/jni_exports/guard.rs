@@ -6,7 +6,7 @@
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use jni::objects::{JBooleanArray, JClass, JObjectArray, JString};
-use jni::sys::{jboolean, jstring, JNI_FALSE, JNI_TRUE};
+use jni::sys::{jboolean, jint, jstring, JNI_FALSE, JNI_TRUE};
 use jni::JNIEnv;
 
 use super::{new_string, read_byte_arrays, read_string, to_jboolean};
@@ -122,6 +122,84 @@ pub extern "system" fn Java_io_nyx_browser_NyxCore_blockResponse<'l>(
         Some(d) => new_string(&mut env, &d),
         None => std::ptr::null_mut(),
     }
+}
+
+/// `NyxCore.guardWorkerResponse(url, referer, accept, secFetchDest): String?` —
+/// requête d'un service worker ; même convention que `blockResponse`.
+#[no_mangle]
+pub extern "system" fn Java_io_nyx_browser_NyxCore_guardWorkerResponse<'l>(
+    mut env: JNIEnv<'l>,
+    _c: JClass<'l>,
+    url: JString<'l>,
+    referer: JString<'l>,
+    accept: JString<'l>,
+    dest: JString<'l>,
+) -> jstring {
+    let decision = guarded(None, || {
+        let url = read_string(&mut env, &url);
+        let referer = read_string(&mut env, &referer);
+        let accept = read_string(&mut env, &accept);
+        let dest = read_string(&mut env, &dest);
+        guard_api::worker_response(&url, &referer, &accept, &dest)
+    });
+    match decision {
+        Some(d) => new_string(&mut env, &d),
+        None => std::ptr::null_mut(),
+    }
+}
+
+/// `NyxCore.guardTabUnder(url, from, anchor, popup): Boolean` — `true` = annuler.
+#[no_mangle]
+pub extern "system" fn Java_io_nyx_browser_NyxCore_guardTabUnder<'l>(
+    mut env: JNIEnv<'l>,
+    _c: JClass<'l>,
+    url: JString<'l>,
+    from: JString<'l>,
+    anchor: JString<'l>,
+    popup: JString<'l>,
+) -> jboolean {
+    guarded(JNI_FALSE, || {
+        let url = read_string(&mut env, &url);
+        let from = read_string(&mut env, &from);
+        let anchor = read_string(&mut env, &anchor);
+        let popup = read_string(&mut env, &popup);
+        to_jboolean(guard_api::tab_under(&url, &from, &anchor, &popup))
+    })
+}
+
+/// `NyxCore.guardDialogAllowed(kind, frameUrl, topUrl, shown): Boolean`.
+#[no_mangle]
+pub extern "system" fn Java_io_nyx_browser_NyxCore_guardDialogAllowed<'l>(
+    mut env: JNIEnv<'l>,
+    _c: JClass<'l>,
+    kind: JString<'l>,
+    frame_url: JString<'l>,
+    top_url: JString<'l>,
+    shown: jint,
+) -> jboolean {
+    guarded(JNI_TRUE, || {
+        let kind = read_string(&mut env, &kind);
+        let frame = read_string(&mut env, &frame_url);
+        let top = read_string(&mut env, &top_url);
+        to_jboolean(guard_api::dialog_allowed(&kind, &frame, &top, u32::try_from(shown).unwrap_or(0)))
+    })
+}
+
+/// `NyxCore.guardWebSocketBlocked(url, frameUrl, topUrl): Boolean` — `true` = fermer.
+#[no_mangle]
+pub extern "system" fn Java_io_nyx_browser_NyxCore_guardWebSocketBlocked<'l>(
+    mut env: JNIEnv<'l>,
+    _c: JClass<'l>,
+    url: JString<'l>,
+    frame_url: JString<'l>,
+    top_url: JString<'l>,
+) -> jboolean {
+    guarded(JNI_FALSE, || {
+        let url = read_string(&mut env, &url);
+        let frame = read_string(&mut env, &frame_url);
+        let top = read_string(&mut env, &top_url);
+        to_jboolean(guard_api::websocket_blocked(&url, &frame, &top))
+    })
 }
 
 /// `NyxCore.resourceTypeFull(url, accept, secFetchDest): String`

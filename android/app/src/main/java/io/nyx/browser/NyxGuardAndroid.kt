@@ -6,8 +6,12 @@ import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Base64
 import android.util.Log
+import android.webkit.ServiceWorkerClient
+import android.webkit.ServiceWorkerController
+import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import androidx.webkit.JavaScriptReplyProxy
@@ -58,7 +62,9 @@ object NyxGuardAndroid {
     const val INTERSTITIAL_PATH = "/nyxguard/blocked.html"
     const val PROCEED_PATH = "/nyxguard/proceed"
 
-    private const val WEEK_MS = 7L * 24 * 3600 * 1000
+    private const val KEY_MISSING_TRY = "missing_try_at"
+    private const val DAY_MS = 24L * 3600 * 1000
+    private const val WEEK_MS = 7 * DAY_MS
     private const val MAX_LIST_BYTES = 6 * 1024 * 1024
     private const val MAX_TOTAL_BYTES = 12 * 1024 * 1024
     private const val MAX_INCLUDES = 24
@@ -92,6 +98,10 @@ object NyxGuardAndroid {
             ),
             malware = true,
         ),
+        // AdGuard, variante « syntaxe uBlock Origin » (moteur compatible) :
+        // régies mobiles, et popups / popunders / pages de redirection.
+        ListDef("adguard-mobile", listOf("https://filters.adtidy.org/extension/ublock/filters/11.txt")),
+        ListDef("adguard-popups", listOf("https://filters.adtidy.org/extension/ublock/filters/19.txt")),
         ListDef(
             "fanboy-annoyance",
             listOf("https://secure.fanboy.co.nz/fanboy-annoyance.txt", "https://easylist.to/easylist/fanboy-annoyance.txt"),
@@ -225,12 +235,19 @@ object NyxGuardAndroid {
 
     private fun updateDue(): Boolean {
         val last = lastUpdate()
-        if (System.currentTimeMillis() - last < WEEK_MS) return false
+        val now = System.currentTimeMillis()
+        // Liste ajoutée au catalogue (mise à jour de Nyx) : récupérée sans
+        // attendre la semaine, au plus un essai par jour.
+        val missing = activeLists().any { !File(listDir(), it.id + ".txt").exists() } &&
+            now - prefs().getLong(KEY_MISSING_TRY, 0) >= DAY_MS
+        if (now - last < WEEK_MS && !missing) return false
         val cm = app.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
         val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
         if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) return false
         // Jamais téléchargées : tout réseau ; ensuite, réseau non facturé.
-        return last == 0L || caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+        val due = last == 0L || caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+        if (due && missing) prefs().edit().putLong(KEY_MISSING_TRY, now).apply()
+        return due
     }
 
     /** « Mettre à jour les listes » (ou changement de niveau). */
@@ -386,6 +403,8 @@ object NyxGuardAndroid {
     /** Nouveau document principal : compteur de page remis à zéro. */
     fun resetPage(tab: BrowserTab) {
         tab.blocked.set(0)
+        tab.dialogs.set(0)
+        tab.unloadDialogs.set(0)
     }
 
     fun flush() {
@@ -430,24 +449,46 @@ object NyxGuardAndroid {
      * d'addJavascriptInterface). La réponse vise l'origine RÉELLE du cadre.
      */
     fun attach(webView: WebView, tab: BrowserTab) {
-        if (!NyxCore.loaded || !messages || !docStart) return
+        if (!NyxCore.loaded) return
+        watchServiceWorkers()
+        if (!messages || !docStart) return
         val js = contentJs ?: return
         val listener = WebViewCompat.WebMessageListener { _, message, sourceOrigin, isMainFrame, proxy ->
             val data = message.data ?: return@WebMessageListener
             if (data.length > MAX_MESSAGE) return@WebMessageListener
             val origin = sourceOrigin.toString()
             if (!origin.startsWith("https://") && !origin.startsWith("http://")) return@WebMessageListener
-            val type = try {
-                JSONObject(data).optString("t")
+            val msg = try {
+                JSONObject(data)
             } catch (e: JSONException) {
                 return@WebMessageListener
             }
+            val type = msg.optString("t")
             val frameUrl = "$origin/"
             // Cadre principal : sa propre origine (pageUrl n'est peut-être pas
             // encore mise à jour au début du document).
             val top = if (isMainFrame) frameUrl else tab.pageUrl
             when (type) {
-                "pop", "sticky" -> count(tab)
+                // Fenêtre / clic synthétique refusés dans la page : compte ;
+                // pendant un geste, ouvre aussi la fenêtre « tab-under »
+                // (cf. WebViewSetup.guardNavigation).
+                "pop", "click" -> {
+                    count(tab)
+                    if (type == "click" || msg.optBoolean("g")) tab.lastPopupAt = SystemClock.uptimeMillis()
+                }
+                "sticky", "catcher", "hist", "clip", "fs" -> count(tab)
+                "ws" -> {
+                    val url = msg.optString("u")
+                    val id = msg.optInt("id")
+                    if (url.isEmpty() || url.length > 4096) return@WebMessageListener
+                    pages.execute {
+                        if (NyxCore.guardWebSocketBlocked(url, frameUrl, top)) {
+                            count(tab)
+                            val out = JSONObject().put("t", "ws").put("id", id).toString()
+                            main.post { answer(proxy, out) }
+                        }
+                    }
+                }
                 "init" -> pages.execute {
                     val json = NyxCore.guardCosmetic(frameUrl, top).orEmpty()
                     if (json.isNotEmpty()) main.post { answer(proxy, json) }
@@ -466,6 +507,41 @@ object NyxGuardAndroid {
             WebViewCompat.addDocumentStartJavaScript(webView, js, setOf("*"))
         } catch (e: IllegalArgumentException) {
             Log.e(TAG, "Script de page NyxGuard indisponible", e)
+        }
+    }
+
+    private var workersWatched = false
+
+    /**
+     * Requêtes émises par les service workers des sites : la WebView ne les
+     * présente PAS à `shouldInterceptRequest` (une régie servie par un
+     * worker, ou un site dont le worker relaie tout, échapperait au
+     * filtrage). Un seul client pour toute l'app ; thread réseau. Le
+     * `Referer` tient lieu de page source (tiers / « Autoriser ce site »).
+     */
+    private fun watchServiceWorkers() {
+        if (workersWatched) return
+        workersWatched = true
+        try {
+            ServiceWorkerController.getInstance().setServiceWorkerClient(object : ServiceWorkerClient() {
+                override fun shouldInterceptRequest(request: WebResourceRequest): WebResourceResponse? {
+                    val uri = request.url
+                    val scheme = uri.scheme?.lowercase()
+                    if (scheme != "http" && scheme != "https") return null
+                    val h = request.requestHeaders
+                    val decision = NyxCore.guardWorkerResponse(
+                        uri.toString(),
+                        h["Referer"] ?: h["referer"] ?: "",
+                        h["Accept"] ?: h["accept"] ?: "",
+                        h["Sec-Fetch-Dest"] ?: h["sec-fetch-dest"] ?: "",
+                    ) ?: return null
+                    total.incrementAndGet()
+                    if (decision.isEmpty()) return WebViewSetup.blockedResponse()
+                    return redirectResponse(decision) ?: WebViewSetup.blockedResponse()
+                }
+            })
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Service workers non filtrés", e)
         }
     }
 

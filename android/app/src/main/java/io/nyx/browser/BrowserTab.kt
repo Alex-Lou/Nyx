@@ -31,6 +31,24 @@ class BrowserTab(val webView: WebView) {
     /** NyxGuard : éléments bloqués sur la page courante (threads réseau). */
     val blocked = AtomicInteger()
 
+    /**
+     * NyxGuard : dialogues JS montrés sur la page courante (alertes /
+     * confirmations / saisies, et « Quitter la page ? »), remis à zéro à
+     * chaque document principal — les boucles de dialogues sont taries.
+     */
+    val dialogs = AtomicInteger()
+    val unloadDialogs = AtomicInteger()
+
+    /**
+     * NyxGuard : dernière tentative d'ouverture de fenêtre (horloge
+     * `SystemClock.uptimeMillis`, thread UI). Une navigation vers un autre
+     * site juste après = « tab-under » probable.
+     */
+    var lastPopupAt: Long = 0L
+
+    /** Cible de cette fenêtre, une fois lue (`""` tant qu'elle est inconnue). */
+    var lastPopupTarget: String = ""
+
     /** NyxGuard : hôte accepté via « Continuer quand même » (thread UI). */
     var guardBypassHost: String? = null
 
