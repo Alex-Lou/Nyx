@@ -14,7 +14,7 @@ use std::borrow::Cow;
 use std::sync::LazyLock;
 
 use nyx_core::security::Page;
-use nyx_core::theme;
+use nyx_core::{newtab_assets, theme};
 
 use crate::console::Filter;
 use crate::tabs::TabId;
@@ -87,6 +87,11 @@ pub enum Route {
 pub fn internal_route(host: &str, path: &str, query: &str) -> Route {
     if host != "localhost" {
         return Route::Static(Asset::not_found());
+    }
+    // Scripts des fonds animés de la page Nouvel onglet : liste blanche
+    // exacte (nyx_core::newtab_assets), jamais un chemin construit.
+    if let Some(js) = newtab_assets::script(path) {
+        return Route::Static(Asset::ok(newtab_assets::MIME, js));
     }
     let tab = nav::tab_param(query);
     let route = match (path.trim_end_matches('/').trim_start_matches('/'), tab) {
@@ -175,6 +180,21 @@ mod tests {
         assert_eq!(body(internal_route("evil.com", "/newtab", "")).status, 404);
         assert_eq!(body(internal_route("localhost", "/../../etc/passwd", "")).status, 404);
         assert_eq!(body(internal_route("localhost", "/history/clear", "")).status, 404, "action ≠ page");
+    }
+
+    #[test]
+    fn newtab_scripts_whitelist() {
+        for (name, src) in newtab_assets::SCRIPTS {
+            let a = body(internal_route("localhost", &format!("/newtab/{name}"), ""));
+            assert_eq!((a.status, a.mime), (200, "text/javascript; charset=utf-8"), "{name}");
+            assert_eq!(a.body, *src);
+        }
+        let page = body(internal_route("localhost", "/newtab", ""));
+        assert!(page.body.contains("<script defer src=\"/newtab/core.js\">"));
+        for bad in ["/newtab/../newtab", "/newtab/evil.js", "/newtab/core.js/", "/newtab/newtab/core.js", "/core.js", "/newtab/CORE.js"] {
+            assert_eq!(body(internal_route("localhost", bad, "")).status, 404, "{bad}");
+        }
+        assert_eq!(body(internal_route("evil.com", "/newtab/core.js", "")).status, 404);
     }
 
     #[test]

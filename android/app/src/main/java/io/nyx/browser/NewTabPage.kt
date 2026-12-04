@@ -16,8 +16,12 @@ import java.io.IOException
  * la palette Nyx substituée au placeholder `{{TOKENS}}` (même rendu que le
  * desktop, via `nyx_core::theme`).
  *
- * Seul `newtab.html` est exposé : toute autre ressource de ce domaine
- * répond 404, pour qu'un site distant ne puisse pas sonder les assets.
+ * Seuls `newtab.html` et les scripts de ses fonds animés
+ * (`newtab/<nom>.js`, liste blanche [NEWTAB_SCRIPTS], identique à
+ * `nyx_core::newtab_assets` — vérifié par un test Rust) sont exposés : toute
+ * autre ressource de ce domaine répond 404, pour qu'un site distant ne
+ * puisse pas sonder les assets. Le nom demandé n'est jamais utilisé pour
+ * construire un chemin : seul un nom de la liste est ouvert.
  *
  * « Suivre WuOS » : jetons rendus depuis la palette WuOS
  * (`NyxCore.renderPageWu`, même correspondance que le desktop) ; le rendu
@@ -31,6 +35,14 @@ object NewTabPage {
     const val URL = "https://$HOST/newtab.html"
 
     const val FONT_TEXT = "/wuos/font-text"
+
+    /** Scripts servis sous `newtab/` (ordre sans importance ; cf. newtab.html). */
+    private val NEWTAB_SCRIPTS = setOf(
+        "core.js", "gl-util.js", "stage3d.js", "theme-fluid.js", "theme-aurora.js", "theme-loom.js",
+        "theme-rose.js", "theme-vortex.js", "theme-flux.js", "theme-sphere.js", "theme-tess.js",
+        "theme-geode.js", "theme-topo.js", "theme-meduses.js", "theme-solaire.js", "picker.js",
+    )
+    private const val SCRIPT_DIR = "newtab/"
     const val FONT_DIGITS = "/wuos/font-digits"
 
     /** Rendu + état WuOS (ou `Unit` : thème Nyx) qui l'a produit. */
@@ -53,7 +65,7 @@ object NewTabPage {
                     "newtab.html" -> htmlResponse(appContext)
                     FONT_TEXT.removePrefix("/") -> fontResponse(NyxTheme.wuState(appContext)?.textFont)
                     FONT_DIGITS.removePrefix("/") -> fontResponse(NyxTheme.wuState(appContext)?.digitsFont)
-                    else -> null
+                    else -> scriptResponse(appContext, path)
                 }
             })
             .build()
@@ -72,6 +84,17 @@ object NewTabPage {
         if (font == null) return null
         return try {
             WebResourceResponse(font.mime, null, FileInputStream(font.file))
+        } catch (e: IOException) {
+            null
+        }
+    }
+
+    /** Script de la liste blanche (null → 404). */
+    private fun scriptResponse(context: Context, path: String): WebResourceResponse? {
+        if (!path.startsWith(SCRIPT_DIR)) return null
+        val name = NEWTAB_SCRIPTS.firstOrNull { it == path.substring(SCRIPT_DIR.length) } ?: return null
+        return try {
+            WebResourceResponse("text/javascript", "utf-8", context.assets.open(SCRIPT_DIR + name))
         } catch (e: IOException) {
             null
         }
