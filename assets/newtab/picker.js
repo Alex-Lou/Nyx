@@ -18,7 +18,7 @@
     const NT = window.NyxNT;
     const $ = id => document.getElementById(id);
     let bubble, panel, grid, scrim, curEl, okBtn, cancelBtn;
-    let saved = 'nebula', open = false, painted = false, built = false;
+    let saved = NT.defaultTheme || 'nebula', open = false, painted = false, built = false;
 
     function tiles() { return Array.from(grid.querySelectorAll('.picker-tile')); }
 
@@ -86,7 +86,7 @@
             bubble.focus();
         }
     }
-    function validate() { saved = NT.current() || 'nebula'; NT.save(saved); sync(saved); setOpen(false); }
+    function validate() { saved = NT.current() || NT.defaultTheme || 'nebula'; NT.save(saved); sync(saved); setOpen(false); }
     function cancel() { if (NT.current() !== saved) NT.use(saved); setOpen(false); }
 
     // Éléments atteignables au clavier dans le panneau (Valider / Annuler
@@ -102,7 +102,7 @@
         curEl = $('picker-cur'); okBtn = $('picker-ok'); cancelBtn = $('picker-cancel');
         if (!bubble || !panel || !grid) return;
         const s = NT.saved();
-        saved = s && NT.themes().some(t => t.id === s) ? s : 'nebula';
+        saved = s && NT.themes().some(t => t.id === s) ? s : (NT.defaultTheme || 'nebula');
         if (NT.current() && NT.current() !== saved) saved = NT.current();
 
         bubble.addEventListener('click', () => { if (open) cancel(); else setOpen(true); });
