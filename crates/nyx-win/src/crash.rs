@@ -17,6 +17,80 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+// ── Balises de traçage ────────────────────────────────────────────────
+// Les dernières actions de Nyx (évènements traités, appels et rappels du
+// moteur web), gardées en mémoire et écrites dans le rapport au moment
+// d'un plantage : elles désignent ce qui a déclenché l'arrêt. Jamais
+// d'adresse ni de texte saisi : seulement des noms d'étapes.
+
+use std::sync::Mutex;
+
+const CRUMBS: usize = 64;
+static TRAIL: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Note une étape (tronquée, sans texte entre guillemets).
+pub fn crumb(step: &str) {
+    let clean = scrub(step);
+    if let Ok(mut t) = TRAIL.try_lock() {
+        if t.len() >= CRUMBS {
+            t.remove(0);
+        }
+        t.push(clean);
+    }
+}
+
+/// Note l'étape décrite par `Debug` sans jamais formater plus de 120
+/// caractères (un évènement peut porter de gros tampons).
+pub fn crumb_debug(value: &dyn std::fmt::Debug) {
+    struct Capped(String);
+    impl std::fmt::Write for Capped {
+        fn write_str(&mut self, s: &str) -> std::fmt::Result {
+            let room = 120usize.saturating_sub(self.0.len());
+            if room == 0 {
+                return Err(std::fmt::Error);
+            }
+            let cut = s.char_indices().map(|(i, _)| i).take_while(|&i| i < room).last().map_or(0, |i| i + 1);
+            self.0.push_str(&s[..cut.min(s.len())]);
+            if s.len() > room { Err(std::fmt::Error) } else { Ok(()) }
+        }
+    }
+    let mut out = Capped(String::new());
+    let _ = std::fmt::write(&mut out, format_args!("{value:?}"));
+    crumb(&out.0);
+}
+
+/// Retire tout texte entre guillemets (adresses, titres…) et borne la taille.
+pub fn scrub(step: &str) -> String {
+    let mut out = String::with_capacity(step.len().min(80));
+    let mut quoted = false;
+    for c in step.chars() {
+        if c == '"' {
+            quoted = !quoted;
+            if quoted {
+                out.push('…');
+            }
+            continue;
+        }
+        if !quoted {
+            out.push(c);
+        }
+        if out.len() >= 80 {
+            break;
+        }
+    }
+    out
+}
+
+/// Dernières étapes, de la plus ancienne à la plus récente (sans attendre :
+/// appelé depuis un gestionnaire de plantage).
+pub fn trail() -> String {
+    match TRAIL.try_lock() {
+        Ok(t) if !t.is_empty() => format!("dernières étapes :\n  {}\n", t.join("\n  ")),
+        Ok(_) => String::new(),
+        Err(_) => "dernières étapes : (indisponibles)\n".into(),
+    }
+}
+
 /// Taille maximale du journal (au-delà, il est recommencé).
 pub const MAX_LOG: u64 = 256 * 1024;
 
@@ -32,6 +106,7 @@ pub fn panic_report(version: &str, when_unix: u64, thread: &str, message: &str, 
     out.push_str("=== Nyx a planté (panique) ===\n");
     out.push_str(&format!("version : {version}\nhorodatage (unix) : {when_unix}\nfil : {thread}\n"));
     out.push_str(&format!("message : {}\nemplacement : {location}\n", sanitize(message)));
+    out.push_str(&trail());
     out.push_str("pile :\n");
     out.push_str(backtrace);
     out.push_str("\n\n");
@@ -41,8 +116,9 @@ pub fn panic_report(version: &str, when_unix: u64, thread: &str, message: &str, 
 /// Rapport d'une exception native non gérée.
 pub fn native_report(version: &str, when_unix: u64, code: u32, address: usize) -> String {
     format!(
-        "=== Nyx a planté (exception native) ===\nversion : {version}\nhorodatage (unix) : {when_unix}\ncode : 0x{code:08X} ({})\nadresse : 0x{address:X}\n\n",
-        code_name(code)
+        "=== Nyx a planté (exception native) ===\nversion : {version}\nhorodatage (unix) : {when_unix}\ncode : 0x{code:08X} ({})\nadresse : 0x{address:X}\n{}\n",
+        code_name(code),
+        trail()
     )
 }
 
@@ -93,12 +169,21 @@ pub fn take_unread(path: &Path) -> Option<String> {
     let _ = fs::rename(path, path.with_extension("log.lu"));
     let last = text.rfind("=== Nyx a planté").map_or(text.as_str(), |i| &text[i..]);
     let last = last.trim();
-    (!last.is_empty()).then(|| last.chars().take(1800).collect())
+    (!last.is_empty()).then(|| last.chars().take(3500).collect())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn crumbs_hide_quoted_text() {
+        assert_eq!(scrub(r#"Load { tab: 3, url: "https://bank.example/" }"#), "Load { tab: 3, url: … }");
+        crumb("Navigation");
+        crumb_debug(&vec![7u8; 100_000]);
+        assert!(trail().lines().last().unwrap().len() < 130);
+        assert!(trail().contains("Navigation"));
+    }
 
     #[test]
     fn path_under_localappdata() {

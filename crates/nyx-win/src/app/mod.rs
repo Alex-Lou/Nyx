@@ -267,6 +267,7 @@ pub fn run() -> Result<(), String> {
                 }
             }
             Event::UserEvent(ev) => {
+                crate::crash::crumb_debug(&ev);
                 let keep = app.as_mut().is_none_or(|a| a.handle(ev));
                 if !keep {
                     let restart = app.as_ref().is_some_and(|a| a.restart);

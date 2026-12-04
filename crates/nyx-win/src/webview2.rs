@@ -313,6 +313,7 @@ fn wire_frame(frame: ICoreWebView2Frame, ctx: &Rc<FrameCtx>) -> windows::core::R
             let c = ctx.clone();
             frame2.add_WebMessageReceived(
                 &FrameWebMessageReceivedEventHandler::create(Box::new(move |sender, args| {
+                    crate::crash::crumb("wv:FrameWebMessageReceivedEventHandler");
                     let (Some(sender), Some(args)) = (sender, args) else { return Ok(()) };
                     let Some((source, raw)) = message_of(&args) else { return Ok(()) };
                     let page = c.shared.current.borrow().clone();
@@ -333,6 +334,7 @@ fn wire_frame(frame: ICoreWebView2Frame, ctx: &Rc<FrameCtx>) -> windows::core::R
                 let c = ctx.clone();
                 frame7.add_FrameCreated(
                     &FrameChildFrameCreatedEventHandler::create(Box::new(move |_, args| {
+                        crate::crash::crumb("wv:FrameChildFrameCreatedEventHandler");
                         if let Some(args) = args {
                             let _ = wire_frame(args.Frame()?, &c);
                         }
@@ -349,6 +351,7 @@ fn wire_frame(frame: ICoreWebView2Frame, ctx: &Rc<FrameCtx>) -> windows::core::R
             let c = ctx.clone();
             frame.add_Destroyed(
                 &FrameDestroyedEventHandler::create(Box::new(move |sender, _| {
+                    crate::crash::crumb("wv:FrameDestroyedEventHandler");
                     if let Some(key) = sender.as_ref().and_then(identity) {
                         c.forget(key);
                     }
@@ -381,6 +384,7 @@ fn prime(core: &ICoreWebView2, shared: &Rc<TabShared>, target: &str) {
 /// Anti-empreinte (`guard_api::fp_script`, sites autorisés à jour) en début
 /// de document, tous les cadres ; remplace le précédent.
 pub fn set_fp_script(view: &WebView, shared: &Rc<TabShared>) {
+    crate::crash::crumb("wv:set_fp_script");
     let js = nyx_core::guard_api::fp_script();
     replace_script(&view.webview(), shared, |s| &s.fp, Some(js));
 }
@@ -388,6 +392,7 @@ pub fn set_fp_script(view: &WebView, shared: &Rc<TabShared>) {
 /// Sites assombris (`darken::script_for`) : script de début de document
 /// pour `target`, remplaçant le précédent (retiré si sans objet).
 pub fn set_dark_script(view: &WebView, shared: &Rc<TabShared>, target: &str) {
+    crate::crash::crumb("wv:set_dark_script");
     replace_script(&view.webview(), shared, |s| &s.dark, crate::darken::script_for(target));
 }
 
@@ -412,6 +417,7 @@ fn replace_script(
         let Some(js) = js else { return };
         let (state, owner, mine) = (shared.clone(), core.clone(), js.clone());
         let handler = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(move |result, id| {
+            crate::crash::crumb("wv:AddScriptToExecuteOnDocumentCreatedCompletedHandler");
             if result.is_err() {
                 return Ok(());
             }
@@ -463,6 +469,7 @@ pub fn install_content_hooks(
     proxy: EventLoopProxy<UserEvent>,
     hooks: &mut Hooks,
 ) -> windows::core::Result<()> {
+    crate::crash::crumb("wv:install_content_hooks");
     let core = view.webview();
     let env = view.environment();
     set_strict_tracking_prevention(&core);
@@ -496,6 +503,7 @@ pub fn install_content_hooks(
         let blocker = shared.clone();
         core.add_WebResourceRequested(
             &WebResourceRequestedEventHandler::create(Box::new(move |_, args| {
+                crate::crash::crumb("wv:WebResourceRequestedEventHandler");
                 let Some(args) = args else { return Ok(()) };
                 let mut uri = PWSTR::null();
                 args.Request()?.Uri(&mut uri)?;
@@ -529,6 +537,7 @@ pub fn install_content_hooks(
         let dl_shared = shared.clone();
         core4.add_DownloadStarting(
             &DownloadStartingEventHandler::create(Box::new(move |_, args| {
+                crate::crash::crumb("wv:DownloadStartingEventHandler");
                 let Some(args) = args else { return Ok(()) };
                 let op = args.DownloadOperation()?;
                 let (mut uri, mut mime, mut path) = (PWSTR::null(), PWSTR::null(), PWSTR::null());
@@ -578,6 +587,7 @@ pub fn install_content_hooks(
         let history_proxy = proxy.clone();
         core.add_HistoryChanged(
             &HistoryChangedEventHandler::create(Box::new(move |_, _| {
+                crate::crash::crumb("wv:HistoryChangedEventHandler");
                 let _ = history_proxy.send_event(UserEvent::History { tab });
                 Ok(())
             })),
@@ -587,6 +597,7 @@ pub fn install_content_hooks(
         let source_proxy = proxy.clone();
         core.add_SourceChanged(
             &SourceChangedEventHandler::create(Box::new(move |_, _| {
+                crate::crash::crumb("wv:SourceChangedEventHandler");
                 let _ = source_proxy.send_event(UserEvent::History { tab });
                 Ok(())
             })),
@@ -602,6 +613,7 @@ pub fn install_content_hooks(
         let nav_proxy = proxy.clone();
         core.add_NavigationStarting(
             &NavigationStartingEventHandler::create(Box::new(move |sender, args| {
+                crate::crash::crumb("wv:NavigationStartingEventHandler");
                 let Some(args) = args else { return Ok(()) };
                 let mut cancel = BOOL::default();
                 args.Cancel(&mut cancel)?;
@@ -656,6 +668,7 @@ pub fn install_content_hooks(
         let done_proxy = proxy.clone();
         core.add_NavigationCompleted(
             &NavigationCompletedEventHandler::create(Box::new(move |_, args| {
+                crate::crash::crumb("wv:NavigationCompletedEventHandler");
                 let Some(args) = args else { return Ok(()) };
                 let (mut ok, mut id) = (BOOL::default(), 0u64);
                 args.IsSuccess(&mut ok)?;
@@ -683,6 +696,7 @@ pub fn install_content_hooks(
         let popup_proxy = proxy.clone();
         core.add_NewWindowRequested(
             &NewWindowRequestedEventHandler::create(Box::new(move |_, args| {
+                crate::crash::crumb("wv:NewWindowRequestedEventHandler");
                 let Some(args) = args else { return Ok(()) };
                 let mut uri = PWSTR::null();
                 args.Uri(&mut uri)?;
@@ -707,6 +721,7 @@ pub fn install_content_hooks(
         let msg_secrets = secrets.clone();
         core.add_WebMessageReceived(
             &WebMessageReceivedEventHandler::create(Box::new(move |sender, args| {
+                crate::crash::crumb("wv:WebMessageReceivedEventHandler");
                 let (Some(sender), Some(args)) = (sender, args) else { return Ok(()) };
                 let Some((source, raw)) = message_of(&args) else { return Ok(()) };
                 let page = msg_shared.current.borrow().clone();
@@ -730,6 +745,7 @@ pub fn install_content_hooks(
         hooks.frames = Some(ctx.clone());
         core4.add_FrameCreated(
             &FrameCreatedEventHandler::create(Box::new(move |_, args| {
+                crate::crash::crumb("wv:FrameCreatedEventHandler");
                 if let Some(args) = args {
                     let _ = wire_frame(args.Frame()?, &ctx);
                 }
@@ -749,6 +765,7 @@ pub fn install_content_hooks(
             let dlg_proxy = proxy.clone();
             core.add_ScriptDialogOpening(
                 &ScriptDialogOpeningEventHandler::create(Box::new(move |_, args| {
+                    crate::crash::crumb("wv:ScriptDialogOpeningEventHandler");
                     let Some(args) = args else { return Ok(()) };
                     let mut raw_kind = COREWEBVIEW2_SCRIPT_DIALOG_KIND::default();
                     args.Kind(&mut raw_kind)?;
@@ -790,6 +807,7 @@ fn install_favicon_hook(view: &WebView, tab: TabId, proxy: EventLoopProxy<UserEv
     let Ok(core15) = view.webview().cast::<ICoreWebView2_15>() else { return };
     let mut token = 0i64;
     let handler = FaviconChangedEventHandler::create(Box::new(move |_, _| {
+        crate::crash::crumb("wv:FaviconChangedEventHandler");
         let event = crate::app::contenu::Event::FaviconChanged { tab };
         let _ = proxy.send_event(UserEvent::Contenu(event));
         Ok(())
@@ -809,8 +827,10 @@ fn install_favicon_hook(view: &WebView, tab: TabId, proxy: EventLoopProxy<UserEv
 /// n'a pas d'icône ou si elle est trop lourde. L'icône est celle que
 /// WebView2 a déjà chargée pour la page : aucune requête vers un tiers.
 pub fn favicon_png(view: &WebView, max: usize, done: impl FnOnce(Vec<u8>) + 'static) {
+    crate::crash::crumb("wv:favicon_png");
     let Ok(core15) = view.webview().cast::<ICoreWebView2_15>() else { return };
     let handler = GetFaviconCompletedHandler::create(Box::new(move |result, stream| {
+        crate::crash::crumb("wv:GetFaviconCompletedHandler");
         // Une panique ici traverserait COM et fermerait Nyx d'un coup.
         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
             if result.is_ok() {
@@ -882,12 +902,14 @@ fn set_strict_tracking_prevention(core: &ICoreWebView2) {
 /// Raccourcis globaux (chrome et contenu) → `UserEvent::Shortcut`. Rend
 /// le retrait du gestionnaire (onglet fermé ; le chrome vit jusqu'au bout).
 pub fn install_shortcuts(view: &WebView, proxy: EventLoopProxy<UserEvent>) -> windows::core::Result<Remover> {
+    crate::crash::crumb("wv:install_shortcuts");
     let controller = view.controller();
     let mut token = 0i64;
     // SAFETY : contrôleur vivant (wry) ; gestionnaire sur le thread UI.
     unsafe {
         controller.add_AcceleratorKeyPressed(
             &AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
+                crate::crash::crumb("wv:AcceleratorKeyPressedEventHandler");
                 let Some(args) = args else { return Ok(()) };
                 let mut kind = COREWEBVIEW2_KEY_EVENT_KIND::default();
                 args.KeyEventKind(&mut kind)?;
@@ -934,14 +956,17 @@ pub fn document_title(view: &WebView) -> String {
 }
 
 pub fn go_back(view: &WebView) {
+    crate::crash::crumb("wv:go_back");
     let _ = unsafe { view.webview().GoBack() };
 }
 
 pub fn go_forward(view: &WebView) {
+    crate::crash::crumb("wv:go_forward");
     let _ = unsafe { view.webview().GoForward() };
 }
 
 pub fn stop(view: &WebView) {
+    crate::crash::crumb("wv:stop");
     let _ = unsafe { view.webview().Stop() };
 }
 
@@ -956,6 +981,7 @@ pub fn open_downloads(view: &WebView) {
 
 /// Facteur de zoom courant (1.0 = 100 %), y compris après Ctrl+molette.
 pub fn zoom_factor(view: &WebView) -> f64 {
+    crate::crash::crumb("wv:zoom_factor");
     let mut factor = 1.0;
     match unsafe { view.controller().ZoomFactor(&mut factor) } {
         Ok(()) => factor,
@@ -983,6 +1009,7 @@ pub fn install_console(
             let proxy = proxy.clone();
             receiver.add_DevToolsProtocolEventReceived(
                 &DevToolsProtocolEventReceivedEventHandler::create(Box::new(move |_, args| {
+                    crate::crash::crumb("wv:DevToolsProtocolEventReceivedEventHandler");
                     let Some(args) = args else { return Ok(()) };
                     let mut json = PWSTR::null();
                     args.ParameterObjectAsJson(&mut json)?;
@@ -1017,6 +1044,7 @@ pub fn install_console(
 /// retire la découpe. Le système devient propriétaire de la région passée
 /// à `SetWindowRgn` (libérée par nous seulement en cas d'échec).
 pub fn set_chrome_region(view: &WebView, rects: Option<&[(i32, i32, i32, i32)]>) {
+    crate::crash::crumb("wv:set_chrome_region");
     let mut hwnd = HWND::default();
     if unsafe { view.controller().ParentWindow(&mut hwnd) }.is_err() || hwnd.is_invalid() {
         return;
@@ -1056,6 +1084,7 @@ const MAX_CAPTURE: u64 = 48 * 1024 * 1024;
 /// le contrôleur par défaut si le runtime ne connaît pas les options de
 /// contrôleur : on relit donc le profil effectif. `false` en cas de doute.
 pub fn is_in_private(view: &WebView) -> bool {
+    crate::crash::crumb("wv:is_in_private");
     let mut private = BOOL::default();
     // SAFETY : WebView vivante (wry) ; interfaces obtenues par `cast`
     // vérifié, gardées vivantes le temps de l'appel ; thread UI.
@@ -1074,6 +1103,7 @@ pub fn is_in_private(view: &WebView) -> bool {
 /// retirer) et ne tient que le flux mémoire et `done` : rien ne retient la
 /// WebView, fermer l'onglet pendant la capture ne fuit rien.
 pub fn capture_preview(view: &WebView, done: impl FnOnce(Option<Vec<u8>>) + 'static) {
+    crate::crash::crumb("wv:capture_preview");
     // Appelé une seule fois : par le gestionnaire, ou ici si l'appel échoue.
     type Done = Box<dyn FnOnce(Option<Vec<u8>>)>;
     let slot: Rc<RefCell<Option<Done>>> = Rc::new(RefCell::new(Some(Box::new(done))));
@@ -1089,6 +1119,7 @@ pub fn capture_preview(view: &WebView, done: impl FnOnce(Option<Vec<u8>>) + 'sta
         let Some(stream) = SHCreateMemStream(None) else { return finish(&slot, None) };
         let (reader, mine) = (stream.clone(), slot.clone());
         let handler = CapturePreviewCompletedHandler::create(Box::new(move |result| {
+            crate::crash::crumb("wv:CapturePreviewCompletedHandler");
             // Une panique ici traverserait COM et fermerait Nyx d'un coup.
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 finish(&mine, result.ok().and_then(|()| read_stream(&reader)));
