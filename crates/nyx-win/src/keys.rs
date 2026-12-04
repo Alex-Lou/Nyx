@@ -11,6 +11,8 @@ pub enum Shortcut {
     FocusUrl,
     NextTab,
     PrevTab,
+    /// F9 : mode lecture (comme Edge / Firefox).
+    Reader,
 }
 
 // Codes de touches virtuelles Win32 (`VK_*`).
@@ -18,6 +20,7 @@ const VK_TAB: u32 = 0x09;
 const VK_PRIOR: u32 = 0x21; // Page préc.
 const VK_NEXT: u32 = 0x22; // Page suiv.
 const VK_F6: u32 = 0x75;
+const VK_F9: u32 = 0x78;
 const VK_L: u32 = 0x4C;
 const VK_T: u32 = 0x54;
 const VK_W: u32 = 0x57;
@@ -31,6 +34,7 @@ pub fn shortcut(vk: u32, ctrl: bool, shift: bool) -> Option<Shortcut> {
         (VK_L, true, false) | (VK_F6, false, false) => Some(Shortcut::FocusUrl),
         (VK_TAB, true, false) | (VK_NEXT, true, false) => Some(Shortcut::NextTab),
         (VK_TAB, true, true) | (VK_PRIOR, true, false) => Some(Shortcut::PrevTab),
+        (VK_F9, false, false) => Some(Shortcut::Reader),
         _ => None,
     }
 }
@@ -49,6 +53,8 @@ mod tests {
         assert_eq!(shortcut(VK_TAB, true, true), Some(Shortcut::PrevTab));
         assert_eq!(shortcut(VK_NEXT, true, false), Some(Shortcut::NextTab));
         assert_eq!(shortcut(VK_PRIOR, true, false), Some(Shortcut::PrevTab));
+        assert_eq!(shortcut(VK_F9, false, false), Some(Shortcut::Reader));
+        assert_eq!(shortcut(VK_F9, true, false), None);
     }
 
     #[test]

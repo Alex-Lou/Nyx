@@ -40,6 +40,13 @@ pub enum MenuCmd {
     Update,
     /// « Envoyer à… » un appareil lié (`app::coffre`).
     SendTab,
+    // ── Contenu (`app::contenu`) ──
+    /// « Mode lecture » (aussi F9).
+    Reader,
+    /// « Ajouter à l'accueil » (raccourcis de la page Nouvel onglet).
+    AddHome,
+    /// « Ne pas assombrir ce site » / « Assombrir ce site ».
+    DarkSite,
 }
 
 impl MenuCmd {
@@ -124,6 +131,24 @@ pub fn view(url: &str, zoom: f64, update: Option<String>, guard: GuardState) -> 
         zoom_percent: percent,
         footer,
     }
+}
+
+// ── Contenu : mode lecture, accueil, sites assombris ────────────────────
+
+/// Entrées « contenu » ajoutées après les outils de la page. `dark` :
+/// `None` = assombrissement inactif (entrée absente), `Some(true)` = ce
+/// site est assombri, `Some(false)` = exception « Ne pas assombrir ».
+pub fn content_entries(url: &str, dark: Option<bool>) -> Vec<MenuEntry> {
+    let web = can_inspect(url);
+    let mut out = vec![
+        MenuEntry { cmd: MenuCmd::Reader, label: "Mode lecture".into(), enabled: web },
+        MenuEntry { cmd: MenuCmd::AddHome, label: "Ajouter à l'accueil".into(), enabled: web },
+    ];
+    if let (true, Some(on)) = (web, dark) {
+        let label = if on { "Ne pas assombrir ce site" } else { "Assombrir ce site" };
+        out.push(MenuEntry { cmd: MenuCmd::DarkSite, label: label.into(), enabled: true });
+    }
+    out
 }
 
 /// Hauteur logique du menu : entrées + ligne zoom + séparateur + pied.
@@ -220,6 +245,25 @@ mod tests {
         assert_eq!(zoom_percent(1.249_999), 125);
         assert!(MenuCmd::ZoomIn.keeps_open() && !MenuCmd::ViewSource.keeps_open() && !MenuCmd::AllowSite.keeps_open());
         assert_eq!(serde_json::from_str::<MenuCmd>(r#""allowSite""#).ok(), Some(MenuCmd::AllowSite));
+    }
+
+    #[test]
+    fn content_entries_follow_the_page() {
+        let web = content_entries("https://exemple.fr/a", None);
+        assert_eq!(web.iter().map(|e| (e.cmd, e.enabled)).collect::<Vec<_>>(), [(MenuCmd::Reader, true), (MenuCmd::AddHome, true)]);
+        assert_eq!(content_entries("https://exemple.fr/a", Some(true))[2].label, "Ne pas assombrir ce site");
+        assert_eq!(content_entries("https://exemple.fr/a", Some(false))[2].label, "Assombrir ce site");
+        for url in ["", nav::NEWTAB_URL, "https://nyx.localhost/lecture?a=x", "about:blank"] {
+            let e = content_entries(url, Some(true));
+            assert_eq!(e.len(), 2, "{url}");
+            assert!(e.iter().all(|e| !e.enabled), "{url}");
+        }
+        assert_eq!(serde_json::from_str::<MenuCmd>(r#""addHome""#).ok(), Some(MenuCmd::AddHome));
+        assert!(!MenuCmd::Reader.keeps_open() && !MenuCmd::DarkSite.keeps_open());
+        let mut v = view("https://a.b/", 1.0, None, GuardState::default());
+        let base = height(&v);
+        v.items.extend(content_entries("https://a.b/", Some(true)));
+        assert_eq!(height(&v), base + 3.0 * ITEM_HEIGHT);
     }
 
     #[test]

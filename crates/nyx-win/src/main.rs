@@ -25,6 +25,9 @@
 //! coffre, sélecteur de fichier natif).
 //! Import des mots de passe exportés de Chrome/Brave (testé partout) :
 //! `pw_import`.
+//! Contenu, parité avec Android (testés partout) : `reader` (mode
+//! lecture), `darken` (sites assombris), `home` (raccourcis de l'accueil),
+//! `confort` (actions des Paramètres) ; exécution dans `app::contenu`.
 
 #![cfg_attr(windows, windows_subsystem = "windows")]
 // Hors Windows, seuls les tests utilisent les modules purs.
@@ -62,6 +65,15 @@ mod store;
 mod sync_service;
 mod tabs;
 mod update;
+// ── Contenu (parité avec Android), modules purs testés partout ──────────
+/// Mode lecture : extraction, articles en mémoire, page sans script.
+mod reader;
+/// Sites assombris : exceptions, script de début de document.
+mod darken;
+/// Raccourcis de l'accueil (pont de la page Nouvel onglet, icônes).
+mod home;
+/// Actions des Paramètres `nyx://confort/…`.
+mod confort;
 
 #[cfg(windows)]
 mod app;

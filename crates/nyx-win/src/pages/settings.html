@@ -156,7 +156,17 @@ input:checked + .chip {
             </div>
             {{KEEP}}
         </section>
+
+        <section class="section">
+            <div class="section-head">Apparence</div>
+            <div class="divider"></div>
+            {{DARK}}
+        </section>
     </form>
+
+    <!-- Raccourcis de l'accueil et exceptions d'assombrissement : actions
+         nyx://confort/… (Nyx revalide l'origine), hors formulaire. -->
+    {{CONTENU}}
 
     <!-- Pays bloqués : chaque case émet nyx://guard/tld?t=…&on=0|1 (Nyx
          revalide l'origine), appliquée tout de suite à tous les onglets. -->
@@ -235,6 +245,9 @@ input:checked + .chip {
     document.querySelectorAll('[data-tld]').forEach((el) =>
         el.addEventListener('change', () =>
             nyxAction('nyx://guard/tld?t=' + encodeURIComponent(el.dataset.tld) + '&on=' + (el.checked ? '1' : '0'))));
+    // Raccourcis de l'accueil : mode d'affichage.
+    document.querySelectorAll('[data-scmode]').forEach((el) =>
+        el.addEventListener('change', () => { if (el.checked) nyxAction('nyx://confort/raccourcis?mode=' + el.dataset.scmode); }));
     // Interrupteurs hors formulaire : action + « 1 » / « 0 ».
     document.querySelectorAll('[data-toggle]').forEach((el) =>
         el.addEventListener('change', () => nyxAction(el.dataset.toggle + (el.checked ? '1' : '0'))));

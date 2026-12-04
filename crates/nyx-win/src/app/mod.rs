@@ -8,6 +8,8 @@
 
 /// Adresses, sauvegarde du coffre, envoi d'onglets.
 mod coffre;
+/// Contenu : mode lecture, raccourcis de l'accueil, sites assombris.
+pub(crate) mod contenu;
 mod guard;
 mod pw_import;
 mod sync;
@@ -95,6 +97,8 @@ pub enum UserEvent {
     Address { tab: TabId, source: String, msg: nyx_core::address_autofill::Message },
     /// Sauvegarde du coffre : fin d'un calcul lent (thread dédié).
     Coffre(coffre::CoffreEvent),
+    /// Contenu : mode lecture, raccourcis de l'accueil (cf. `app::contenu`).
+    Contenu(contenu::Event),
 }
 
 /// Question en attente sous la barre (une à la fois).
@@ -171,6 +175,8 @@ struct App {
     coffre: coffre::State,
     /// NyxGuard : sites autorisés (« Autoriser ce site »), un hôte par ligne.
     guard_allow: String,
+    /// Mode lecture, raccourcis de l'accueil, sites assombris.
+    contenu: contenu::State,
 }
 
 /// Lance Nyx. Ne rend la main qu'en cas d'erreur d'initialisation.
@@ -229,6 +235,7 @@ pub fn run() -> Result<(), String> {
         pw_job: None,
         coffre: coffre::State::default(),
         guard_allow,
+        contenu: contenu::State::default(),
     };
     app.layout();
     app.start_vault();
@@ -506,6 +513,7 @@ impl App {
             }
             UserEvent::Address { tab, source, msg } => self.on_address_message(tab, source, msg),
             UserEvent::Coffre(event) => self.on_coffre_event(event),
+            UserEvent::Contenu(event) => self.on_contenu(event),
         }
         true
     }
@@ -597,6 +605,7 @@ impl App {
                     self.select(id);
                 }
             }
+            Shortcut::Reader => self.open_reader(),
         }
     }
 

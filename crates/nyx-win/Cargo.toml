@@ -24,6 +24,10 @@ qrcode     = { version = "=0.15.0", default-features = false, features = ["std",
 # Mises à jour intégrées : vérification du manifeste signé (Ed25519),
 # anti-retour arrière, SHA-256 (pur, testé partout).
 nyx-update = { path = "../nyx-update" }
+# Raccourcis de l'accueil (module `home`, testé partout) : icônes réduites
+# en PNG, gardées en base64. Déjà dans l'arbre (coquille Windows, nyx-sync).
+image      = { version = "0.25", default-features = false, features = ["png"] }
+base64     = "=0.22.1"
 anyhow     = { workspace = true }
 chrono     = { workspace = true }
 serde      = { workspace = true }
@@ -52,7 +56,6 @@ windows      = { version = "0.62", features = [
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",
 ] }
-image        = { version = "0.25", default-features = false, features = ["png"] }
 # Mises à jour intégrées (module `app::update`, thread dédié) : client HTTP
 # bloquant, petit et maintenu, TLS rustls (pur Rust hors primitives `ring`,
 # racines Mozilla `webpki-roots` embarquées : aucun OpenSSL/schannel). Sans
@@ -64,7 +67,6 @@ ureq         = { version = "=3.5.2", default-features = false, features = ["rust
 # source (`source::SOURCE_CSP`), recalculée et comparée. Déjà dans l'arbre.
 [dev-dependencies]
 sha2   = "0.10"
-base64 = "=0.22.1"
 
 [target.'cfg(windows)'.build-dependencies]
 winresource = "=0.1.34"

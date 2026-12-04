@@ -20,7 +20,9 @@ impl App {
         let tab = self.tabs.active();
         let url = tab.map_or("", |t| t.url.as_str());
         let guard = tab.map(|t| t.view.guard_state()).unwrap_or_default();
-        Some(menu::view(url, tab.map_or(1.0, |t| webview2::zoom_factor(&t.view)), self.updater.menu_label(), guard))
+        let mut view = menu::view(url, tab.map_or(1.0, |t| webview2::zoom_factor(&t.view)), self.updater.menu_label(), guard);
+        view.items.extend(self.contenu_menu_entries(url));
+        Some(view)
     }
 
     /// Ouvre / ferme le menu. Jamais par-dessus un panneau ni coffre fermé.
@@ -60,6 +62,9 @@ impl App {
         if item == MenuCmd::Update {
             return self.on_update_menu();
         }
+        if matches!(item, MenuCmd::Reader | MenuCmd::AddHome | MenuCmd::DarkSite) {
+            return self.on_contenu_menu(item);
+        }
         let Some(tab) = self.tabs.active() else { return };
         let (id, inspect) = (tab.id, menu::can_inspect(&tab.url));
         match item {
@@ -85,7 +90,14 @@ impl App {
             }
             MenuCmd::AllowSite if inspect => self.toggle_guard_allow(id),
             MenuCmd::SendTab if inspect => self.send_tab_menu(id),
-            MenuCmd::ViewSource | MenuCmd::Console | MenuCmd::AllowSite | MenuCmd::Update | MenuCmd::SendTab => {}
+            MenuCmd::ViewSource
+            | MenuCmd::Console
+            | MenuCmd::AllowSite
+            | MenuCmd::Update
+            | MenuCmd::SendTab
+            | MenuCmd::Reader
+            | MenuCmd::AddHome
+            | MenuCmd::DarkSite => {}
         }
     }
 
@@ -122,6 +134,7 @@ impl App {
     pub(super) fn serve_viewer(&self, page: Dynamic, responder: Responder) {
         let empty = Log::default();
         let asset = match (&self.vault, page) {
+            (_, Dynamic::Reader(token)) => return self.serve_reader(&token, responder),
             (None, _) | (_, Dynamic::Page(_)) => Asset::not_found(),
             (Some(_), Dynamic::Source(tab)) => {
                 Asset::page_with_csp(source::page_html(self.snapshots.get(tab)), source::SOURCE_CSP)

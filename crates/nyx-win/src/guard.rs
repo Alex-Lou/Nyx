@@ -412,7 +412,7 @@ impl TabGuard {
         self.bypass_host = None;
         // Lien d'une page interne (favoris, historique, Nouvel onglet) :
         // choisi par l'utilisateur.
-        if nav::is_internal(nav.from) {
+        if nav::is_trusted(nav.from) {
             self.typed = nav.url.to_owned();
         }
         if let Some(v) = self.http_redirect(nav) {

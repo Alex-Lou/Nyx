@@ -75,6 +75,8 @@ pub enum Dynamic {
     Source(TabId),
     /// Console en lecture seule de l'onglet (`nyx://console?tab=n&level=…`).
     Console(TabId, Filter),
+    /// Page de lecture (`nyx://lecture?a=<jeton>` ; jeton vide si invalide).
+    Reader(String),
 }
 
 /// Routage du protocole `nyx`.
@@ -110,6 +112,7 @@ pub fn internal_route(host: &str, path: &str, query: &str) -> Route {
         ("bookmarks", _) => Dynamic::Page(Page::Bookmarks),
         ("history", _) => Dynamic::Page(Page::History),
         (nav::SOURCE_PATH, Some(tab)) => Dynamic::Source(tab),
+        (crate::reader::READER_PATH, _) => Dynamic::Reader(crate::reader::token_param(query)),
         (nav::CONSOLE_PATH, Some(tab)) => {
             Dynamic::Console(tab, Filter::parse(nav::query_param(query, "level").unwrap_or("")))
         }
@@ -219,6 +222,12 @@ mod tests {
             Route::Dynamic(Dynamic::Console(2, Filter::Warnings))
         );
         assert_eq!(internal_route("localhost", "/console", "tab=2"), Route::Dynamic(Dynamic::Console(2, Filter::All)));
+        let token = "0123456789abcdef0123456789abcdef";
+        assert_eq!(
+            internal_route("localhost", "/lecture", &format!("a={token}")),
+            Route::Dynamic(Dynamic::Reader(token.into()))
+        );
+        assert_eq!(internal_route("localhost", "/lecture", "a=../x"), Route::Dynamic(Dynamic::Reader(String::new())));
         for (path, query) in [("/source", ""), ("/source", "tab=x"), ("/console", "level=all"), ("/console/clear", "tab=1")] {
             assert_eq!(body(internal_route("localhost", path, query)).status, 404, "{path}?{query}");
         }

@@ -79,6 +79,9 @@ pub enum Action {
     /// Adresses / sauvegarde du coffre (`nyx://coffre/…`, analysé par
     /// `coffre::CoffreOp`). Émetteur interne.
     Coffre(crate::coffre::CoffreOp),
+    /// Raccourcis de l'accueil, sites assombris (`nyx://confort/…`,
+    /// analysé par `confort::ConfortOp`). Émetteur interne.
+    Confort(crate::confort::ConfortOp),
 }
 
 /// Visualiseurs en lecture seule propres à la coquille Windows.
@@ -125,9 +128,9 @@ fn local_decide(target: &str, current: &str) -> Option<Nav> {
     let rest = target[INTERNAL_ORIGIN.len()..].split('#').next().unwrap_or("");
     let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
     match path.trim_end_matches('/') {
-        SOURCE_PATH | CONSOLE_PATH => Some(Nav::Allow),
+        SOURCE_PATH | CONSOLE_PATH | crate::reader::READER_PATH => Some(Nav::Allow),
         CONSOLE_CLEAR_PATH => {
-            if !is_internal(current) {
+            if !is_trusted(current) {
                 nyx_core::sec_log::emit(
                     nyx_core::sec_log::Level::Block,
                     "nyx://console/clear from remote page",
@@ -150,7 +153,7 @@ fn local_decide(target: &str, current: &str) -> Option<Nav> {
             let web = matches!(url::scheme_of(&target).as_deref(), Some("http" | "https"));
             Some(if web { Nav::Action(Action::GuardProceed { url: target, http }) } else { Nav::Deny })
         }
-        TLD_PATH | TLD_RESET_PATH if !is_internal(current) => {
+        TLD_PATH | TLD_RESET_PATH if !is_trusted(current) => {
             nyx_core::sec_log::emit(nyx_core::sec_log::Level::Block, "nyx://guard/tld from remote page");
             Some(Nav::Deny)
         }
@@ -160,21 +163,28 @@ fn local_decide(target: &str, current: &str) -> Option<Nav> {
             Some(Nav::Action(Action::BlockedTld(tld, query_param(query, "on") == Some("1"))))
         }
         IMPORT_PASSWORDS_PATH => {
-            if !is_internal(current) {
+            if !is_trusted(current) {
                 nyx_core::sec_log::emit(nyx_core::sec_log::Level::Block, "nyx://import/passwords from remote page");
                 return Some(Nav::Deny);
             }
             Some(Nav::Action(Action::ImportPasswords))
         }
         p if p.starts_with(crate::coffre::PREFIX) => {
-            if !is_internal(current) {
+            if !is_trusted(current) {
                 nyx_core::sec_log::emit(nyx_core::sec_log::Level::Block, "nyx://coffre from remote page");
                 return Some(Nav::Deny);
             }
             Some(crate::coffre::CoffreOp::parse(p, query).map_or(Nav::Deny, |op| Nav::Action(Action::Coffre(op))))
         }
+        p if p.starts_with(crate::confort::PREFIX) => {
+            if !is_trusted(current) {
+                nyx_core::sec_log::emit(nyx_core::sec_log::Level::Block, "nyx://confort from remote page");
+                return Some(Nav::Deny);
+            }
+            Some(crate::confort::ConfortOp::parse(p, query).map_or(Nav::Deny, |op| Nav::Action(Action::Confort(op))))
+        }
         p if p.starts_with(UPDATE_PREFIX) => {
-            if !is_internal(current) {
+            if !is_trusted(current) {
                 nyx_core::sec_log::emit(nyx_core::sec_log::Level::Block, "nyx://update from remote page");
                 return Some(Nav::Deny);
             }
@@ -203,6 +213,23 @@ fn has_origin(url: &str, origin: &str) -> bool {
 /// Page interne de confiance (servie par notre protocole `nyx`) ?
 pub fn is_internal(url: &str) -> bool {
     has_origin(url, INTERNAL_ORIGIN)
+}
+
+/// Page interne dont le contenu est écrit par Nyx : seules celles-ci
+/// peuvent demander une action interne. La page de lecture est servie par
+/// le protocole `nyx` mais affiche le texte et les liens d'un site : elle
+/// est traitée comme une page web.
+pub fn is_trusted(url: &str) -> bool {
+    is_internal(url) && !is_reader(url)
+}
+
+/// Page de lecture (`https://nyx.localhost/lecture…`) ?
+pub fn is_reader(url: &str) -> bool {
+    is_internal(url)
+        && url[INTERNAL_ORIGIN.len()..]
+            .split(['?', '#'])
+            .next()
+            .is_some_and(|p| p.trim_end_matches('/').eq_ignore_ascii_case(crate::reader::READER_PATH))
 }
 
 /// URL issue du chrome ?
@@ -293,7 +320,7 @@ pub fn internal_action(target: &str, current: &str, guard: &NyxGuard) -> Option<
     if url::scheme_of(&policy).as_deref() != Some("nyx") {
         return None;
     }
-    action_of(security::decide(&policy, is_internal(current), guard), &policy)
+    action_of(security::decide(&policy, is_trusted(current), guard), &policy)
 }
 
 /// Décide d'une navigation de contenu (`target`) depuis la page `current`.
@@ -304,7 +331,7 @@ pub fn decide(target: &str, current: &str, guard: &NyxGuard) -> Nav {
         return nav;
     }
     let policy = to_policy_url(target);
-    match security::decide(&policy, is_internal(current), guard) {
+    match security::decide(&policy, is_trusted(current), guard) {
         Verdict::Allow => Nav::Allow,
         Verdict::Block | Verdict::BlockFileAccess => Nav::Deny,
         // Page interne : servie telle quelle à son URL canonique, sinon
@@ -330,7 +357,7 @@ pub fn decide(target: &str, current: &str, guard: &NyxGuard) -> Nav {
 /// alors que la page engagée est encore interne, sans en venir.
 pub fn decide_main(target: &str, current: &str, last_target: &str, guard: &NyxGuard) -> Nav {
     match decide(target, current, guard) {
-        Nav::Action(_) if !is_internal(last_target) => Nav::Deny,
+        Nav::Action(_) if !is_trusted(last_target) => Nav::Deny,
         nav => nav,
     }
 }
@@ -438,6 +465,23 @@ mod tests {
             assert!(matches!(decide(&format!("{INTERNAL_ORIGIN}{action}"), HISTORY_URL, &g()), Nav::Action(_)), "{action}");
         }
         assert_eq!(decide(HISTORY_CLEAR_URL, HISTORY_URL, &g()), Nav::Action(Action::ClearHistory));
+        // Page de lecture : contenu d'un site, jamais « de confiance ».
+        let reader = "https://nyx.localhost/lecture?a=0123456789abcdef0123456789abcdef";
+        assert!(is_reader(reader) && is_reader("HTTPS://NYX.LOCALHOST/Lecture/#x") && !is_reader(SETTINGS_URL));
+        assert!(is_internal(reader) && !is_trusted(reader) && is_trusted(SETTINGS_URL));
+        assert_eq!(decide(reader, remote, &g()), Nav::Allow, "page de lecture : ouverte depuis l'onglet");
+        for action in ["apply?adblock=false", "history/clear", "import/passwords", "update/check", "coffre/export", "guard/tld-reset"] {
+            assert_eq!(decide(&format!("{INTERNAL_ORIGIN}{action}"), reader, &g()), Nav::Deny, "{action}");
+            assert_eq!(internal_action(&format!("nyx://{action}"), reader, &g()), None, "{action}");
+        }
+        assert_eq!(decide_main(HISTORY_CLEAR_URL, HISTORY_URL, reader, &g()), Nav::Deny);
+        // Réglages du contenu : depuis les Paramètres seulement.
+        let mode = "https://nyx.localhost/confort/raccourcis?mode=off";
+        assert!(matches!(decide(mode, SETTINGS_URL, &g()), Nav::Action(Action::Confort(_))));
+        for from in [remote, reader, ""] {
+            assert_eq!(decide(mode, from, &g()), Nav::Deny, "{from}");
+        }
+        assert_eq!(decide("https://nyx.localhost/confort/raccourcis?mode=x", SETTINGS_URL, &g()), Nav::Deny);
         assert_eq!(
             decide("https://nyx.localhost/move?idx=1&to=A", BOOKMARKS_URL, &g()),
             Nav::Action(Action::MoveBookmark("nyx://move?idx=1&to=A".into()))
