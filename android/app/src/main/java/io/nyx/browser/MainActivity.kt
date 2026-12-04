@@ -408,6 +408,7 @@ class MainActivity : AppCompatActivity() {
         menu.add(MENU_CONSOLE, R.string.menu_console, GROUP_TOOLS).enabled(tab != null)
         menu.add(MENU_BOOKMARKS, R.string.bookmarks_title, GROUP_LIBRARY)
         menu.add(MENU_HISTORY, R.string.history_title, GROUP_LIBRARY)
+        menu.add(MENU_DOWNLOADS, R.string.downloads_title, GROUP_LIBRARY)
         menu.add(MENU_PASSWORDS, R.string.passwords_title, GROUP_LIBRARY)
         menu.add(
             MENU_GUARD_ALLOW,
@@ -430,6 +431,7 @@ class MainActivity : AppCompatActivity() {
                 MENU_CONSOLE -> tab?.let { PageTools.showConsole(this, it.console, tabLabel(it)) }
                 MENU_BOOKMARKS -> openLibrary(LibraryActivity.MODE_BOOKMARKS)
                 MENU_HISTORY -> openLibrary(LibraryActivity.MODE_HISTORY)
+                MENU_DOWNLOADS -> startActivity(Intent(this, DownloadsActivity::class.java))
                 MENU_PASSWORDS -> openLibrary(LibraryActivity.MODE_PASSWORDS)
                 MENU_GUARD_ALLOW -> tab?.let { toggleGuardAllow(it) }
                 MENU_SETTINGS -> startActivity(
@@ -1230,6 +1232,8 @@ class MainActivity : AppCompatActivity() {
         const val MENU_PRIVATE_TAB = 14
         const val MENU_READER = 15
         const val MENU_NO_DARKEN = 16
+        // Confort (téléchargements) : valeur à part, loin des ajouts voisins.
+        const val MENU_DOWNLOADS = 40
 
         // Groupes du menu principal (séparateur entre deux groupes).
         const val GROUP_UPDATE = 0

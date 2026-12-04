@@ -99,6 +99,11 @@
             android:exported="false"
             android:theme="@style/Theme.Nyx"
             android:windowSoftInputMode="adjustResize" />
+        <!-- Téléchargements (index local, fichiers du DownloadManager). -->
+        <activity
+            android:name=".DownloadsActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Nyx" />
 
         <!-- Import des mots de passe exportés de Chrome / Brave. Exportée
              UNIQUEMENT pour recevoir un fichier CSV (« Partager › Nyx » ou

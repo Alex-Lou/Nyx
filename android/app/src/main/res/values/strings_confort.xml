@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Confort : téléchargements (DownloadsActivity), économie de données
+     (DataSaver), recherche vocale et scan QR de la barre d'adresse (VoiceQr). -->
+<resources>
+    <!-- Téléchargements -->
+    <string name="downloads_title">Téléchargements</string>
+    <string name="downloads_empty">Aucun téléchargement.\nLes fichiers des onglets privés n\'apparaissent jamais ici.</string>
+    <string name="downloads_clear">Tout effacer de la liste</string>
+    <string name="downloads_clear_confirm">Effacer toute la liste ? Les fichiers restent dans le dossier Téléchargements.</string>
+    <string name="downloads_cleared">Liste effacée</string>
+    <string name="downloads_open">Ouvrir</string>
+    <string name="downloads_share">Partager</string>
+    <string name="downloads_delete">Supprimer</string>
+    <string name="downloads_delete_confirm">Supprimer « %1$s » ? Le fichier est effacé de l\'appareil.</string>
+    <string name="downloads_cancel_confirm">Annuler le téléchargement de « %1$s » ?</string>
+    <string name="downloads_deleted">Fichier supprimé</string>
+    <string name="downloads_delete_failed">Suppression impossible</string>
+    <string name="downloads_no_app">Aucune application pour ouvrir ce fichier</string>
+    <string name="downloads_unavailable">Fichier introuvable</string>
+    <string name="downloads_state_pending">En attente</string>
+    <string name="downloads_state_running">En cours — %1$d %%</string>
+    <string name="downloads_state_running_unknown">En cours</string>
+    <string name="downloads_state_paused">En pause — %1$d %%</string>
+    <string name="downloads_state_done">Terminé</string>
+    <string name="downloads_state_failed">Échec</string>
+    <string name="downloads_state_cancelled">Annulé</string>
+    <string name="downloads_state_missing">Fichier supprimé</string>
+    <string name="cd_downloads_share">Partager le fichier</string>
+    <string name="cd_downloads_delete">Supprimer le fichier</string>
+</resources>
