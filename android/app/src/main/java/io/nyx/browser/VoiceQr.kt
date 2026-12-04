@@ -197,7 +197,8 @@ class VoiceQr(private val activity: AppCompatActivity) {
 
     // ── Micro ────────────────────────────────────────────────────────────
 
-    private fun startVoice() {
+    /** Micro (aussi depuis le widget / la carte WuOS). */
+    fun startVoice() {
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_WEB_SEARCH)
             .putExtra(RecognizerIntent.EXTRA_PROMPT, activity.getString(R.string.voice_prompt))
@@ -213,7 +214,8 @@ class VoiceQr(private val activity: AppCompatActivity) {
 
     // ── Code QR ──────────────────────────────────────────────────────────
 
-    private fun startScan() {
+    /** Scan QR (aussi depuis le widget / la carte WuOS) : fiche de vérification, jamais d'ouverture directe. */
+    fun startScan() {
         if (ContextCompat.checkSelfPermission(activity, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
             launchScan()
         } else {

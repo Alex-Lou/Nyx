@@ -4,6 +4,15 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- Raccourcis de l'accueil lus par WuOS (ShortcutsProvider) : niveau
+         « signature », seules les applis signées par la même clé que Nyx
+         peuvent lire (docs/wuos-contrat.md, v1.1). -->
+    <permission
+        android:name="io.nyx.browser.permission.READ_SHORTCUTS"
+        android:description="@string/perm_read_shortcuts_desc"
+        android:label="@string/perm_read_shortcuts"
+        android:protectionLevel="signature" />
+
     <!-- « Suivre WuOS » (docs/wuos-contrat.md) : sans cette déclaration,
          Android 11+ cache le lanceur WuOS (thème + mise à jour de secours). -->
     <queries>
@@ -83,6 +92,59 @@
                 <data android:scheme="https" />
             </intent-filter>
         </activity>
+
+        <!-- Recherche lancée de l'extérieur (carte WuOS, widget, autres applis) :
+             action publique io.nyx.browser.action.SEARCH (extras facultatifs
+             io.nyx.browser.extra.QUERY / VOICE / QR) et WEB_SEARCH en repli.
+             Tout passe par la barre d'adresse et NyxGuard (SearchIntents). -->
+        <activity-alias
+            android:name=".SearchAlias"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="io.nyx.browser.action.SEARCH" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.WEB_SEARCH" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity-alias>
+
+        <!-- Raccourcis de l'accueil pour WuOS : lecture seule, permission
+             « signature » (aucune écriture possible). -->
+        <provider
+            android:name=".ShortcutsProvider"
+            android:authorities="io.nyx.browser.shortcuts"
+            android:exported="true"
+            android:readPermission="io.nyx.browser.permission.READ_SHORTCUTS"
+            android:writePermission="io.nyx.browser.permission.READ_SHORTCUTS" />
+
+        <!-- Widget « Rechercher avec Nyx » (lanceurs autres que WuOS), 4×1 et
+             4×2 avec raccourcis. Aucune mise à jour périodique. -->
+        <receiver
+            android:name=".SearchWidget"
+            android:exported="false"
+            android:label="@string/widget_search_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_search_info" />
+        </receiver>
+        <receiver
+            android:name=".SearchWidgetShortcuts"
+            android:exported="false"
+            android:label="@string/widget_search_shortcuts_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_search_shortcuts_info" />
+        </receiver>
 
         <!-- Écrans secondaires (coffre) : internes, jamais exportés. -->
         <activity

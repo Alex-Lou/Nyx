@@ -41,6 +41,7 @@ object NewTabPage {
         "core.js", "gl-util.js", "stage3d.js", "theme-fluid.js", "theme-aurora.js", "theme-loom.js",
         "theme-rose.js", "theme-vortex.js", "theme-flux.js", "theme-sphere.js", "theme-tess.js",
         "theme-geode.js", "theme-topo.js", "theme-meduses.js", "theme-solaire.js", "picker.js",
+        "shortcuts.js",
     )
     private const val SCRIPT_DIR = "newtab/"
     const val FONT_DIGITS = "/wuos/font-digits"

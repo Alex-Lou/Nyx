@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Widget : petite lune de Nyx (dégradé nébuleuse). -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="oval">
+    <gradient
+        android:type="radial"
+        android:centerX="0.35"
+        android:centerY="0.35"
+        android:gradientRadius="12dp"
+        android:startColor="#FFFFFFFF"
+        android:centerColor="#FF9D6EF7"
+        android:endColor="#FF2A1A6A" />
+    <size
+        android:width="22dp"
+        android:height="22dp" />
+</shape>

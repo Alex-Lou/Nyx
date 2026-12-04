@@ -23,6 +23,7 @@ ordre (pas de modules ES : la page GTK est en `file://`) :
 | `theme-vortex.js` | Tourbillon (Canvas-2D, tableaux typés, sprites) |
 | `theme-flux.js` … `theme-solaire.js` | une scène 3D par fichier |
 | `picker.js` | bulle + panneau de choix |
+| `shortcuts.js` | raccourcis (Android : données par le pont `nyxhome`, bande discrète + panneau sous la recherche) ; sans pont, rien ne s'affiche |
 
 Les coquilles servent ces fichiers par **liste blanche exacte**
 (`nyx_core::newtab_assets`, testée) : Windows les sert sous
