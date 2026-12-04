@@ -159,6 +159,7 @@ main * { pointer-events: auto; }
 .picker-tile canvas { width: 100%; aspect-ratio: 1; border-radius: 11px; display: block; }
 .picker-tile.on { border-color: color-mix(in srgb, var(--nyx-aurora, #4af2c8) 70%, transparent);
     background: color-mix(in srgb, var(--nyx-aurora, #4af2c8) 12%, transparent); }
+.picker-name { display: block; width: 100%; min-height: 2.4em; text-align: center; overflow-wrap: break-word; hyphens: auto; }
 .picker-new { font-size: 9.5px; color: var(--nyx-aurora, #4af2c8); margin-top: -4px; letter-spacing: .04em; }
 .picker-actions { display: flex; gap: 8px; margin-top: 12px; opacity: 0; visibility: hidden; transform: translateY(6px);
     transition: opacity .3s .1s, transform .3s .1s, visibility 0s linear .4s; }

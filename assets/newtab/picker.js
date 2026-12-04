@@ -31,7 +31,7 @@
             b.style.transitionDelay = (i * 22) + 'ms';
             const c = document.createElement('canvas'); c.setAttribute('aria-hidden', 'true');
             b.appendChild(c);
-            const name = document.createElement('span'); name.textContent = t.name; b.appendChild(name);
+            const name = document.createElement('span'); name.className = 'picker-name'; name.textContent = t.name; b.appendChild(name);
             if (t.isNew) { const n = document.createElement('span'); n.className = 'picker-new'; n.textContent = 'nouveau'; b.appendChild(n); }
             grid.appendChild(b);
         });
