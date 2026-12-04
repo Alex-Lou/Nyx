@@ -23,6 +23,8 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.net.URL
+import java.util.Collections
+import java.util.WeakHashMap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
@@ -55,12 +57,15 @@ object NyxGuardAndroid {
     private const val KEY_ERROR = "update_error"
     private const val KEY_CACHE = "cache_key"
     private const val KEY_SECURITY_UPDATED = "security_updated_at"
+    private const val KEY_TLDS = "blocked_tlds"
 
     const val CHANNEL = "nyxguard"
     const val LEVEL_STANDARD = "standard"
     const val LEVEL_STRICT = "strict"
     const val INTERSTITIAL_PATH = "/nyxguard/blocked.html"
     const val PROCEED_PATH = "/nyxguard/proceed"
+    /** Lien « Modifier les pays bloqués » de la page d'alerte. */
+    const val COUNTRIES_PATH = "/nyxguard/countries"
 
     private const val KEY_MISSING_TRY = "missing_try_at"
     private const val DAY_MS = 24L * 3600 * 1000
@@ -174,6 +179,7 @@ object NyxGuardAndroid {
         total.set(prefs().getLong(KEY_TOTAL, 0))
         if (!NyxCore.loaded) return
         pushAllowlist()
+        pushBlockedTlds()
         worker.execute {
             loadEngine()
             when {
@@ -480,12 +486,66 @@ object NyxGuardAndroid {
         if (wasAllowed) set.removeAll { h -> host == h || host.endsWith(".$h") || h.endsWith(".$host") } else set += host
         prefs().edit().putStringSet(KEY_ALLOW, set).apply()
         pushAllowlist()
+        refreshFp()
         return host
     }
 
     fun clearAllowlist() {
         prefs().edit().remove(KEY_ALLOW).apply()
         pushAllowlist()
+        refreshFp()
+    }
+
+    // ── Pays bloqués (domaines nationaux) ──────────────────────────────────
+
+    /** Préférence locale (jamais synchronisée) ; absente = présélection. */
+    private fun pushBlockedTlds() {
+        val text = prefs().getString(KEY_TLDS, null) ?: NyxCore.guardDefaultBlockedTlds().orEmpty()
+        NyxCore.guardSetBlockedTlds(text)
+    }
+
+    /** Régions → pays → domaines cochés (JSON de `guard_api::countries_json`). */
+    fun countries(): String = if (NyxCore.loaded) NyxCore.guardCountries().orEmpty() else "[]"
+
+    /** Coche / décoche un domaine national (ASCII, ex. `ru`, `xn--p1ai`). */
+    fun setBlockedTld(tld: String, on: Boolean) {
+        if (!NyxCore.loaded) return
+        val text = NyxCore.guardSetBlockedTld(tld, on) ?: return
+        prefs().edit().putString(KEY_TLDS, text).apply()
+    }
+
+    /** Retour à la présélection. */
+    fun resetBlockedTlds() {
+        prefs().edit().remove(KEY_TLDS).apply()
+        if (NyxCore.loaded) pushBlockedTlds()
+    }
+
+    // ── Anti-empreinte (`assets/nyxguard/fp.js`) ───────────────────────────
+
+    /** Onglets dont la WebView porte le script (réinjecté quand la liste d'autorisation change). */
+    private val fpTabs: MutableSet<BrowserTab> = Collections.newSetFromMap(WeakHashMap())
+
+    /** Tous les cadres, avant les scripts de la page ; coupé sur les sites autorisés. Thread UI. */
+    private fun attachFp(webView: WebView, tab: BrowserTab) {
+        tab.fpHandler?.remove()
+        tab.fpHandler = null
+        val js = NyxCore.guardFpScript().orEmpty()
+        if (js.isEmpty()) return
+        try {
+            tab.fpHandler = WebViewCompat.addDocumentStartJavaScript(webView, js, setOf("*"))
+            fpTabs += tab
+        } catch (e: IllegalArgumentException) {
+            Log.w(TAG, "Anti-empreinte indisponible", e)
+        }
+    }
+
+    /** Liste « Autoriser ce site » changée : script réinjecté dans chaque onglet vivant. */
+    private fun refreshFp() {
+        if (!docStart) return
+        for (tab in fpTabs.toList()) {
+            val webView = tab.webViewOrNull ?: continue
+            attachFp(webView, tab)
+        }
     }
 
     // ── Pages : script de début de document + pont de messages ─────────────
@@ -498,6 +558,7 @@ object NyxGuardAndroid {
     fun attach(webView: WebView, tab: BrowserTab) {
         if (!NyxCore.loaded) return
         watchServiceWorkers()
+        if (docStart) attachFp(webView, tab)
         if (!messages || !docStart) return
         val js = contentJs ?: return
         val listener = WebViewCompat.WebMessageListener { _, message, sourceOrigin, isMainFrame, proxy ->
@@ -667,8 +728,12 @@ object NyxGuardAndroid {
 
     // ── Page « redirection bloquée » ───────────────────────────────────────
 
-    fun interstitialUrl(target: String, kind: String): String =
-        "https://${NewTabPage.HOST}$INTERSTITIAL_PATH?k=${Uri.encode(kind)}&u=${Uri.encode(target)}"
+    /** Page d'alerte pleine page pour [target] (`k`, `u`, détails `i` calculés en Rust). */
+    fun interstitialUrl(target: String, kind: String): String {
+        val query = if (NyxCore.loaded) NyxCore.guardInterstitialQuery(target, kind).orEmpty() else ""
+        return "https://${NewTabPage.HOST}$INTERSTITIAL_PATH?" +
+            query.ifEmpty { "k=${Uri.encode(kind)}&u=${Uri.encode(target)}" }
+    }
 
     fun isInterstitial(url: String?): Boolean =
         url != null && url.startsWith("https://${NewTabPage.HOST}$INTERSTITIAL_PATH")

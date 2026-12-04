@@ -316,6 +316,8 @@ class MainActivity : AppCompatActivity() {
         }
         hideKeyboard()
         address.clearFocus()
+        // Adresse tapée : site « de confiance » pour les téléchargements.
+        tab.typedUrl = resolved
         load(tab, resolved)
         tab.webView.requestFocus()
     }
@@ -513,7 +515,13 @@ class MainActivity : AppCompatActivity() {
         val scheme = Uri.parse(url).scheme?.lowercase()
         if (scheme != "http" && scheme != "https") return
         val tab = current
-        if (tab == null) openTab(url) else load(tab, url)
+        if (tab == null) {
+            openTab(url)
+            current?.typedUrl = url
+        } else {
+            tab.typedUrl = url
+            load(tab, url)
+        }
     }
 
     // ── Rechercher dans la page ────────────────────────────────────────────

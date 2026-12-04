@@ -91,6 +91,10 @@
             android:theme="@style/Theme.Nyx"
             android:windowSoftInputMode="adjustResize" />
         <activity
+            android:name=".BlockedCountriesActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Nyx" />
+        <activity
             android:name=".DevicesActivity"
             android:exported="false"
             android:theme="@style/Theme.Nyx"

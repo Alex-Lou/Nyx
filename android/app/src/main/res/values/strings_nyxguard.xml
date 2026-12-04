@@ -24,4 +24,30 @@
     <string name="guard_danger_stay">Rester ici</string>
     <string name="guard_danger_go">Continuer quand même</string>
     <string name="guard_popup_tab">Ouvert dans un nouvel onglet</string>
+    <string name="guard_phishing_title">Faux site bloqué</string>
+    <string name="guard_phishing_message">Cette page voulait vous emmener sur %1$s, signalé pour hameçonnage : il imite une banque, une administration ou un service connu pour voler vos identifiants. Vous êtes resté sur votre page.</string>
+    <string name="guard_lookalike_title">Site sosie</string>
+    <string name="guard_lookalike_lead">Cette page voulait vous emmener sur :\n</string>
+    <string name="guard_lookalike_real">Adresse réelle : %1$s</string>
+    <string name="guard_lookalike_why">Attention : %1$s. Vous êtes resté sur votre page.</string>
+    <string name="guard_ip_title">Adresse IP sans nom de site</string>
+    <string name="guard_ip_message">Cette page voulait vous emmener sur l\'adresse IP %1$s, sans nom de site : impossible de savoir qui est derrière. Vous êtes resté sur votre page.</string>
+
+    <!-- Téléchargement d'un exécutable ou d'un script. -->
+    <string name="download_alert_title">Télécharger un programme ?</string>
+    <string name="download_alert_title_danger">Programme d\'origine incertaine</string>
+    <string name="download_alert_message">%1$s\nproposé par %2$s</string>
+    <string name="download_alert_from">fichier servi par %1$s</string>
+    <string name="download_alert_go">Télécharger quand même</string>
+    <string name="download_alert_cancel">Annuler</string>
+
+    <!-- Pays bloqués (domaines nationaux). -->
+    <string name="countries_title">Pays bloqués</string>
+    <string name="countries_entry">Pays bloqués</string>
+    <string name="countries_entry_desc">Domaines nationaux (.ru, .рф…) bloqués partout, sans exception</string>
+    <string name="countries_intro">Les sites dont l\'adresse se termine par un domaine coché sont bloqués partout : pages, contenus intégrés, téléchargements, redirections. Aucune exception possible.</string>
+    <string name="countries_limits">Limite : seuls les noms sont filtrés. Un site de ces pays hébergé sous .com, ou joint par son adresse IP, n\'est pas détecté (Nyx ne voit ni le DNS ni l\'adresse IP).</string>
+    <string name="countries_region">%1$s (%2$d bloqués)</string>
+    <string name="countries_reset">Revenir à la présélection</string>
+    <string name="countries_darkweb">Toujours bloqués : réseaux anonymes et racines non officielles (.onion, .i2p, .loki, .bit…) et leurs passerelles web.</string>
 </resources>
