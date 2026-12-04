@@ -6,7 +6,9 @@
 //!   partagent un [`Profile`] (secret 32 octets + liste d'appareils), stocké
 //!   dans le coffre SQLCipher.
 //! * Appairage ([`pairing`]) : le PC affiche une offre `nyxpair:v1:…` (QR),
-//!   le téléphone s'y connecte en Noise `XXpsk3` lié au jeton à usage unique.
+//!   le téléphone s'y connecte en Noise `XXpsk3` lié au jeton à usage unique
+//!   (aucun code à comparer) ; sans caméra, code à 6 chiffres + Noise `XX`
+//!   et code de vérification à engagement, confirmé sur le téléphone.
 //! * Synchronisation ([`session`]) : TCP + Noise `KK` entre appareils
 //!   appairés, échange de filigranes puis de lots de changements, fusion
 //!   « dernier écrivain gagne » par enregistrement (côté `vault`).
@@ -90,8 +92,16 @@ pub enum SyncError {
     HostKeyMismatch,
     /// Handshake Noise échoué (mauvais jeton, mauvaise clé, altération).
     HandshakeFailed,
-    /// Refus de l'utilisateur (codes différents, annulation).
+    /// Refus de l'utilisateur (annulation).
     Rejected,
+    /// Appairage par saisie : l'utilisateur a vu deux codes de vérification
+    /// différents (interception probable) — l'offre est invalidée.
+    SasMismatch,
+    /// Appairage par saisie : code à 6 chiffres incorrect.
+    WrongCode,
+    /// Ordinateur injoignable (introuvable sur le réseau, connexion TCP
+    /// refusée ou sans réponse : pare-feu, autre Wi-Fi, réseau invité…).
+    Unreachable,
     /// Pair inconnu ou révoqué.
     UnknownPeer,
     /// Violation de protocole.
@@ -108,6 +118,9 @@ impl fmt::Display for SyncError {
             SyncError::HostKeyMismatch => f.write_str("clé de l'appareil hôte inattendue (interception ?)"),
             SyncError::HandshakeFailed => f.write_str("échec du handshake chiffré"),
             SyncError::Rejected => f.write_str("appairage refusé"),
+            SyncError::SasMismatch => f.write_str("codes de vérification différents"),
+            SyncError::WrongCode => f.write_str("code d'appairage incorrect"),
+            SyncError::Unreachable => f.write_str("ordinateur injoignable sur le réseau local"),
             SyncError::UnknownPeer => f.write_str("appareil inconnu ou révoqué"),
             SyncError::Protocol(why) => write!(f, "erreur de protocole : {why}"),
         }
@@ -121,10 +134,26 @@ impl std::error::Error for SyncError {}
 pub fn user_message(e: &anyhow::Error) -> String {
     let text = match e.downcast_ref::<SyncError>() {
         Some(SyncError::Rejected) => "Appairage annulé".to_string(),
-        Some(SyncError::OfferExpired) => "Le code d'appairage a expiré : recommencez depuis l'ordinateur".to_string(),
+        Some(SyncError::OfferExpired) => {
+            "Délai dépassé : l'appairage a expiré (2 minutes). Recommencez depuis l'ordinateur".to_string()
+        }
+        Some(SyncError::SasMismatch) => {
+            "Les codes ne correspondaient pas : appairage annulé par sécurité. Recommencez depuis l'ordinateur"
+                .to_string()
+        }
+        Some(SyncError::WrongCode) => {
+            "Code incorrect : vérifiez les 6 chiffres affichés par l'ordinateur et réessayez".to_string()
+        }
+        Some(SyncError::Unreachable) => {
+            "Impossible de joindre l'ordinateur sur le réseau local".to_string()
+        }
         Some(SyncError::TokenUsed) => "Ce code d'appairage a déjà servi : affichez-en un nouveau".to_string(),
         Some(SyncError::TooManyAttempts) => "Trop d'essais ratés : le code a été invalidé, recommencez".to_string(),
-        Some(SyncError::OfferInvalid(_)) => "Code d'appairage illisible : vérifiez qu'il commence par « nyxpair: »".to_string(),
+        Some(SyncError::OfferInvalid("code")) => "Saisissez les 6 chiffres affichés par l'ordinateur".to_string(),
+        Some(SyncError::OfferInvalid("adresse")) => {
+            "Adresse illisible : saisissez-la comme affichée sur l'ordinateur (ex. 192.168.1.20:47420)".to_string()
+        }
+        Some(SyncError::OfferInvalid(_)) => "QR code d'appairage illisible : affichez-en un nouveau sur l'ordinateur".to_string(),
         Some(SyncError::HandshakeFailed) => {
             "Connexion chiffrée impossible : code expiré ou appareil injoignable".to_string()
         }

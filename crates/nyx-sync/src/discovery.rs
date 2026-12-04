@@ -9,6 +9,11 @@
 //! relier ses annonces dans le temps (jusqu'à la prochaine rotation du
 //! secret), mais n'apprend ni nom, ni clé, ni identifiant d'appareil.
 //! Repli sans mDNS : [`crate::sync_with`] avec une IP saisie à la main.
+//!
+//! Pendant un appairage (2 min au plus), le PC annonce en plus
+//! `_nyx-pair._tcp` ([`PairAdvertiser`]) : le téléphone qui saisit le code
+//! à 6 chiffres le trouve ainsi ([`browse_pairing`]). L'annonce ne porte
+//! qu'un nom d'instance aléatoire, jamais le code.
 
 use anyhow::{anyhow, Result};
 use mdns_sd::{ServiceDaemon, ServiceEvent, ServiceInfo};
@@ -53,6 +58,76 @@ impl Drop for Advertiser {
         let _ = self.daemon.unregister(&self.fullname);
         let _ = self.daemon.shutdown();
     }
+}
+
+/// Service annoncé par un PC pendant un appairage (2 min au plus), pour
+/// que le téléphone qui saisit le code le trouve sans taper d'adresse.
+pub const PAIR_SERVICE_TYPE: &str = "_nyx-pair._tcp.local.";
+
+/// Annonce « appairage ouvert » ; retirée au `drop`. Nom d'instance
+/// aléatoire, TXT `v=1` seulement : ni nom, ni clé, ni code.
+pub struct PairAdvertiser {
+    daemon: ServiceDaemon,
+    fullname: String,
+}
+
+impl PairAdvertiser {
+    pub fn start(port: u16) -> Result<Self> {
+        let mut r = [0u8; 4];
+        getrandom::getrandom(&mut r).map_err(|e| anyhow!("CSPRNG indisponible : {e}"))?;
+        let id: String = r.iter().map(|b| format!("{b:02x}")).collect();
+        let daemon = ServiceDaemon::new().map_err(mdns)?;
+        let instance = format!("nyx-pair-{id}");
+        let host = format!("nyx-pair-{id}.local.");
+        let info = ServiceInfo::new(PAIR_SERVICE_TYPE, &instance, &host, "", port, &[("v", "1")][..])
+            .map_err(mdns)?
+            .enable_addr_auto();
+        let fullname = info.get_fullname().to_string();
+        daemon.register(info).map_err(mdns)?;
+        Ok(Self { daemon, fullname })
+    }
+}
+
+impl Drop for PairAdvertiser {
+    fn drop(&mut self) {
+        let _ = self.daemon.unregister(&self.fullname);
+        let _ = self.daemon.shutdown();
+    }
+}
+
+/// Cherche un PC en cours d'appairage, au plus `timeout` ; rend dès la
+/// première annonce résolue ses adresses (IPv4 d'abord ; IPv6 lien-local
+/// écartées, inutilisables sans interface). Vide : rien trouvé.
+pub fn browse_pairing(timeout: Duration) -> Result<Vec<SocketAddr>> {
+    let daemon = ServiceDaemon::new().map_err(mdns)?;
+    let rx = daemon.browse(PAIR_SERVICE_TYPE).map_err(mdns)?;
+    let deadline = Instant::now() + timeout;
+    let mut found: Vec<SocketAddr> = Vec::new();
+    while let Some(left) = deadline.checked_duration_since(Instant::now()) {
+        let Ok(ev) = rx.recv_timeout(left) else { break };
+        let ServiceEvent::ServiceResolved(svc) = ev else { continue };
+        found = pairing_addrs(svc.addresses.iter().map(|ip| ip.to_ip_addr()), svc.port);
+        if !found.is_empty() {
+            break;
+        }
+    }
+    let _ = daemon.stop_browse(PAIR_SERVICE_TYPE);
+    let _ = daemon.shutdown();
+    Ok(found)
+}
+
+/// Adresses utilisables d'une annonce, IPv4 d'abord.
+fn pairing_addrs(ips: impl Iterator<Item = std::net::IpAddr>, port: u16) -> Vec<SocketAddr> {
+    let mut v: Vec<std::net::IpAddr> = ips
+        .filter(|ip| !ip.is_loopback() && !ip.is_unspecified())
+        .filter(|ip| match ip {
+            std::net::IpAddr::V6(v6) => (v6.segments()[0] & 0xffc0) != 0xfe80,
+            std::net::IpAddr::V4(_) => true,
+        })
+        .collect();
+    v.sort_by_key(|ip| !ip.is_ipv4());
+    v.dedup();
+    v.into_iter().map(|ip| SocketAddr::new(ip, port)).collect()
 }
 
 /// Un appareil du profil trouvé sur le réseau.
@@ -132,4 +207,18 @@ pub fn sync_all(engine: &SyncEngine, timeout: Duration) -> Result<SyncSummary> {
         }
     }
     Ok(summary)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn adresses_d_appairage_ipv4_d_abord_sans_lien_local() {
+        let ips = ["fe80::1", "2a01:e0a::5", "192.168.1.20", "127.0.0.1", "0.0.0.0"].map(|s| s.parse().unwrap());
+        let v = pairing_addrs(ips.into_iter(), 47_420);
+        let want: Vec<SocketAddr> =
+            ["192.168.1.20:47420", "[2a01:e0a::5]:47420"].iter().map(|s| s.parse().unwrap()).collect();
+        assert_eq!(v, want);
+    }
 }

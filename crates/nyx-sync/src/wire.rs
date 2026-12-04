@@ -13,7 +13,7 @@ use serde::{de::DeserializeOwned, Serialize};
 use snow::{HandshakeState, TransportState};
 use std::io::{ErrorKind, Read, Write};
 use std::net::{SocketAddr, TcpStream};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::SyncError;
 
@@ -46,11 +46,20 @@ pub(crate) fn read_frame(s: &mut impl Read) -> Result<Vec<u8>> {
 
 /// Connexion TCP sortante avec délais.
 pub(crate) fn connect(addr: SocketAddr, timeout: Duration) -> Result<TcpStream> {
-    let s = TcpStream::connect_timeout(&addr, timeout.min(Duration::from_secs(5)))
-        .with_context(|| format!("connexion à {addr}"))?;
-    prepare(&s, timeout)?;
+    connect_within(addr, timeout.min(Duration::from_secs(5)), timeout)
+}
+
+/// Connexion TCP sortante : au plus `connect` pour joindre le pair, puis
+/// `io` pour chaque lecture/écriture.
+pub(crate) fn connect_within(addr: SocketAddr, connect: Duration, io: Duration) -> Result<TcpStream> {
+    let connect = connect.max(Duration::from_millis(50));
+    let s = TcpStream::connect_timeout(&addr, connect).with_context(|| format!("connexion à {addr}"))?;
+    prepare(&s, io)?;
     Ok(s)
 }
+
+/// Intervalle de sondage de [`Channel::wait_readable`] (annulation).
+const POLL: Duration = Duration::from_millis(100);
 
 pub(crate) fn prepare(s: &TcpStream, timeout: Duration) -> Result<()> {
     s.set_nonblocking(false)?;
@@ -79,8 +88,11 @@ pub(crate) fn hs_read_frame(hs: &mut HandshakeState, frame: &[u8]) -> Result<()>
     Ok(())
 }
 
-/// Code de confirmation à 6 chiffres dérivé du hash de handshake : identique
-/// des deux côtés si et seulement si personne ne s'est interposé.
+/// Code à 6 chiffres tiré des 8 premiers octets de `digest` (biais modulo
+/// < 2⁻⁴⁴, négligeable). Sert au code de vérification de l'appairage par
+/// saisie (`pairing`), calculé sur une empreinte qui lie le hash de
+/// handshake ET deux aléas engagés à l'avance : jamais sur le hash seul,
+/// qu'un intercepteur pourrait « moudre » en choisissant ses clés éphémères.
 pub fn confirmation_code(handshake_hash: &[u8]) -> String {
     let mut b = [0u8; 8];
     b.copy_from_slice(&handshake_hash[..8]);
@@ -106,6 +118,40 @@ impl Channel {
             .ok_or(SyncError::Protocol("clé statique du pair absente"))?;
         let noise = hs.into_transport_mode().map_err(noise)?;
         Ok(Self { stream, noise, hash, remote })
+    }
+
+    /// Délais de lecture/écriture pour la suite de la session.
+    pub fn set_timeout(&self, timeout: Duration) -> Result<()> {
+        prepare(&self.stream, timeout)
+    }
+
+    /// Attend que le pair ait quelque chose à dire (réponse d'un humain),
+    /// sans rien consommer : jusqu'à `deadline` (puis
+    /// [`SyncError::OfferExpired`]), en vérifiant `cancelled()` toutes les
+    /// ~100 ms (puis [`SyncError::Rejected`]). Connexion fermée : erreur
+    /// d'E/S `UnexpectedEof`.
+    pub fn wait_readable(&self, deadline: Instant, cancelled: &dyn Fn() -> bool) -> Result<()> {
+        let restore = self.stream.read_timeout()?;
+        let result = loop {
+            if cancelled() {
+                break Err(SyncError::Rejected.into());
+            }
+            let Some(left) = deadline.checked_duration_since(Instant::now()).filter(|d| !d.is_zero()) else {
+                break Err(SyncError::OfferExpired.into());
+            };
+            self.stream.set_read_timeout(Some(left.min(POLL).max(Duration::from_millis(1))))?;
+            let mut probe = [0u8; 1];
+            match self.stream.peek(&mut probe) {
+                Ok(0) => {
+                    break Err(std::io::Error::new(ErrorKind::UnexpectedEof, "connexion fermée par le pair").into());
+                }
+                Ok(_) => break Ok(()),
+                Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted) => {}
+                Err(e) => break Err(e.into()),
+            }
+        };
+        self.stream.set_read_timeout(restore)?;
+        result
     }
 
     pub fn send(&mut self, msg: &[u8]) -> Result<()> {
