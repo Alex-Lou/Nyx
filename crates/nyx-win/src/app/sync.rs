@@ -48,7 +48,7 @@ impl App {
         self.stop_sync(STOP_BEFORE_REKEY);
     }
 
-    fn send_sync(&self, cmd: Cmd) -> bool {
+    pub(super) fn send_sync(&self, cmd: Cmd) -> bool {
         match &self.sync {
             Some(s) => {
                 s.send(cmd);
@@ -105,6 +105,8 @@ impl App {
                 if changed {
                     self.reload_after_sync();
                 }
+                // Onglets reçus d'un autre appareil (cf. app::coffre).
+                self.check_received_tabs();
                 if was_syncing {
                     self.toast(&last.message);
                 }

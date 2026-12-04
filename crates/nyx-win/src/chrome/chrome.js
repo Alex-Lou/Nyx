@@ -47,7 +47,7 @@
     const pairHint = $('pair-hint');
     const pairOk = $('pair-ok');
     const pairCancel = $('pair-cancel');
-    const LOCK_KINDS = ['welcome', 'unlock', 'capsule', 'master'];
+    const LOCK_KINDS = ['welcome', 'unlock', 'capsule', 'master', 'backup'];
     let pairTimerId = 0;
 
     let shownUrl = '';
@@ -140,6 +140,22 @@
         },
     };
 
+    // Sauvegarde du coffre (réglages) : même panneau, phrase de passe.
+    const BACKUP_WARN = 'Sans la phrase de passe, la sauvegarde est illisible : personne ne peut la récupérer.';
+    const BACKUP = {
+        export: {
+            title: 'Exporter une sauvegarde chiffrée',
+            sub: 'Choisis une phrase de passe (12 caractères au moins), puis où enregistrer le fichier. ' + BACKUP_WARN,
+            ok: 'Chiffrer et enregistrer…', old: false, fresh: true,
+        },
+        restore: {
+            title: 'Restaurer une sauvegarde',
+            sub: 'Phrase de passe de la sauvegarde. Les données sont fusionnées : ce qui est plus récent ici est conservé. ' +
+                BACKUP_WARN,
+            ok: 'Restaurer', old: true, fresh: false,
+        },
+    };
+
     // (Re)dessine l'écran du coffre ; `fresh` = vient d'apparaître.
     function renderLock(fresh) {
         if (!overlay || !LOCK_KINDS.includes(overlay.kind)) {
@@ -153,7 +169,8 @@
         const welcome = kind === 'welcome';
         const unlock = kind === 'unlock';
         const importing = kind === 'capsule';
-        const m = kind === 'master' ? (MASTER[overlay.mode] || MASTER.define) : null;
+        const m = kind === 'master' ? (MASTER[overlay.mode] || MASTER.define)
+            : kind === 'backup' ? (BACKUP[overlay.mode] || BACKUP.restore) : null;
         const capsule = overlay.capsule;
         const found = capsule === 'found';
         if (fresh && welcome) defining = false;
@@ -169,8 +186,10 @@
                     : m.sub;
 
         passOld.hidden = !(m && m.old);
+        passOld.placeholder = kind === 'backup' ? 'Phrase de passe de la sauvegarde' : 'Mot de passe principal actuel';
         pass.hidden = !(unlock || (welcome && defining) || (m && m.fresh));
-        pass.placeholder = unlock ? 'Mot de passe principal' : 'Nouveau mot de passe (8 caractères min.)';
+        pass.placeholder = unlock ? 'Mot de passe principal'
+            : kind === 'backup' ? 'Phrase de passe (12 caractères min.)' : 'Nouveau mot de passe (8 caractères min.)';
         confirm.hidden = !((welcome && defining) || (m && m.fresh));
 
         capsuleBox.hidden = !(welcome || importing);
@@ -657,6 +676,10 @@
             send('setMaster', { passphrase: pass.value, confirm: confirm.value });
         } else if (kind === 'master' && overlay.mode === 'change') {
             send('changeMaster', { old: passOld.value, passphrase: pass.value, confirm: confirm.value });
+        } else if (kind === 'backup' && overlay.mode === 'export') {
+            send('backupPassphrase', { passphrase: pass.value, confirm: confirm.value });
+        } else if (kind === 'backup') {
+            send('backupPassphrase', { passphrase: passOld.value });
         } else if (kind === 'master' && overlay.mode === 'remove') {
             send('removeMaster', { passphrase: passOld.value });
         }

@@ -97,6 +97,12 @@ pub enum ChromeMsg {
     Update { action: UpdateCmd },
     /// Panneau d'import des mots de passe (CSV de Chrome ou Brave).
     PwImport { action: PwAction },
+    /// Sauvegarde du coffre : phrase de passe (export : + confirmation).
+    BackupPassphrase {
+        passphrase: Secret,
+        #[serde(default)]
+        confirm: Secret,
+    },
 }
 
 impl ChromeMsg {
@@ -224,6 +230,17 @@ pub enum Overlay {
     Revoke { id: String, name: String, error: String },
     /// Réglages › Importer : mots de passe exportés de Chrome ou Brave.
     PasswordImport { stage: PwStage, view: PwView, error: String },
+    /// Réglages › Sauvegarde du coffre : phrase de passe d'export (avec
+    /// confirmation) ou de restauration.
+    Backup { mode: BackupMode, error: String },
+}
+
+/// Saisie demandée par le panneau « Sauvegarde du coffre ».
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BackupMode {
+    Export,
+    Restore,
 }
 
 impl Overlay {
@@ -239,7 +256,8 @@ impl Overlay {
         | Self::Master { error, .. }
         | Self::Pairing { error, .. }
         | Self::Revoke { error, .. }
-        | Self::PasswordImport { error, .. }) = self;
+        | Self::PasswordImport { error, .. }
+        | Self::Backup { error, .. }) = self;
         *error = message.to_string();
     }
 

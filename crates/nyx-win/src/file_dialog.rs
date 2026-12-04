@@ -23,7 +23,8 @@ use windows::Win32::System::Com::{
 };
 use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::Shell::{
-    FileOpenDialog, IFileOpenDialog, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST, SIGDN_FILESYSPATH,
+    FileOpenDialog, FileSaveDialog, IFileOpenDialog, IFileSaveDialog, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM,
+    FOS_OVERWRITEPROMPT, FOS_PATHMUSTEXIST, SIGDN_FILESYSPATH,
 };
 
 /// Demande un fichier CSV ; `None` si l'utilisateur annule (ou en cas
@@ -60,4 +61,65 @@ fn pick(hwnd: HWND) -> Option<PathBuf> {
         let path = take_pwstr(item.GetDisplayName(SIGDN_FILESYSPATH).ok()?);
         (!path.is_empty()).then(|| PathBuf::from(path))
     }
+}
+
+// ── Sauvegarde du coffre (`.nyxbak`) ────────────────────────────────────
+
+/// Exécute `f` avec COM initialisé (équilibré) sur le thread UI.
+fn with_com<T>(owner: &Window, f: impl FnOnce(HWND) -> Option<T>) -> Option<T> {
+    let hwnd = HWND(owner.hwnd() as *mut core::ffi::c_void);
+    // SAFETY : COM sur le thread UI ; initialisation équilibrée ci-dessous.
+    let init = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
+    let out = f(hwnd);
+    if init.is_ok() {
+        // SAFETY : équilibre le CoInitializeEx réussi ci-dessus.
+        unsafe { CoUninitialize() };
+    }
+    out
+}
+
+/// Choisit une sauvegarde à restaurer ; `None` si annulé.
+pub fn pick_backup(owner: &Window) -> Option<PathBuf> {
+    with_com(owner, |hwnd| {
+        let filters = [
+            COMDLG_FILTERSPEC { pszName: w!("Sauvegardes Nyx (*.nyxbak)"), pszSpec: w!("*.nyxbak") },
+            COMDLG_FILTERSPEC { pszName: w!("Tous les fichiers (*.*)"), pszSpec: w!("*.*") },
+        ];
+        // SAFETY : comme `pick` — interface locale, chaînes statiques.
+        unsafe {
+            let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+            dialog.SetFileTypes(&filters).ok()?;
+            dialog.SetFileTypeIndex(1).ok()?;
+            dialog.SetTitle(w!("Restaurer une sauvegarde du coffre")).ok()?;
+            let options = dialog.GetOptions().ok()?;
+            dialog.SetOptions(options | FOS_FILEMUSTEXIST | FOS_PATHMUSTEXIST | FOS_FORCEFILESYSTEM).ok()?;
+            dialog.Show(Some(hwnd)).ok()?;
+            let item = dialog.GetResult().ok()?;
+            let path = take_pwstr(item.GetDisplayName(SIGDN_FILESYSPATH).ok()?);
+            (!path.is_empty()).then(|| PathBuf::from(path))
+        }
+    })
+}
+
+/// Demande où enregistrer la sauvegarde (`name` proposé) ; `None` si annulé.
+pub fn save_backup(owner: &Window, name: &str) -> Option<PathBuf> {
+    with_com(owner, |hwnd| {
+        let filters = [COMDLG_FILTERSPEC { pszName: w!("Sauvegarde Nyx (*.nyxbak)"), pszSpec: w!("*.nyxbak") }];
+        let name = windows::core::HSTRING::from(name);
+        // SAFETY : interface locale ; `name` (HSTRING) et `filters` vivent
+        // pendant les appels.
+        unsafe {
+            let dialog: IFileSaveDialog = CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+            dialog.SetFileTypes(&filters).ok()?;
+            dialog.SetDefaultExtension(w!("nyxbak")).ok()?;
+            dialog.SetFileName(&name).ok()?;
+            dialog.SetTitle(w!("Exporter une sauvegarde chiffrée")).ok()?;
+            let options = dialog.GetOptions().ok()?;
+            dialog.SetOptions(options | FOS_OVERWRITEPROMPT | FOS_PATHMUSTEXIST | FOS_FORCEFILESYSTEM).ok()?;
+            dialog.Show(Some(hwnd)).ok()?;
+            let item = dialog.GetResult().ok()?;
+            let path = take_pwstr(item.GetDisplayName(SIGDN_FILESYSPATH).ok()?);
+            (!path.is_empty()).then(|| PathBuf::from(path))
+        }
+    })
 }

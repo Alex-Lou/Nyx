@@ -20,6 +20,8 @@
 //! global par la couche JNI. Aucune clé n'apparaît dans un message d'erreur.
 
 mod capture;
+/// Adresses, sauvegarde du coffre, envoi d'onglets (`NyxCoffre`).
+mod coffre;
 mod data;
 mod suggest;
 
@@ -31,6 +33,7 @@ use vault::keymode::{self, KeyError, Startup};
 use vault::{Key, Passphrase, RawKey, Vault, RAW_KEY_LEN};
 
 pub use capture::{capture_offer, capture_save, CaptureOffer};
+pub use coffre::{backup_check, backup_open, backup_seal, restore_json};
 pub use data::*;
 pub use suggest::{rank as rank_suggestions, Candidate, Kind as SuggestionKind, Suggestion, MAX_SUGGESTIONS};
 

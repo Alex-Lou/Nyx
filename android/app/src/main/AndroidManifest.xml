@@ -43,6 +43,9 @@
          Android demande toujours la confirmation de l'utilisateur, et
          l'autorisation « Installer des applis inconnues » pour Nyx. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- « Envoyer à un appareil » : notification « Onglet reçu ». Demandée
+         (Android 13+) seulement au premier envoi ou à la première réception. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Téléchargements vers Download/ : inutile à partir d'Android 10 (API 29). -->
     <uses-permission
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
@@ -171,6 +174,12 @@
             android:name=".DownloadsActivity"
             android:exported="false"
             android:theme="@style/Theme.Nyx" />
+        <!-- Sauvegarde du coffre (export chiffré / restauration, SAF). -->
+        <activity
+            android:name=".BackupActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Nyx"
+            android:windowSoftInputMode="adjustResize" />
 
         <!-- Import des mots de passe exportés de Chrome / Brave. Exportée
              UNIQUEMENT pour recevoir un fichier CSV (« Partager › Nyx » ou

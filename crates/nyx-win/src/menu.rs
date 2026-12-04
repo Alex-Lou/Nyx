@@ -38,6 +38,8 @@ pub enum MenuCmd {
     Settings,
     /// Mise à jour disponible (entrée présente seulement dans ce cas).
     Update,
+    /// « Envoyer à… » un appareil lié (`app::coffre`).
+    SendTab,
 }
 
 impl MenuCmd {
@@ -112,6 +114,7 @@ pub fn view(url: &str, zoom: f64, update: Option<String>, guard: GuardState) -> 
             entry(MenuCmd::ViewSource, "Voir le code source", inspect),
             entry(MenuCmd::Console, "Console (lecture seule)", inspect),
             MenuEntry { cmd: MenuCmd::AllowSite, label: guard_label(guard).into(), enabled: inspect },
+            entry(MenuCmd::SendTab, "Envoyer à…", inspect),
         ],
         zoom: vec![
             entry(MenuCmd::ZoomOut, "−", tab && percent > ZOOM_STEPS[0]),
@@ -222,7 +225,8 @@ mod tests {
     #[test]
     fn geometry_matches_css() {
         let v = view("https://a.b/", 1.0, None, GuardState::default());
-        assert_eq!(height(&v), 12.0 + 5.0 * 32.0 + 9.0);
+        // 4 entrées (dont « Envoyer à… ») + zoom + Paramètres.
+        assert_eq!(height(&v), 12.0 + 6.0 * 32.0 + 9.0);
         assert_eq!(rect(&v, 1000.0, 80.0), (1000.0 - 248.0 - 8.0, 80.0, 248.0, height(&v)));
         assert_eq!(rect(&v, 100.0, 80.0).0, 0.0, "fenêtre étroite");
         let css = crate::chrome::CSS;

@@ -183,6 +183,11 @@ pub fn build(
     let ipc_proxy = proxy.clone();
     let on_ipc = move |request: wry::http::Request<String>| {
         let source = request.uri().to_string();
+        // Adresses (pont `address_autofill.js`) : contexte revalidé par l'app.
+        if let Some(msg) = nyx_core::address_autofill::parse_message(request.body()) {
+            let _ = ipc_proxy.send_event(UserEvent::Address { tab: id, source, msg });
+            return;
+        }
         let event = match ContentMsg::parse(request.body()) {
             Some(ContentMsg::Password { username, password, host }) => {
                 content_ipc::password_host(&source, &ipc_shared.current.borrow(), &host)
@@ -227,6 +232,7 @@ pub fn build(
         .with_devtools(cfg!(debug_assertions))
         .with_hotkeys_zoom(true)
         .with_initialization_script_for_main_only(CAPTURE_JS, true)
+        .with_initialization_script_for_main_only(nyx_core::address_autofill::BRIDGE_JS, true)
         .with_initialization_script_for_main_only(secrets.page_script(), false)
         .with_asynchronous_custom_protocol("nyx".into(), on_protocol)
         .with_ipc_handler(on_ipc)

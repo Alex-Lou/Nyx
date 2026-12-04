@@ -1,3 +1,5 @@
+pub mod addresses;
+pub mod backup;
 mod bookmarks;
 mod chrome;
 mod db;
@@ -9,16 +11,21 @@ pub mod keymode;
 mod models;
 mod passwords;
 mod settings;
+pub mod tab_queue;
 pub mod sync;
 #[cfg(test)]
 mod sync_tests;
+#[cfg(test)]
+mod addresses_tests;
 
+pub use addresses::Address;
 pub use chrome::read_chrome_history;
 pub use key::{Key, Passphrase, RawKey, RAW_KEY_LEN};
 pub use history::VisitedUrl;
 pub use models::{Bookmark, HistoryEntry, Password};
 pub use passwords::ImportOutcome;
 pub use sync::{ApplyStats, Change, Record, RecordData, Table};
+pub use tab_queue::{QueuedTab, ReceivedTab};
 
 use anyhow::Result;
 use rusqlite::Connection;
@@ -167,6 +174,76 @@ impl Vault {
 
     pub fn set_setting(&self, key: &str, value: &str) -> Result<()> {
         settings::set(&self.conn, &self.device, key, value)
+    }
+
+    // ── Adresses ───────────────────────────────────────────────────────────
+
+    /// Adresses actives, les plus récemment modifiées d'abord.
+    pub fn list_addresses(&self) -> Result<Vec<Address>> {
+        addresses::list(&self.conn)
+    }
+
+    pub fn address(&self, uuid: &str) -> Result<Option<Address>> {
+        addresses::get(&self.conn, uuid)
+    }
+
+    /// Ajoute (`uuid` vide) ou modifie une adresse ; rend son uuid.
+    pub fn save_address(&self, a: &Address) -> Result<String> {
+        addresses::save(&self.conn, &self.device, a)
+    }
+
+    /// Supprime (pierre tombale synchronisée) ; `false` si introuvable.
+    pub fn delete_address(&self, uuid: &str) -> Result<bool> {
+        addresses::delete(&self.conn, &self.device, uuid)
+    }
+
+    // ── Envoyer à un appareil (files locales, voir `tab_queue`) ────────────
+
+    /// Met un onglet en attente pour l'appareil `target`. Préférer
+    /// `nyx_sync::SyncEngine::send_tab`, qui vérifie d'abord que `target`
+    /// est un appareil appairé actif.
+    pub fn tab_enqueue(&self, target: &str, url: &str, title: &str) -> Result<String> {
+        tab_queue::enqueue(&self.conn, target, url, title, tab_queue::now_ms())
+    }
+
+    /// Onglets en attente pour `target` (non expirés).
+    pub fn tab_outbox_for(&self, target: &str) -> Result<Vec<QueuedTab>> {
+        tab_queue::outbox_for(&self.conn, target, tab_queue::now_ms())
+    }
+
+    /// Nombre d'onglets en attente d'envoi, tous appareils.
+    pub fn tab_outbox_len(&self) -> Result<usize> {
+        tab_queue::outbox_len(&self.conn, tab_queue::now_ms())
+    }
+
+    /// Retire des onglets livrés.
+    pub fn tab_outbox_remove(&self, ids: &[String]) -> Result<()> {
+        tab_queue::outbox_remove(&self.conn, ids)
+    }
+
+    /// Oublie tout ce qui attendait pour `target` (appareil retiré).
+    pub fn tab_outbox_forget(&self, target: &str) -> Result<usize> {
+        tab_queue::outbox_forget(&self.conn, target)
+    }
+
+    /// Range des onglets reçus ; rend le nombre de nouveaux.
+    pub fn tab_inbox_add(&self, from_device: &str, from_name: &str, items: &[QueuedTab]) -> Result<usize> {
+        tab_queue::inbox_add(&self.conn, from_device, from_name, items, tab_queue::now_ms())
+    }
+
+    /// Onglets reçus (non expirés), les plus récents d'abord.
+    pub fn tab_inbox(&self) -> Result<Vec<ReceivedTab>> {
+        tab_queue::inbox(&self.conn, tab_queue::now_ms())
+    }
+
+    /// Onglets reçus pas encore signalés (marqués signalés au passage).
+    pub fn tab_inbox_take_unseen(&self) -> Result<Vec<ReceivedTab>> {
+        tab_queue::inbox_take_unseen(&self.conn, tab_queue::now_ms())
+    }
+
+    /// Retire un onglet reçu (ouvert ou ignoré) et le rend.
+    pub fn tab_inbox_take(&self, id: &str) -> Result<Option<ReceivedTab>> {
+        tab_queue::inbox_take(&self.conn, id)
     }
 
     // ── Synchronisation (bas niveau, utilisé par `nyx-sync`) ───────────────

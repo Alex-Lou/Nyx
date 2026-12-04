@@ -44,7 +44,14 @@ CREATE TABLE IF NOT EXISTS settings (
 /// Version courante du schéma (valeur de `PRAGMA user_version`).
 /// v3 : métadonnées de synchronisation (uuid, HLC, pierres tombales…),
 /// voir `sync.rs`.
-const LATEST: i64 = 3;
+/// v4 : adresses postales synchronisées (`addresses.rs`).
+/// v5 : files « Envoyer à un appareil » (`tab_queue.rs`), locales, jamais
+/// synchronisées comme tables.
+///
+/// Un coffre plus récent ouvert par une version plus ancienne de Nyx reste
+/// lisible : la boucle ne migre que vers le haut et les tables inconnues
+/// sont simplement ignorées.
+const LATEST: i64 = 5;
 
 pub(crate) fn has_column(conn: &Connection, table: &str, column: &str) -> Result<bool> {
     let n: i64 = conn.query_row(
@@ -79,6 +86,10 @@ fn migrate(conn: &Connection) -> Result<()> {
                 tx.execute_batch(V2_SETTINGS)?;
                 crate::sync::migrate_v3(&tx)?
             }
+            // Table neuve, colonnes de synchronisation comprises : aucune
+            // ligne existante à remplir.
+            4 => tx.execute_batch(crate::addresses::V4_ADDRESSES)?,
+            5 => tx.execute_batch(crate::tab_queue::V5_TAB_QUEUE)?,
             _ => unreachable!("migration inconnue"),
         }
         tx.pragma_update(None, "user_version", next)?;

@@ -84,7 +84,8 @@ impl App {
                 let _ = tab.view.focus();
             }
             MenuCmd::AllowSite if inspect => self.toggle_guard_allow(id),
-            MenuCmd::ViewSource | MenuCmd::Console | MenuCmd::AllowSite | MenuCmd::Update => {}
+            MenuCmd::SendTab if inspect => self.send_tab_menu(id),
+            MenuCmd::ViewSource | MenuCmd::Console | MenuCmd::AllowSite | MenuCmd::Update | MenuCmd::SendTab => {}
         }
     }
 

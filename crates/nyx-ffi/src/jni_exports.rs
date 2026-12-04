@@ -15,6 +15,8 @@ use jni::objects::{JByteArray, JClass, JIntArray, JObjectArray, JString};
 use jni::sys::{jboolean, jstring, JNI_FALSE, JNI_TRUE};
 use jni::JNIEnv;
 
+/// `io.nyx.browser.NyxCoffre` : adresses, sauvegarde du coffre, envoi d'onglets.
+mod coffre;
 /// NyxGuard : listes, popups, navigations, cosmétique (méthodes de `NyxCore`).
 mod guard;
 /// `io.nyx.browser.NyxImport` : import des mots de passe (CSV Chrome/Brave).
