@@ -39,8 +39,11 @@ class TabSession(context: Context, private val snapshot: () -> Snapshot) {
     /** Onglet enregistré ; [url] vide = page Nouvel onglet. */
     data class Saved(val url: String, val title: String, val desktop: Boolean)
 
-    /** Onglets dans l'ordre et index de l'onglet actif. */
-    data class Snapshot(val tabs: List<Saved>, val active: Int)
+    /**
+     * Onglets dans l'ordre, index de l'onglet actif et onglets normaux
+     * fermés récemment ([ClosedTabs], le plus récent d'abord).
+     */
+    data class Snapshot(val tabs: List<Saved>, val active: Int, val closed: List<Saved> = emptyList())
 
     private val app = context.applicationContext
     private val main = Handler(Looper.getMainLooper())
@@ -80,7 +83,10 @@ class TabSession(context: Context, private val snapshot: () -> Snapshot) {
         if (json == lastWritten) return
         lastWritten = json
         val target = file(app)
-        io.execute { write(target, json) }
+        io.execute {
+            // Dernier onglet normal annoncé à WuOS (ShortcutsProvider).
+            if (write(target, json)) notifyLastTab(app)
+        }
     }
 
     /**
@@ -179,10 +185,13 @@ class TabSession(context: Context, private val snapshot: () -> Snapshot) {
             for (t in s.tabs.take(MAX_TABS)) {
                 tabs.put(JSONObject().put("u", t.url).put("t", t.title).put("d", t.desktop))
             }
+            val closed = JSONArray()
+            for (t in s.closed.take(ClosedTabs.MAX)) closed.put(JSONObject().put("u", t.url).put("t", t.title))
             return JSONObject()
                 .put("v", VERSION)
                 .put("a", s.active.coerceIn(0, (tabs.length() - 1).coerceAtLeast(0)))
                 .put("t", tabs)
+                .put("c", closed)
                 .toString()
         }
 
@@ -195,14 +204,27 @@ class TabSession(context: Context, private val snapshot: () -> Snapshot) {
                 val t = arr.optJSONObject(i) ?: continue
                 entry(t.optString("u"), t.optString("t"), t.optBoolean("d"))?.let { tabs.add(it) }
             }
-            if (tabs.isEmpty()) null else Snapshot(tabs, o.optInt("a", 0).coerceIn(0, tabs.size - 1))
+            // Fermés récemment : vraies pages seulement (jamais de Nouvel onglet vide).
+            val closed = ArrayList<Saved>()
+            val c = o.optJSONArray("c")
+            if (c != null) {
+                for (i in 0 until minOf(c.length(), ClosedTabs.MAX)) {
+                    val t = c.optJSONObject(i) ?: continue
+                    entry(t.optString("u"), t.optString("t"), false)?.takeIf { it.url.isNotEmpty() }?.let { closed.add(it) }
+                }
+            }
+            when {
+                tabs.isNotEmpty() -> Snapshot(tabs, o.optInt("a", 0).coerceIn(0, tabs.size - 1), closed)
+                closed.isNotEmpty() -> Snapshot(emptyList(), 0, closed)
+                else -> null
+            }
         } catch (e: JSONException) {
             Log.w(TAG, "Session illisible", e)
             null
         }
 
-        /** Fil dédié : chiffre puis remplace le fichier d'un seul coup. */
-        private fun write(target: File, json: String) {
+        /** Fil dédié : chiffre puis remplace le fichier d'un seul coup ; vrai si écrit. */
+        private fun write(target: File, json: String): Boolean {
             val tmp = File(target.path + ".tmp")
             try {
                 val blob = KeyStoreWrap.wrap(json.toByteArray(Charsets.UTF_8))
@@ -211,6 +233,7 @@ class TabSession(context: Context, private val snapshot: () -> Snapshot) {
                     out.fd.sync()
                 }
                 if (!tmp.renameTo(target)) throw IOException("renommage impossible")
+                return true
             } catch (e: IOException) {
                 Log.w(TAG, "Session non enregistrée", e)
                 tmp.delete()
@@ -224,6 +247,32 @@ class TabSession(context: Context, private val snapshot: () -> Snapshot) {
                 Log.w(TAG, "Session non enregistrée", e)
                 tmp.delete()
             }
+            return false
+        }
+
+        private fun notifyLastTab(context: Context) {
+            try {
+                context.contentResolver.notifyChange(ShortcutsProvider.LAST_TAB_URI, null)
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "Avis au provider impossible", e)
+            }
+        }
+
+        /**
+         * Onglet actif enregistré (onglet normal, vraie page), lu de façon
+         * bloquante pour [ShortcutsProvider] ; `null` si rien, réglage coupé
+         * ou fichier illisible. Jamais un onglet privé (jamais enregistrés).
+         */
+        fun readActive(context: Context): Saved? {
+            val app = context.applicationContext
+            if (!enabled(app)) return null
+            val s = try {
+                read(file(app))
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "Session illisible", e)
+                null
+            } ?: return null
+            return s.tabs.getOrNull(s.active)?.takeIf { it.url.isNotEmpty() }
         }
 
         /** Fil dédié : `null` si absent, illisible ou clé changée. */
