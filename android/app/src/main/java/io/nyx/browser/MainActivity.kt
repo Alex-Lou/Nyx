@@ -391,6 +391,8 @@ class MainActivity : AppCompatActivity() {
         menu.add(MENU_DESKTOP, R.string.menu_desktop, GROUP_PAGE)
             .checkable(tab?.desktop == true)
             .enabled(tab != null)
+        // Mode lecture (cf. ReaderMode).
+        menu.add(MENU_READER, R.string.reader_menu, GROUP_PAGE).enabled(tab != null && ReaderMode.canRead(url))
         menu.add(MENU_INSTALL, R.string.menu_install, GROUP_TOOLS)
             .enabled(tab != null && NyxCore.safeCanInstall(url))
         menu.add(MENU_SOURCE, R.string.menu_source, GROUP_TOOLS).enabled(tab != null && bookmarkable(url))
@@ -412,6 +414,7 @@ class MainActivity : AppCompatActivity() {
                 MENU_PRIVATE_TAB -> openTab(null, isPrivate = true)
                 MENU_FIND -> openFindBar()
                 MENU_DESKTOP -> toggleDesktop()
+                MENU_READER -> tab?.let { ReaderMode.open(this, it) }
                 MENU_INSTALL -> tab?.let { WebAppInstaller.start(this, it.webView, it.pageUrl) }
                 MENU_SOURCE -> tab?.let { PageTools.viewSource(this, it.webView, it.pageUrl) }
                 MENU_CONSOLE -> tab?.let { PageTools.showConsole(this, it.console, tabLabel(it)) }
@@ -1206,6 +1209,7 @@ class MainActivity : AppCompatActivity() {
         const val MENU_GUARD_ALLOW = 12
         const val MENU_UPDATE = 13
         const val MENU_PRIVATE_TAB = 14
+        const val MENU_READER = 15
 
         // Groupes du menu principal (séparateur entre deux groupes).
         const val GROUP_UPDATE = 0

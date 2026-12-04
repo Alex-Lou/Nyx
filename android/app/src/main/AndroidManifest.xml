@@ -131,6 +131,13 @@
             android:exported="false"
             android:theme="@style/Theme.Nyx" />
 
+        <!-- Mode lecture (article nettoyé, WebView sans JavaScript). -->
+        <activity
+            android:name=".ReaderActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation"
+            android:exported="false"
+            android:theme="@style/Theme.Nyx" />
+
         <!-- Applis web installées : un document (tâche) par appli dans les
              Récents, nom et icône via setTaskDescription. Lancées par leur
              raccourci épinglé (identité de Nyx) ou par les Réglages : jamais

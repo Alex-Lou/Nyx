@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Mode lecture (ReaderMode, ReaderActivity). -->
+<resources>
+    <!-- Mode lecture -->
+    <string name="reader_menu">Mode lecture</string>
+    <string name="reader_title">Mode lecture</string>
+    <string name="reader_none">Pas d\'article à mettre en lecture sur cette page</string>
+    <string name="reader_failed">Mode lecture indisponible sur cette page</string>
+    <string name="reader_minutes">%1$d min de lecture</string>
+    <string name="reader_smaller">A−</string>
+    <string name="reader_larger">A+</string>
+    <string name="reader_serif">Aa</string>
+    <string name="cd_reader_smaller">Réduire le texte</string>
+    <string name="cd_reader_larger">Agrandir le texte</string>
+    <string name="cd_reader_serif">Police avec empattements</string>
+    <string name="cd_reader_sans">Police sans empattements</string>
+    <string name="reader_size">Texte à %1$d %%</string>
+</resources>
