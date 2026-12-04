@@ -1,0 +1,2 @@
+! Banc NyxGuard : liste d'hameçonnage de test (format malware-filter, variante uBlock Origin).
+||phish.nyxtest.example^

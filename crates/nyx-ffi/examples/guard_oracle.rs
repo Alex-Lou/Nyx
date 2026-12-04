@@ -2,7 +2,8 @@
 //! expose les VRAIES décisions de `nyx_ffi::guard_api` (celles qu'appelle
 //! Android) sur stdin/stdout, une requête JSON par ligne.
 //!
-//! `cargo run -p nyx-ffi --example guard_oracle -- <liste.txt> [badware.txt]`
+//! `cargo run -p nyx-ffi --example guard_oracle -- <liste.txt> [badware.txt] [phishing=<liste.txt>]`
+//! (listes suivantes : malveillance, ou hameçonnage avec `phishing=`)
 //!
 //! Requêtes : `{"op":"block","url","src","type","top"}`,
 //! `{"op":"popup","url","opener"}`, `{"op":"nav","url","from","gesture"}`,
@@ -10,18 +11,32 @@
 //! `{"op":"generic","frame","top","msg"}`, `{"op":"allowed","url","opener","anchor"}`,
 //! `{"op":"tabunder","url","from","anchor","popup"}`, `{"op":"dialog","kind","frame","top","shown"}`,
 //! `{"op":"ws","url","frame","top"}`, `{"op":"page","frame","top","msg"}`
-//! (message du script de page, comme le pont Windows). Réponse : `{"r": …}`.
+//! (message du script de page, comme le pont Windows) ; pack « sûreté &
+//! défense » : `{"op":"typed","url"}`, `{"op":"alert","url","kind"}`,
+//! `{"op":"query","url","kind"}`, `{"op":"text","url","kind"}`,
+//! `{"op":"https","url"}`, `{"op":"download","name","mime","url","page","typed"}`,
+//! `{"op":"fp"}`, `{"op":"setallow","hosts"}`. Réponse : `{"r": …}`.
 
 use std::io::{BufRead, Write};
 
+use nyx_core::adfilter::ListKind;
 use nyx_ffi::guard_api;
 use serde_json::{json, Value};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let lists: Vec<Vec<u8>> = args.iter().map(|p| std::fs::read(p).expect("liste")).collect();
-    let malware: Vec<bool> = (0..lists.len()).map(|i| i > 0).collect();
-    let stats = guard_api::build(&lists, &malware, "");
+    let mut lists = Vec::new();
+    let mut kinds = Vec::new();
+    for (i, a) in args.iter().enumerate() {
+        let (path, kind) = match a.strip_prefix("phishing=") {
+            Some(p) => (p, ListKind::Phishing),
+            None if i > 0 => (a.as_str(), ListKind::Malware),
+            None => (a.as_str(), ListKind::Ads),
+        };
+        lists.push(std::fs::read(path).expect("liste"));
+        kinds.push(kind);
+    }
+    let stats = guard_api::build_kinds(&lists, &kinds, "");
     eprintln!("oracle prêt : {stats}");
     let stdin = std::io::stdin();
     let mut out = std::io::stdout().lock();
@@ -54,6 +69,17 @@ fn main() {
                 json!({ "reply": p.reply, "blocked": p.blocked, "tap": p.tap })
             }
             "type" => json!(nyx_ffi::resource_type_full(&s("url"), &s("accept"), &s("dest"))),
+            "typed" => json!(guard_api::check_typed(&s("url"))),
+            "alert" => json!(guard_api::alert_json(&s("url"), &s("kind"))),
+            "query" => json!(guard_api::interstitial_query(&s("url"), &s("kind"))),
+            "text" => json!(guard_api::alert_text(&s("url"), &s("kind"))),
+            "https" => json!(guard_api::https_upgrade(&s("url"))),
+            "download" => json!(guard_api::download_alert(&s("name"), &s("mime"), &s("url"), &s("page"), &s("typed"))),
+            "fp" => json!(guard_api::fp_script()),
+            "setallow" => {
+                guard_api::set_allowlist(&s("hosts"));
+                Value::Null
+            }
             _ => Value::Null,
         };
         if writeln!(out, "{}", json!({ "r": r })).is_err() || out.flush().is_err() {
