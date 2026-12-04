@@ -254,3 +254,18 @@ fn roots() {
     assert_eq!(root_of("data:x"), None);
     assert_eq!(root_of("https://"), None);
 }
+
+#[test]
+fn redirect_parts_decode() {
+    let f = rich();
+    let Decision::Redirect(data) = f.check("https://ads.example/gpt.js", "https://news.example/", "script") else {
+        panic!("substitut attendu");
+    };
+    let (mime, body) = redirect_parts(&data).expect("data:");
+    assert_eq!(mime, "application/javascript");
+    assert!(!body.is_empty());
+    assert_eq!(redirect_parts("data:image/gif;base64,R0lG"), Some(("image/gif", b"GIF".to_vec())));
+    assert_eq!(redirect_parts("data:;base64,"), Some(("application/octet-stream", Vec::new())));
+    assert_eq!(redirect_parts("data:text/plain,abc"), None);
+    assert_eq!(redirect_parts("https://x/"), None);
+}

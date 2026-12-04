@@ -1,10 +1,17 @@
 //! WebView d'un onglet de contenu : construction + câblage des handlers.
 //!
 //! Chaque handler ne fait que (1) demander la décision à `nav`/`adblock`/
-//! `content_ipc` (donc à nyx-core) et (2) poster un `UserEvent` à la boucle
-//! principale : aucun accès direct à l'état de l'app depuis un callback
-//! WebView2.
+//! `guard`/`content_ipc` (donc à nyx-core) et (2) poster un `UserEvent` à la
+//! boucle principale : aucun accès direct à l'état de l'app depuis un
+//! callback WebView2.
+//!
+//! NyxGuard : `assets/nyxguard/content.js` (précédé du pont
+//! `guard_bridge.js`) en début de document dans TOUS les cadres — wry pose
+//! ses scripts d'initialisation par `AddScriptToExecuteOnDocumentCreated`,
+//! qui vaut aussi pour les iframes sous Windows, quel que soit
+//! `for_main_frame_only`.
 
+use std::ops::Deref;
 use std::rc::Rc;
 use std::sync::Mutex;
 
@@ -17,10 +24,12 @@ use wry::{
 
 use crate::app::{Responder, UserEvent};
 use crate::content_ipc::{self, ContentMsg};
+use crate::guard::Secrets;
+use crate::menu::GuardState;
 use crate::nav::{self, Nav};
 use crate::protocol::{self, Route};
 use crate::tabs::TabId;
-use crate::webview2::{self, TabShared};
+use crate::webview2::{self, Hooks, TabShared};
 use crate::adblock;
 
 /// Capture des identifiants : même script que le desktop, cadre principal.
@@ -34,6 +43,49 @@ pub const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI";
 /// Couleur de fond avant le premier rendu (`--nyx-deep`).
 pub const BACKGROUND: (u8, u8, u8, u8) = (0x0a, 0x0a, 0x18, 0xff);
 
+/// WebView d'un onglet et ses gestionnaires COM. Ordre des champs = ordre
+/// de destruction : gestionnaires retirés AVANT la WebView.
+pub struct ContentView {
+    /// Seulement détruit (retire les gestionnaires COM de l'onglet).
+    _hooks: Hooks,
+    view: WebView,
+    shared: Rc<TabShared>,
+}
+
+impl Deref for ContentView {
+    type Target = WebView;
+
+    fn deref(&self) -> &WebView {
+        &self.view
+    }
+}
+
+impl ContentView {
+    /// Chargement décidé par l'app (barre d'adresse, Accueil, favori, page
+    /// interne) : jamais bloqué par NyxGuard.
+    pub fn load(&self, url: &str) {
+        self.shared.guard.borrow_mut().app_load(url);
+        let _ = self.view.load_url(url);
+    }
+
+    /// « Continuer quand même » vers un site malveillant (cet hôte, cet onglet).
+    pub fn proceed(&self, url: &str) {
+        self.shared.guard.borrow_mut().proceed(url);
+        let _ = self.view.load_url(url);
+    }
+
+    /// NyxGuard sur la page affichée (menu ⋮).
+    pub fn guard_state(&self) -> GuardState {
+        let allowed = nyx_core::guard_api::allowlisted(&self.shared.current.borrow());
+        GuardState { blocked: self.shared.guard.borrow().blocked, allowed }
+    }
+
+    /// Réponse au dialogue JS en attente (sinon rien).
+    pub fn answer_dialog(&self, accept: bool, text: Option<&str>) {
+        self.shared.answer_dialog(accept, text);
+    }
+}
+
 /// Construit la WebView de l'onglet `id` chargeant `url` (URL moteur).
 pub fn build(
     window: &Window,
@@ -43,8 +95,11 @@ pub fn build(
     url: &str,
     bounds: Rect,
     visible: bool,
-) -> wry::Result<WebView> {
+) -> wry::Result<ContentView> {
     let shared = Rc::new(TabShared::default());
+    // Premier chargement : décidé par l'app (onglet, fenêtre déjà vérifiée).
+    shared.guard.borrow_mut().app_load(url);
+    let secrets = Rc::new(Secrets::random());
 
     let nav_shared = shared.clone();
     let nav_proxy = proxy.clone();
@@ -72,25 +127,9 @@ pub fn build(
         }
     };
 
-    let popup_shared = shared.clone();
-    let popup_proxy = proxy.clone();
-    let on_new_window = move |target: String, _features| {
-        // Jamais de fenêtre popup : nouvel onglet, après la même décision.
-        // Une action interne n'ouvre jamais d'onglet ; un popup publicitaire
-        // connu (NyxGuard) non plus.
-        if adblock::is_ad_popup(&target, &popup_shared.current.borrow()) {
-            return NewWindowResponse::Deny;
-        }
-        let url = match nav::decide(&target, &popup_shared.current.borrow(), adblock::guard()) {
-            Nav::Allow => Some(target),
-            Nav::Redirect(to) => Some(to.to_string()),
-            Nav::Deny | Nav::Action(_) => None,
-        };
-        if let Some(url) = url {
-            let _ = popup_proxy.send_event(UserEvent::OpenTab { url });
-        }
-        NewWindowResponse::Deny
-    };
+    // Jamais de fenêtre popup : la décision (nouvel onglet ou rien) est
+    // prise par `webview2` (NewWindowRequested : geste, NyxGuard, politique).
+    let on_new_window = |_target: String, _features| NewWindowResponse::Deny;
 
     let load_shared = shared.clone();
     let load_proxy = proxy.clone();
@@ -98,6 +137,7 @@ pub fn build(
         let loading = matches!(event, PageLoadEvent::Started);
         if loading {
             *load_shared.current.borrow_mut() = url;
+            load_shared.guard.borrow_mut().new_document();
         }
         let _ = load_proxy.send_event(UserEvent::PageLoad { tab: id, loading });
     };
@@ -157,6 +197,7 @@ pub fn build(
         .with_devtools(cfg!(debug_assertions))
         .with_hotkeys_zoom(true)
         .with_initialization_script_for_main_only(CAPTURE_JS, true)
+        .with_initialization_script_for_main_only(secrets.page_script(), false)
         .with_asynchronous_custom_protocol("nyx".into(), on_protocol)
         .with_ipc_handler(on_ipc)
         .with_navigation_handler(on_navigate)
@@ -166,15 +207,16 @@ pub fn build(
         .with_permission_handler(permission)
         .build_as_child(window)?;
 
-    if let Err(err) = webview2::install_content_hooks(&view, id, shared, proxy.clone()) {
+    let mut hooks = Hooks::default();
+    if let Err(err) = webview2::install_content_hooks(&view, id, shared.clone(), secrets, proxy.clone(), &mut hooks) {
         // Sans ces hooks l'onglet fonctionne, mais sans blocage : on le dit.
         nyx_core::sec_log::emit(nyx_core::sec_log::Level::Warn, &format!("hooks WebView2 : {err}"));
     }
-    if let Err(err) = webview2::install_console(&view, id, proxy.clone()) {
+    if let Err(err) = webview2::install_console(&view, id, proxy.clone(), &mut hooks) {
         // Onglet utilisable ; seule la console (lecture seule) restera vide.
         nyx_core::sec_log::emit(nyx_core::sec_log::Level::Warn, &format!("console WebView2 : {err}"));
     }
-    Ok(view)
+    Ok(ContentView { _hooks: hooks, view, shared })
 }
 
 /// Permissions : jamais d'accord automatique. Caméra, micro, position,

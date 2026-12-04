@@ -271,7 +271,7 @@ html, body {
     background: linear-gradient(var(--nyx-border), var(--nyx-border)) center / 100% 1px no-repeat;
 }
 
-/* ── Question (enregistrer un mot de passe) ──────── */
+/* ── Question (mot de passe, site dangereux, dialogue d'une page) ──────── */
 
 #prompt {
     display: flex;
@@ -286,6 +286,22 @@ html, body {
 
 #prompt[hidden] { display: none; }
 #prompt-text { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#prompt-input {
+    flex: 0 1 260px;
+    min-width: 80px;
+    height: 26px;
+    padding: 2px 8px;
+    border: 1px solid var(--nyx-border);
+    border-radius: 8px;
+    outline: none;
+    background: var(--nyx-surface);
+    color: var(--nyx-text);
+    caret-color: var(--nyx-aurora);
+    font: inherit;
+    user-select: text;
+}
+#prompt-input:focus { border-color: var(--nyx-aurora); }
+#prompt-input[hidden], #prompt-no[hidden] { display: none; }
 
 /* ── Bandeau de mise à jour (hauteur = chrome::BANNER_HEIGHT) ──────── */
 

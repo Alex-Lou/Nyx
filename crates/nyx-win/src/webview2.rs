@@ -1,7 +1,13 @@
 //! Seul module `unsafe` de nyx-win : accès COM WebView2 pour ce que wry
 //! n'expose pas.
 //!
-//! • filtre `WebResourceRequested` (blocage pub/traqueurs des sous-ressources) ;
+//! • filtre `WebResourceRequested` (blocage pub/traqueurs des sous-ressources,
+//!   réponses neutres `$redirect`, requêtes des service workers comprises) ;
+//! • NyxGuard des onglets : canal `nyxguard` du script de page
+//!   (`WebMessageReceived` du cadre principal et de chaque iframe suivie par
+//!   `FrameCreated`), navigations décidées par la page (`NavigationStarting`
+//!   annulée sur place), fenêtres (`NewWindowRequested`), dialogues JS
+//!   (`ScriptDialogOpening`), amorçage des scriptlets ;
 //! • prévention du pistage `Strict` (API Profile) ;
 //! • `DownloadStarting` SANS masquer l'UI native (SmartScreen, MOTW) ;
 //! • `HistoryChanged` / `SourceChanged`, précédent/suivant/arrêt, titre ;
@@ -16,24 +22,32 @@
 //! `cast` vérifié) et vivante pendant l'appel ; les chaînes sorties (`PWSTR`)
 //! sont libérées par `take_pwstr`. Les callbacks s'exécutent sur le thread UI
 //! (modèle de threading WebView2), comme le reste de la coquille. Aucune
-//! politique ici : les décisions viennent de `adblock`, `downloads`, `keys`.
+//! politique ici : les décisions viennent de `adblock`, `guard`, `downloads`,
+//! `keys`. Les gestionnaires d'un onglet sont retirés à sa fermeture
+//! ([`Hooks`]) : aucune fermeture ne survit à la WebView.
 #![allow(unsafe_code)]
 
 use std::cell::RefCell;
+use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::Instant;
 
 use tao::event_loop::EventLoopProxy;
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
-    take_pwstr, AcceleratorKeyPressedEventHandler, CallDevToolsProtocolMethodCompletedHandler,
-    DevToolsProtocolEventReceivedEventHandler, DownloadStartingEventHandler, HistoryChangedEventHandler,
-    SourceChangedEventHandler, WebResourceRequestedEventHandler,
+    take_pwstr, AcceleratorKeyPressedEventHandler, AddScriptToExecuteOnDocumentCreatedCompletedHandler,
+    CallDevToolsProtocolMethodCompletedHandler, DevToolsProtocolEventReceivedEventHandler,
+    DownloadStartingEventHandler, FrameChildFrameCreatedEventHandler, FrameCreatedEventHandler,
+    FrameDestroyedEventHandler, FrameWebMessageReceivedEventHandler, HistoryChangedEventHandler,
+    NavigationStartingEventHandler, NewWindowRequestedEventHandler, ScriptDialogOpeningEventHandler,
+    SourceChangedEventHandler, WebMessageReceivedEventHandler, WebResourceRequestedEventHandler,
 };
-use windows::core::{w, Interface, BOOL, HSTRING, PWSTR};
+use windows::core::{w, IUnknown, Interface, BOOL, HSTRING, PWSTR};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Gdi::{CombineRgn, CreateRectRgn, DeleteObject, SetWindowRgn, RGN_OR};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_SHIFT};
+use windows::Win32::UI::Shell::SHCreateMemStream;
 use windows::Win32::UI::WindowsAndMessaging::{
     MessageBoxW, SetWindowPos, HWND_TOP, MB_ICONERROR, MB_OK, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
 };
@@ -41,31 +55,348 @@ use wry::{WebView, WebViewExtWindows};
 
 use crate::app::UserEvent;
 use crate::downloads::{self, Plan};
+use crate::guard::{self, DialogKind, MainNav, NavKind, NavVerdict, Secrets, TabGuard};
 use crate::tabs::TabId;
 use crate::{adblock, console, keys};
 
+/// Iframes suivies au plus par onglet (canal `nyxguard`) ; au-delà, leur
+/// script de page garde ses défenses locales, sans filtrage cosmétique.
+const MAX_FRAMES: usize = 128;
+/// Message de page lu au plus (secret + message borné par `guard_api`).
+const MAX_RAW_MESSAGE: usize = nyx_core::guard_api::MAX_PAGE_MESSAGE + 64;
+/// Texte d'un dialogue JS transmis au chrome (caractères).
+const MAX_DIALOG_TEXT: usize = 1000;
+
 /// État d'un onglet partagé entre les handlers wry et COM (thread UI).
+/// Emprunts toujours brefs, jamais tenus pendant un appel COM.
 #[derive(Debug, Default)]
 pub struct TabShared {
     /// URL de la page engagée (source des requêtes, frontière interne).
     pub current: RefCell<String>,
     /// URL de la navigation principale en cours (seul « document » jamais bloqué).
     pub pending_main: RefCell<String>,
+    /// NyxGuard de l'onglet (compteurs, lien touché, fenêtres, dialogues).
+    pub guard: RefCell<TabGuard>,
+    /// Dialogue JS en attente d'une réponse du chrome.
+    dialog: RefCell<Option<DialogReply>>,
+    /// Scriptlets amorcés pour la prochaine page (un seul script à la fois).
+    primed: RefCell<Option<Primed>>,
 }
 
-/// Branche les hooks COM d'un onglet de contenu.
+impl TabShared {
+    /// Répond au dialogue JS en attente (`accept`, saisie d'un `prompt()`).
+    pub fn answer_dialog(&self, accept: bool, text: Option<&str>) {
+        let reply = self.dialog.borrow_mut().take();
+        if let Some(reply) = reply {
+            reply.answer(accept, text);
+        }
+    }
+}
+
+/// Script d'amorçage enregistré (`id` : `None` tant que WebView2 ne l'a pas
+/// confirmé).
+#[derive(Debug)]
+struct Primed {
+    js: String,
+    id: Option<String>,
+}
+
+/// Dialogue JS retenu (report WebView2) ; sans réponse, il est fermé
+/// (annulé) quand la réponse est abandonnée.
+pub struct DialogReply {
+    args: ICoreWebView2ScriptDialogOpeningEventArgs,
+    deferral: Option<ICoreWebView2Deferral>,
+}
+
+impl std::fmt::Debug for DialogReply {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("DialogReply")
+    }
+}
+
+impl DialogReply {
+    fn answer(mut self, accept: bool, text: Option<&str>) {
+        // SAFETY : `args` et `deferral` viennent de l'événement
+        // ScriptDialogOpening de cet onglet, gardés vivants par ce struct ;
+        // thread UI.
+        unsafe {
+            if accept {
+                if let Some(text) = text {
+                    let _ = self.args.SetResultText(&HSTRING::from(text));
+                }
+                let _ = self.args.Accept();
+            }
+            if let Some(d) = self.deferral.take() {
+                let _ = d.Complete();
+            }
+        }
+    }
+}
+
+impl Drop for DialogReply {
+    fn drop(&mut self) {
+        if let Some(d) = self.deferral.take() {
+            // SAFETY : report vivant (possédé), terminé une seule fois.
+            let _ = unsafe { d.Complete() };
+        }
+    }
+}
+
+/// Retrait d'un gestionnaire COM (interface + jeton capturés).
+type Remover = Box<dyn FnOnce()>;
+
+/// Gestionnaires COM d'un onglet. À la fermeture (drop, AVANT la WebView),
+/// chacun est retiré : les fermetures (qui tiennent l'état de l'onglet)
+/// sont libérées, aucune ne survit à l'onglet.
+#[derive(Default)]
+pub struct Hooks {
+    removers: Vec<Remover>,
+    frames: Option<Rc<FrameCtx>>,
+}
+
+impl std::fmt::Debug for Hooks {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Hooks({})", self.removers.len())
+    }
+}
+
+impl Drop for Hooks {
+    fn drop(&mut self) {
+        if let Some(ctx) = self.frames.take() {
+            ctx.release_all();
+        }
+        for remove in self.removers.drain(..).rev() {
+            remove();
+        }
+    }
+}
+
+/// Iframes suivies d'un onglet (canal `nyxguard` de chacune).
+struct FrameCtx {
+    shared: Rc<TabShared>,
+    secrets: Rc<Secrets>,
+    /// Cadres vivants : identité COM (IUnknown) → retraits.
+    live: RefCell<Vec<(*mut c_void, Vec<Remover>)>>,
+    /// Retraits des cadres détruits, exécutés hors de leurs propres
+    /// gestionnaires (au prochain cadre créé, ou à la fermeture).
+    dead: RefCell<Vec<Remover>>,
+}
+
+impl FrameCtx {
+    fn release_dead(&self) {
+        let dead: Vec<Remover> = self.dead.borrow_mut().drain(..).collect();
+        for remove in dead {
+            remove();
+        }
+    }
+
+    fn release_all(&self) {
+        let live: Vec<_> = self.live.borrow_mut().drain(..).collect();
+        for (_, removers) in live {
+            for remove in removers {
+                remove();
+            }
+        }
+        self.release_dead();
+    }
+
+    /// Cadre détruit : ses retraits passent à la file des morts.
+    fn forget(&self, key: *mut c_void) {
+        let mut live = self.live.borrow_mut();
+        if let Some(pos) = live.iter().position(|(k, _)| *k == key) {
+            let (_, removers) = live.swap_remove(pos);
+            drop(live);
+            self.dead.borrow_mut().extend(removers);
+        }
+    }
+}
+
+/// Identité COM d'un objet (pointeur IUnknown, stable pour un objet).
+fn identity<I: Interface>(obj: &I) -> Option<*mut c_void> {
+    obj.cast::<IUnknown>().ok().map(|u| u.as_raw())
+}
+
+/// Lit `(URL du document émetteur, message texte)` ; `None` si le message
+/// n'est pas une chaîne ou dépasse la taille admise.
+fn message_of(args: &ICoreWebView2WebMessageReceivedEventArgs) -> Option<(String, String)> {
+    let (mut source, mut text) = (PWSTR::null(), PWSTR::null());
+    // SAFETY : `args` vient de l'événement en cours ; chaînes rendues par
+    // WebView2 et libérées par `take_pwstr`.
+    unsafe {
+        args.Source(&mut source).ok()?;
+        let source = take_pwstr(source);
+        args.TryGetWebMessageAsString(&mut text).ok()?;
+        let text = take_pwstr(text);
+        (text.len() <= MAX_RAW_MESSAGE).then_some((source, text))
+    }
+}
+
+/// Branche le canal `nyxguard` d'une iframe (et de ses enfants, si le
+/// runtime le permet). Bornes : [`MAX_FRAMES`] cadres vivants par onglet.
+fn wire_frame(frame: ICoreWebView2Frame, ctx: &Rc<FrameCtx>) -> windows::core::Result<()> {
+    ctx.release_dead();
+    let Some(key) = identity(&frame) else { return Ok(()) };
+    if ctx.live.borrow().len() >= MAX_FRAMES {
+        return Ok(());
+    }
+    let mut removers: Vec<Remover> = Vec::new();
+    let mut token = 0i64;
+    // SAFETY : `frame` vient de FrameCreated (vivant) ; gestionnaires
+    // retirés par `FrameCtx` (destruction du cadre ou fermeture d'onglet).
+    let result = unsafe {
+        (|| -> windows::core::Result<()> {
+            let frame2: ICoreWebView2Frame2 = frame.cast()?;
+            let c = ctx.clone();
+            frame2.add_WebMessageReceived(
+                &FrameWebMessageReceivedEventHandler::create(Box::new(move |sender, args| {
+                    let (Some(sender), Some(args)) = (sender, args) else { return Ok(()) };
+                    let Some((source, raw)) = message_of(&args) else { return Ok(()) };
+                    let page = c.shared.current.borrow().clone();
+                    let reply = c.shared.guard.borrow_mut().message(&c.secrets, &source, &page, false, &raw, Instant::now());
+                    if let Some(reply) = reply {
+                        sender.cast::<ICoreWebView2Frame2>()?.PostWebMessageAsString(&HSTRING::from(reply))?;
+                    }
+                    Ok(())
+                })),
+                &mut token,
+            )?;
+            let (f, t) = (frame2.clone(), token);
+            removers.push(Box::new(move || {
+                let _ = f.remove_WebMessageReceived(t);
+            }));
+
+            if let Ok(frame7) = frame.cast::<ICoreWebView2Frame7>() {
+                let c = ctx.clone();
+                frame7.add_FrameCreated(
+                    &FrameChildFrameCreatedEventHandler::create(Box::new(move |_, args| {
+                        if let Some(args) = args {
+                            let _ = wire_frame(args.Frame()?, &c);
+                        }
+                        Ok(())
+                    })),
+                    &mut token,
+                )?;
+                let t = token;
+                removers.push(Box::new(move || {
+                    let _ = frame7.remove_FrameCreated(t);
+                }));
+            }
+
+            let c = ctx.clone();
+            frame.add_Destroyed(
+                &FrameDestroyedEventHandler::create(Box::new(move |sender, _| {
+                    if let Some(key) = sender.as_ref().and_then(identity) {
+                        c.forget(key);
+                    }
+                    Ok(())
+                })),
+                &mut token,
+            )?;
+            let (f, t) = (frame.clone(), token);
+            removers.push(Box::new(move || {
+                let _ = f.remove_Destroyed(t);
+            }));
+            Ok(())
+        })()
+    };
+    // Même en cas d'échec partiel : ce qui a été branché sera retiré.
+    if !removers.is_empty() {
+        ctx.live.borrow_mut().push((key, removers));
+    }
+    result
+}
+
+/// Amorçage : scriptlets de `target` en début de document pour son
+/// origine, remplaçant ceux de la page précédente (au plus un script, plus
+/// un en cours d'enregistrement). Rien si le site est autorisé, le
+/// bouclier coupé, ou aucun scriptlet ne vise cet hôte.
+fn prime(core: &ICoreWebView2, shared: &Rc<TabShared>, target: &str) {
+    let js = guard::prime_script(target);
+    if shared.primed.borrow().as_ref().map(|p| &p.js) == js.as_ref() {
+        return;
+    }
+    let old = shared.primed.replace(js.clone().map(|js| Primed { js, id: None }));
+    // SAFETY : `core` est la WebView vivante de l'onglet (émetteur de
+    // l'événement en cours) ; identifiants rendus par WebView2.
+    unsafe {
+        if let Some(Primed { id: Some(id), .. }) = old {
+            let _ = core.RemoveScriptToExecuteOnDocumentCreated(&HSTRING::from(id));
+        }
+        let Some(js) = js else { return };
+        let (state, owner, mine) = (shared.clone(), core.clone(), js.clone());
+        let handler = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(move |result, id| {
+            if result.is_err() {
+                return Ok(());
+            }
+            let current = {
+                let mut primed = state.primed.borrow_mut();
+                match primed.as_mut() {
+                    Some(p) if p.js == mine && p.id.is_none() => {
+                        p.id = Some(id.clone());
+                        true
+                    }
+                    _ => false,
+                }
+            };
+            // Déjà remplacé par une page suivante : retiré aussitôt.
+            if !current {
+                let _ = owner.RemoveScriptToExecuteOnDocumentCreated(&HSTRING::from(id));
+            }
+            Ok(())
+        }));
+        let _ = core.AddScriptToExecuteOnDocumentCreated(&HSTRING::from(js), &handler);
+    }
+}
+
+fn dialog_kind(kind: COREWEBVIEW2_SCRIPT_DIALOG_KIND) -> Option<DialogKind> {
+    Some(match kind {
+        COREWEBVIEW2_SCRIPT_DIALOG_KIND_ALERT => DialogKind::Alert,
+        COREWEBVIEW2_SCRIPT_DIALOG_KIND_CONFIRM => DialogKind::Confirm,
+        COREWEBVIEW2_SCRIPT_DIALOG_KIND_PROMPT => DialogKind::Prompt,
+        COREWEBVIEW2_SCRIPT_DIALOG_KIND_BEFOREUNLOAD => DialogKind::BeforeUnload,
+        _ => return None,
+    })
+}
+
+fn clip(text: String) -> String {
+    match text.char_indices().nth(MAX_DIALOG_TEXT) {
+        Some((cut, _)) => format!("{}…", &text[..cut]),
+        None => text,
+    }
+}
+
+/// Branche les hooks COM d'un onglet de contenu. Chaque gestionnaire posé
+/// est inscrit dans `hooks` (retiré à la fermeture), même si un suivant
+/// échoue.
 pub fn install_content_hooks(
     view: &WebView,
     tab: TabId,
     shared: Rc<TabShared>,
+    secrets: Rc<Secrets>,
     proxy: EventLoopProxy<UserEvent>,
+    hooks: &mut Hooks,
 ) -> windows::core::Result<()> {
     let core = view.webview();
     let env = view.environment();
     set_strict_tracking_prevention(&core);
     let mut token = 0i64;
+    // Inscrit le retrait d'un gestionnaire posé sur `$obj` (appelé dans le
+    // bloc `unsafe` ci-dessous : interface gardée vivante par la fermeture,
+    // jeton rendu par l'ajout correspondant).
+    macro_rules! keep {
+        ($obj:expr, $remove:ident) => {{
+            let (obj, t) = ($obj.clone(), token);
+            hooks.removers.push(Box::new(move || {
+                let _ = obj.$remove(t);
+            }));
+        }};
+    }
+    // SAFETY : `core`, `env` viennent de wry (WebView vivante pendant
+    // l'appel) ; les gestionnaires tournent sur le thread UI et sont
+    // retirés par `hooks` avant la destruction de la WebView. Aucune
+    // fermeture ne capture `core` (cycle) : elles utilisent l'émetteur.
     unsafe {
-        // ── Blocage des sous-ressources ──────────────────────────────────
+        // ── Blocage des sous-ressources (service workers compris) ────────
         match core.cast::<ICoreWebView2_22>() {
             Ok(core22) => core22.AddWebResourceRequestedFilterWithRequestSourceKinds(
                 w!("*"),
@@ -84,18 +415,30 @@ pub fn install_content_hooks(
                 let mut context = COREWEBVIEW2_WEB_RESOURCE_CONTEXT::default();
                 args.ResourceContext(&mut context)?;
                 let kind = resource_type(context, &uri, &blocker.pending_main.borrow());
-                if adblock::should_block(&uri, &blocker.current.borrow(), kind) {
-                    let response = env.CreateWebResourceResponse(None, 403, w!("Blocked"), w!(""))?;
-                    args.SetResponse(&response)?;
-                }
+                let page = blocker.current.borrow().clone();
+                let Some(decision) = adblock::block(&uri, &page, kind) else { return Ok(()) };
+                blocker.guard.borrow_mut().count();
+                // `$redirect` : réponse neutre servie à la place (le script
+                // de la page trouve ce qu'il attend) ; sinon refus.
+                let response = match nyx_core::adfilter::redirect_parts(&decision) {
+                    Some((mime, body)) => {
+                        let stream = SHCreateMemStream(Some(&body));
+                        let headers = HSTRING::from(format!("Content-Type: {mime}\r\nAccess-Control-Allow-Origin: *"));
+                        env.CreateWebResourceResponse(stream.as_ref(), 200, w!("OK"), &headers)?
+                    }
+                    None => env.CreateWebResourceResponse(None, 403, w!("Blocked"), w!(""))?,
+                };
+                args.SetResponse(&response)?;
                 Ok(())
             })),
             &mut token,
         )?;
+        keep!(core, remove_WebResourceRequested);
 
         // ── Téléchargements : nom assaini, UI native conservée ───────────
+        let core4 = core.cast::<ICoreWebView2_4>()?;
         let dl_proxy = proxy.clone();
-        core.cast::<ICoreWebView2_4>()?.add_DownloadStarting(
+        core4.add_DownloadStarting(
             &DownloadStartingEventHandler::create(Box::new(move |_, args| {
                 let Some(args) = args else { return Ok(()) };
                 let op = args.DownloadOperation()?;
@@ -122,6 +465,7 @@ pub fn install_content_hooks(
             })),
             &mut token,
         )?;
+        keep!(core4, remove_DownloadStarting);
 
         // ── URL / historique (y compris pushState des SPA) ───────────────
         let history_proxy = proxy.clone();
@@ -132,6 +476,7 @@ pub fn install_content_hooks(
             })),
             &mut token,
         )?;
+        keep!(core, remove_HistoryChanged);
         let source_proxy = proxy.clone();
         core.add_SourceChanged(
             &SourceChangedEventHandler::create(Box::new(move |_, _| {
@@ -140,8 +485,166 @@ pub fn install_content_hooks(
             })),
             &mut token,
         )?;
+        keep!(core, remove_SourceChanged);
+
+        // ── NyxGuard : navigations décidées par la page ──────────────────
+        // Après le gestionnaire de wry (politique interne) : une navigation
+        // déjà refusée n'est pas réexaminée. Annulée sur place : la page
+        // (et sa vidéo) reste, l'historique ne bouge pas.
+        let nav_shared = shared.clone();
+        let nav_proxy = proxy.clone();
+        core.add_NavigationStarting(
+            &NavigationStartingEventHandler::create(Box::new(move |sender, args| {
+                let Some(args) = args else { return Ok(()) };
+                let mut cancel = BOOL::default();
+                args.Cancel(&mut cancel)?;
+                if cancel.as_bool() {
+                    return Ok(());
+                }
+                let mut uri = PWSTR::null();
+                args.Uri(&mut uri)?;
+                let uri = take_pwstr(uri);
+                let (mut user, mut id) = (BOOL::default(), 0u64);
+                args.IsUserInitiated(&mut user)?;
+                args.NavigationId(&mut id)?;
+                let kind = args.cast::<ICoreWebView2NavigationStartingEventArgs3>().ok().and_then(|a| {
+                    let mut k = COREWEBVIEW2_NAVIGATION_KIND::default();
+                    a.NavigationKind(&mut k).ok().map(|()| k)
+                });
+                let kind = match kind {
+                    Some(COREWEBVIEW2_NAVIGATION_KIND_RELOAD) => NavKind::Reload,
+                    Some(COREWEBVIEW2_NAVIGATION_KIND_BACK_OR_FORWARD) => NavKind::BackOrForward,
+                    _ => NavKind::NewDocument,
+                };
+                let from = nav_shared.current.borrow().clone();
+                let nav = MainNav { url: &uri, from: &from, gesture: user.as_bool(), id, kind };
+                let verdict = nav_shared.guard.borrow_mut().navigation(nav, Instant::now());
+                match verdict {
+                    NavVerdict::Allow => {
+                        if let Some(core) = sender {
+                            prime(&core, &nav_shared, &uri);
+                        }
+                    }
+                    NavVerdict::Blocked | NavVerdict::Malware => {
+                        args.SetCancel(true)?;
+                        // wry l'avait notée comme document principal en cours.
+                        *nav_shared.pending_main.borrow_mut() = from;
+                        if verdict == NavVerdict::Malware {
+                            let _ = nav_proxy.send_event(UserEvent::Malware { tab, url: uri });
+                        }
+                    }
+                }
+                Ok(())
+            })),
+            &mut token,
+        )?;
+        keep!(core, remove_NavigationStarting);
+
+        // ── NyxGuard : nouvelles fenêtres ────────────────────────────────
+        // wry refuse toujours la fenêtre native ; la décision (onglet ou
+        // rien) se prend ici, où WebView2 dit si un geste l'a demandée.
+        let popup_shared = shared.clone();
+        let popup_proxy = proxy.clone();
+        core.add_NewWindowRequested(
+            &NewWindowRequestedEventHandler::create(Box::new(move |_, args| {
+                let Some(args) = args else { return Ok(()) };
+                let mut uri = PWSTR::null();
+                args.Uri(&mut uri)?;
+                let uri = take_pwstr(uri);
+                let mut user = BOOL::default();
+                args.IsUserInitiated(&mut user)?;
+                args.SetHandled(true)?;
+                let opener = popup_shared.current.borrow().clone();
+                let open =
+                    popup_shared.guard.borrow_mut().popup(&uri, &opener, user.as_bool(), adblock::guard(), Instant::now());
+                if let Some(url) = open {
+                    let _ = popup_proxy.send_event(UserEvent::OpenTab { url });
+                }
+                Ok(())
+            })),
+            &mut token,
+        )?;
+        keep!(core, remove_NewWindowRequested);
+
+        // ── NyxGuard : canal du script de page, cadre principal ──────────
+        let msg_shared = shared.clone();
+        let msg_secrets = secrets.clone();
+        core.add_WebMessageReceived(
+            &WebMessageReceivedEventHandler::create(Box::new(move |sender, args| {
+                let (Some(sender), Some(args)) = (sender, args) else { return Ok(()) };
+                let Some((source, raw)) = message_of(&args) else { return Ok(()) };
+                let page = msg_shared.current.borrow().clone();
+                let reply = msg_shared.guard.borrow_mut().message(&msg_secrets, &source, &page, true, &raw, Instant::now());
+                if let Some(reply) = reply {
+                    sender.PostWebMessageAsString(&HSTRING::from(reply))?;
+                }
+                Ok(())
+            })),
+            &mut token,
+        )?;
+        keep!(core, remove_WebMessageReceived);
+
+        // ── NyxGuard : canal des iframes ─────────────────────────────────
+        let ctx = Rc::new(FrameCtx {
+            shared: shared.clone(),
+            secrets: secrets.clone(),
+            live: RefCell::new(Vec::new()),
+            dead: RefCell::new(Vec::new()),
+        });
+        hooks.frames = Some(ctx.clone());
+        core4.add_FrameCreated(
+            &FrameCreatedEventHandler::create(Box::new(move |_, args| {
+                if let Some(args) = args {
+                    let _ = wire_frame(args.Frame()?, &ctx);
+                }
+                Ok(())
+            })),
+            &mut token,
+        )?;
+        keep!(core4, remove_FrameCreated);
+
+        // ── NyxGuard : dialogues JS ──────────────────────────────────────
+        // Dialogues natifs coupés : chacun passe par `dialog_allowed`, puis
+        // par la barre du chrome (report WebView2) ; tu sinon (alerte
+        // acquittée, confirmation / saisie annulées, départ accepté).
+        // Runtime qui refuse le réglage : dialogues natifs, sans NyxGuard.
+        if core.Settings().and_then(|s| s.SetAreDefaultScriptDialogsEnabled(false)).is_ok() {
+            let dlg_shared = shared.clone();
+            let dlg_proxy = proxy.clone();
+            core.add_ScriptDialogOpening(
+                &ScriptDialogOpeningEventHandler::create(Box::new(move |_, args| {
+                    let Some(args) = args else { return Ok(()) };
+                    let mut raw_kind = COREWEBVIEW2_SCRIPT_DIALOG_KIND::default();
+                    args.Kind(&mut raw_kind)?;
+                    let Some(kind) = dialog_kind(raw_kind) else { return Ok(()) };
+                    let (mut uri, mut message, mut default) = (PWSTR::null(), PWSTR::null(), PWSTR::null());
+                    args.Uri(&mut uri)?;
+                    args.Message(&mut message)?;
+                    args.DefaultText(&mut default)?;
+                    let (uri, message, default) = (take_pwstr(uri), take_pwstr(message), take_pwstr(default));
+                    let page = dlg_shared.current.borrow().clone();
+                    let shown = dlg_shared.guard.borrow_mut().dialog(kind, &uri, &page, Instant::now());
+                    if !shown {
+                        if kind.muted_accepts() {
+                            args.Accept()?;
+                        }
+                        return Ok(());
+                    }
+                    let reply = DialogReply { args: args.clone(), deferral: Some(args.GetDeferral()?) };
+                    // Un dialogue précédent sans réponse est fermé (annulé).
+                    let previous = dlg_shared.dialog.replace(Some(reply));
+                    drop(previous);
+                    let event = UserEvent::Dialog { tab, kind, frame: uri, message: clip(message), default: clip(default) };
+                    let _ = dlg_proxy.send_event(event);
+                    Ok(())
+                })),
+                &mut token,
+            )?;
+            keep!(core, remove_ScriptDialogOpening);
+        }
     }
-    install_shortcuts(view, proxy)
+    hooks.removers.push(install_shortcuts(view, proxy)?);
+    Ok(())
 }
 
 /// Type adblock d'une requête. Un document qui n'est pas la navigation
@@ -174,10 +677,12 @@ fn set_strict_tracking_prevention(core: &ICoreWebView2) {
     };
 }
 
-/// Raccourcis globaux (chrome et contenu) → `UserEvent::Shortcut`.
-pub fn install_shortcuts(view: &WebView, proxy: EventLoopProxy<UserEvent>) -> windows::core::Result<()> {
+/// Raccourcis globaux (chrome et contenu) → `UserEvent::Shortcut`. Rend
+/// le retrait du gestionnaire (onglet fermé ; le chrome vit jusqu'au bout).
+pub fn install_shortcuts(view: &WebView, proxy: EventLoopProxy<UserEvent>) -> windows::core::Result<Remover> {
     let controller = view.controller();
     let mut token = 0i64;
+    // SAFETY : contrôleur vivant (wry) ; gestionnaire sur le thread UI.
     unsafe {
         controller.add_AcceleratorKeyPressed(
             &AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
@@ -198,8 +703,12 @@ pub fn install_shortcuts(view: &WebView, proxy: EventLoopProxy<UserEvent>) -> wi
                 Ok(())
             })),
             &mut token,
-        )
+        )?;
     }
+    Ok(Box::new(move || {
+        // SAFETY : contrôleur gardé vivant par la fermeture ; jeton de l'ajout.
+        let _ = unsafe { controller.remove_AcceleratorKeyPressed(token) };
+    }))
 }
 
 /// `(peut reculer, peut avancer)`.
@@ -256,9 +765,16 @@ pub fn zoom_factor(view: &WebView) -> f64 {
 /// l'onglet (jamais de script injecté dans la page, aucune commande autre
 /// que `*.enable`). Chaque événement est converti par `console::parse_event`
 /// sur le thread UI, puis posté à la boucle principale.
-pub fn install_console(view: &WebView, tab: TabId, proxy: EventLoopProxy<UserEvent>) -> windows::core::Result<()> {
+pub fn install_console(
+    view: &WebView,
+    tab: TabId,
+    proxy: EventLoopProxy<UserEvent>,
+    hooks: &mut Hooks,
+) -> windows::core::Result<()> {
     let core = view.webview();
     let mut token = 0i64;
+    // SAFETY : WebView vivante (wry) ; récepteurs gardés par leurs retraits,
+    // exécutés à la fermeture de l'onglet.
     unsafe {
         for event in console::EVENTS {
             let receiver = core.GetDevToolsProtocolEventReceiver(&HSTRING::from(event))?;
@@ -277,6 +793,11 @@ pub fn install_console(view: &WebView, tab: TabId, proxy: EventLoopProxy<UserEve
                 })),
                 &mut token,
             )?;
+            let t = token;
+            // Retrait : récepteur gardé vivant par la fermeture.
+            hooks.removers.push(Box::new(move || {
+                let _ = receiver.remove_DevToolsProtocolEventReceived(t);
+            }));
         }
         for method in console::ENABLE {
             core.CallDevToolsProtocolMethod(

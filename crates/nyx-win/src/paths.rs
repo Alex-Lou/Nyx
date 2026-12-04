@@ -26,6 +26,12 @@ pub fn vault_path(appdata: Option<&str>) -> Option<String> {
     appdata.filter(|a| !a.trim().is_empty()).map(|a| win_join(a, &["Nyx", "vault.db"]))
 }
 
+/// `%LOCALAPPDATA%\Nyx\nyxguard-allow.txt` : sites autorisés NyxGuard
+/// (« Autoriser ce site »), un hôte par ligne, local, jamais synchronisé.
+pub fn guard_allowlist_path(localappdata: Option<&str>) -> Option<String> {
+    localappdata.filter(|a| !a.trim().is_empty()).map(|a| win_join(a, &["Nyx", "nyxguard-allow.txt"]))
+}
+
 /// Emplacements candidats du coffre de la capsule, par ordre de préférence
 /// (`\\wsl.localhost` depuis Windows 11 / WSL récent, `\\wsl$` sinon).
 pub fn capsule_vault_candidates() -> [String; 2] {
@@ -107,6 +113,11 @@ mod tests {
         );
         assert_eq!(vault_path(None), None);
         assert_eq!(vault_path(Some("  ")), None);
+        assert_eq!(
+            guard_allowlist_path(Some(r"C:\Users\Lou\AppData\Local\")).as_deref(),
+            Some(r"C:\Users\Lou\AppData\Local\Nyx\nyxguard-allow.txt")
+        );
+        assert_eq!(guard_allowlist_path(None), None);
     }
 
     #[test]

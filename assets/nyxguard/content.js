@@ -3,8 +3,12 @@
  *
  * Android : injecté par WebViewCompat.addDocumentStartJavaScript ; l'objet
  * `nyxguard` est fourni par WebViewCompat.addWebMessageListener (aucune
- * interface Java exposée). Le moteur (Rust) répond pour l'origine RÉELLE
- * du cadre, fournie par la WebView — jamais pour un hôte déclaré ici.
+ * interface Java exposée). Windows : AddScriptToExecuteOnDocumentCreated,
+ * `nyxguard` fourni par un adaptateur au-dessus de `chrome.webview`
+ * (crates/nyx-win/src/guard_bridge.js), qui demande aussi le lien touché
+ * (`taps`, faute de « HitTest » dans WebView2). Le moteur (Rust) répond
+ * pour l'origine RÉELLE du cadre, fournie par la WebView — jamais pour un
+ * hôte déclaré ici.
  *
  * 1. Cadres secondaires : window.open neutralisé (popunders d'iframes pub).
  * 2. Demande {t:'init'} → {css, proc, js, gh} : feuille de style (masquage
@@ -62,6 +66,9 @@
   var getStyle = window.getComputedStyle.bind(window);
   var MO = window.MutationObserver;
   var Reflect_ = window.Reflect;
+  // Windows seulement (absent du pont Android) : signaler le lien touché.
+  var taps = channel.taps === true;
+  var stringify = JSON.stringify;
   var top = false;
   try { top = window.top === window; } catch (e) { top = false; }
   // Site autorisé / bouclier coupé (réponse {off:true}) : tout repasse.
@@ -703,11 +710,19 @@
     var h = Math.min(r.bottom, q.bottom) - Math.max(r.top, q.top);
     return w > 0 && h > 0 && w * h >= 0.6 * media;
   }
+  // Windows : lien réellement touché (`""` hors lien ou piège retiré),
+  // l'équivalent du HitTest d'Android pour popup_allowed / tab_under.
+  function tellTap(el) {
+    if (!taps) return;
+    var a = '';
+    try { var l = el ? linkOf(el) : null; if (l) a = hrefOf(l); } catch (err) { }
+    try { post(stringify({ t: 'tap', a: a })); } catch (err) { }
+  }
   function onTap(e) {
     if (!e.isTrusted) return;
     lastTouch = e.target;
     lastTouchAt = Date.now();
-    if (off) return;
+    if (off) { tellTap(e.target); return; }
     var x = e.clientX, y = e.clientY;
     for (var el = e.target, k = 0; el && el.nodeType === 1 && k < 4; el = el.parentElement, k++) {
       var hit = false;
@@ -717,9 +732,11 @@
         // toucher suivant atteint le vrai contenu.
         hide(el, 'catcher');
         e.stopImmediatePropagation();
+        tellTap(null);
         return;
       }
     }
+    tellTap(e.target);
   }
   window.addEventListener('pointerdown', onTap, true);
   // Iframe d'un autre site, invisible et étirée sur la page : ses touchers

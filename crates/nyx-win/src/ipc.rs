@@ -42,9 +42,15 @@ pub enum ChromeMsg {
     Downloads,
     /// Étoile : ajoute / retire la page courante des favoris.
     ToggleBookmark,
-    /// Réponse à la question affichée (enregistrer un mot de passe…).
+    /// Réponse à la question affichée (enregistrer un mot de passe, site
+    /// dangereux, dialogue d'une page). `value` : saisie d'un `prompt()`.
     #[serde(rename_all = "camelCase")]
-    PromptAnswer { id: u32, yes: bool },
+    PromptAnswer {
+        id: u32,
+        yes: bool,
+        #[serde(default)]
+        value: Option<String>,
+    },
     /// Déverrouillage par le mot de passe principal.
     Unlock { passphrase: Secret },
     /// Création du coffre (premier lancement). `master` faux : « Plus tard »,
@@ -122,11 +128,24 @@ pub struct TabView {
     pub loading: bool,
 }
 
-/// Question Oui/Non affichée sous la barre (jamais le mot de passe lui-même).
+/// Question affichée sous la barre (jamais le mot de passe lui-même) :
+/// bouton principal `yes`, bouton secondaire `no` (absent : un seul
+/// bouton, p. ex. « OK » d'une alerte), champ de saisie `input` (valeur
+/// initiale) pour un `prompt()`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PromptView {
     pub id: u32,
     pub text: String,
+    pub yes: std::borrow::Cow<'static, str>,
+    pub no: Option<std::borrow::Cow<'static, str>>,
+    pub input: Option<String>,
+}
+
+impl PromptView {
+    /// Question Oui / Non.
+    pub fn yes_no(id: u32, text: String) -> Self {
+        Self { id, text, yes: "Oui".into(), no: Some("Non".into()), input: None }
+    }
 }
 
 /// État de la capsule WSL tel qu'affiché.
@@ -310,7 +329,11 @@ mod tests {
         assert_eq!(ChromeMsg::parse(r#"{"cmd":"toggleBookmark"}"#), Some(ChromeMsg::ToggleBookmark));
         assert_eq!(
             ChromeMsg::parse(r#"{"cmd":"promptAnswer","id":7,"yes":true}"#),
-            Some(ChromeMsg::PromptAnswer { id: 7, yes: true })
+            Some(ChromeMsg::PromptAnswer { id: 7, yes: true, value: None })
+        );
+        assert_eq!(
+            ChromeMsg::parse(r#"{"cmd":"promptAnswer","id":7,"yes":true,"value":"42"}"#),
+            Some(ChromeMsg::PromptAnswer { id: 7, yes: true, value: Some("42".into()) })
         );
     }
 
@@ -406,7 +429,7 @@ mod tests {
         assert!(!ChromeMsg::NewTab.allowed_while_locked());
         assert!(!ChromeMsg::Navigate { text: "x".into() }.allowed_while_locked());
         assert!(!ChromeMsg::ImportCapsule { passphrase: Secret::default() }.allowed_while_locked());
-        assert!(!ChromeMsg::PromptAnswer { id: 1, yes: true }.allowed_while_locked());
+        assert!(!ChromeMsg::PromptAnswer { id: 1, yes: true, value: None }.allowed_while_locked());
         assert!(!ChromeMsg::RemoveMaster { passphrase: Secret::default() }.allowed_while_locked());
         let set = ChromeMsg::SetMaster { passphrase: Secret::default(), confirm: Secret::default() };
         assert!(!set.allowed_while_locked());
@@ -477,7 +500,7 @@ mod tests {
                 loading: false,
             }],
             url: "https://x/\u{2029}".into(),
-            prompt: Some(PromptView { id: 1, text: "<b>".into() }),
+            prompt: Some(PromptView::yes_no(1, "<b>".into())),
             ..ChromeState::default()
         };
         let js = update_script(&state);
@@ -485,6 +508,7 @@ mod tests {
         assert!(!js.contains('<'));
         assert!(!js.contains('\u{2028}') && !js.contains('\u{2029}'));
         assert!(js.contains("canGoBack") && js.contains("canBookmark"));
+        assert!(js.contains(r#""yes":"Oui","no":"Non","input":null"#), "{js}");
 
         let toast = toast_script("a\"b<c");
         assert_eq!(toast, r#"window.nyx&&window.nyx.toast("a\"b\u003cc")"#);

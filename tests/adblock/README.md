@@ -23,8 +23,9 @@ du site, deuxième toucher sur la vidéo.
 
 `filters.txt` contient les règles correspondantes (syntaxe uBlock Origin).
 
-`run.mjs` charge la page dans Chrome via Playwright, trois fois :
-sans protection, réseau seul (NyxGuard ≤ 0.5) et NyxGuard renforcé. Les
+`run.mjs` charge la page dans Chrome via Playwright, quatre fois :
+sans protection, réseau seul (NyxGuard ≤ 0.5), NyxGuard renforcé comme
+sur Android, puis comme sous Windows. Les
 décisions viennent du **vrai code Rust** (`nyx_ffi::guard_api`, exemple
 `guard_oracle`) : `block_response` (avec réponses `$redirect`),
 `check_navigation` puis `tab_under`, `popup_allowed` (avec le lien
@@ -34,6 +35,14 @@ est injecté en début de document avec un pont `nyxguard` simulé (comme
 `addWebMessageListener`), et les scriptlets du cadre principal sont
 amorcés avant la page (comme `addDocumentStartJavaScript` par hôte). Les
 touchers sont de vrais clics (`page.mouse`).
+
+Passe Windows : `nyxguard` vient du vrai pont
+`crates/nyx-win/src/guard_bridge.js` posé sur un `chrome.webview` simulé
+(messages préfixés du secret de la WebView, réponses adressées à
+l'origine du cadre émetteur, décisions par `guard_api::page_message`
+comme dans `nyx-win`), et le lien touché vient des messages `tap` de
+`content.js` (WebView2 n'a pas de `HitTestResult`). Les deux passes
+renforcées doivent réussir les mêmes contrôles.
 
 Les canaux du banc (pont, harnais) passent par des requêtes interceptées
 (`https://*.nyx.invalid`) et non par `exposeBinding` / `routeWebSocket` :
@@ -47,31 +56,31 @@ NODE_PATH=$(npm root -g) node tests/adblock/run.mjs   # CHROME_PATH=… si besoi
 Code de sortie 0 si toutes les défenses tiennent ET qu'aucun cas légitime
 ne casse. Résultat de référence :
 
-| Mesure | Sans protection | NyxGuard 0.5 (réseau seul) | NyxGuard renforcé |
-|---|---|---|---|
-| Requêtes publicitaires chargées | 5 | 3 | 0 |
-| Requêtes bloquées / substituées (réseau) | 0 | 3 | 3 |
-| Fenêtres de pub tentées / chargées | 8 / 8 | 5 / 5 | 2 / 0 |
-| Clics synthétiques arrivés au navigateur | 3 | 0 | 0 |
-| Navigations vers une pub suivies / bloquées | 3 / 0 | 1 / 0 | 0 / 2 |
-| `window.open` d'iframe | ouvert | ouvert | refusé |
-| Bannières visibles (stickers, srcdoc, ombre fermée) | 10 / 10 | 10 / 10 | 0 / 10 |
-| Pièges à clic neutralisés (lien plein écran, calque sur la vidéo, iframe invisible) | 0 / 3 | 0 / 3 | 3 / 3 |
-| Clics captés par le calque piège | 2 | 2 | 0 |
-| Mur anti-bloqueur (`ads.js` / appât `getComputedStyle`) | non / non | **oui** / non | non / non |
-| Config popunder (popMagic) | armée | armée | neutralisée |
-| Historique après 10 `pushState` sans geste | 12 | 12 | 2 |
-| Commande ClickFix copiée | oui | non¹ | non |
-| Dialogues montrés / tus (boucle de 6) | 6 / 0 | 6 / 0 | 3 / 3 |
-| Notifications / vibration | en attente / vibre | en attente / —¹ | refusées / refusée |
-| Messages WebSocket de la régie | 1 | 1 | 0 |
-| Segments pub HLS (fetch / XHR) | 2 / 2 | 2 / 2 | 0 / 0 |
-| Lecteur IMA | pub | vidéo | vidéo |
-| Légitime : fenêtres ouvertes (connexion, liens touchés, FastClick, carte, contenu HD) | 5 / 5 | 0 / 5¹ | 5 / 5 |
-| Légitime : destination d'un raccourcisseur suivie | oui | non¹ | oui |
-| Légitime : copie de doc / historique sur geste / WebSocket du site / 2ᵉ toucher vidéo | oui / non² / oui / non² | non¹ / non¹ / oui / non¹ | oui / oui / oui / oui |
-| Contenu légitime intact | oui | non¹ | oui |
-| URL finale | casino | casino | page d'origine |
+| Mesure | Sans protection | NyxGuard 0.5 (réseau seul) | NyxGuard renforcé (Android) | NyxGuard renforcé (Windows) |
+|---|---|---|---|---|
+| Requêtes publicitaires chargées | 5 | 3 | 0 | 0 |
+| Requêtes bloquées / substituées (réseau) | 0 | 3 | 3 | 3 |
+| Fenêtres de pub tentées / chargées | 8 / 8 | 5 / 5 | 2 / 0 | 2 / 0 |
+| Clics synthétiques arrivés au navigateur | 3 | 0 | 0 | 0 |
+| Navigations vers une pub suivies / bloquées | 3 / 0 | 1 / 0 | 0 / 2 | 0 / 2 |
+| `window.open` d'iframe | ouvert | ouvert | refusé | refusé |
+| Bannières visibles (stickers, srcdoc, ombre fermée) | 10 / 10 | 10 / 10 | 0 / 10 | 0 / 10 |
+| Pièges à clic neutralisés (lien plein écran, calque sur la vidéo, iframe invisible) | 0 / 3 | 0 / 3 | 3 / 3 | 3 / 3 |
+| Clics captés par le calque piège | 2 | 2 | 0 | 0 |
+| Mur anti-bloqueur (`ads.js` / appât `getComputedStyle`) | non / non | **oui** / non | non / non | non / non |
+| Config popunder (popMagic) | armée | armée | neutralisée | neutralisée |
+| Historique après 10 `pushState` sans geste | 12 | 12 | 2 | 2 |
+| Commande ClickFix copiée | oui | non¹ | non | non |
+| Dialogues montrés / tus (boucle de 6) | 6 / 0 | 6 / 0 | 3 / 3 | 3 / 3 |
+| Notifications / vibration | en attente / vibre | en attente / —¹ | refusées / refusée | refusées / refusée |
+| Messages WebSocket de la régie | 1 | 1 | 0 | 0 |
+| Segments pub HLS (fetch / XHR) | 2 / 2 | 2 / 2 | 0 / 0 | 0 / 0 |
+| Lecteur IMA | pub | vidéo | vidéo | vidéo |
+| Légitime : fenêtres ouvertes (connexion, liens touchés, FastClick, carte, contenu HD) | 5 / 5 | 0 / 5¹ | 5 / 5 | 5 / 5 |
+| Légitime : destination d'un raccourcisseur suivie | oui | non¹ | oui | oui |
+| Légitime : copie de doc / historique sur geste / WebSocket du site / 2ᵉ toucher vidéo | oui / non² / oui / non² | non¹ / non¹ / oui / non¹ | oui / oui / oui / oui | oui / oui / oui / oui |
+| Contenu légitime intact | oui | non¹ | oui | oui |
+| URL finale | casino | casino | page d'origine | page d'origine |
 
 ¹ NyxGuard 0.5 : le mur anti-bloqueur recouvre la page, les touchers
 suivants ne l'atteignent plus. ² Sans protection : touchers perturbés

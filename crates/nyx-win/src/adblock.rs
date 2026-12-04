@@ -1,75 +1,42 @@
-//! Blocage des sous-ressources — même modèle que `nyx-ffi` (Android).
+//! Blocage réseau — décisions de `nyx_core::guard_api`, les mêmes
+//! qu'Android (moteur Brave + règles intégrées `NyxGuard`, réponses
+//! `$redirect`, « Autoriser ce site »).
 //!
 //! `NyxGuard` (règles intégrées) s'applique dès le démarrage ; le moteur
-//! EasyList/EasyPrivacy (`AdFilter`) est construit sur un thread d'arrière-
-//! plan puis publié dans un `OnceLock` (lecture sans verrou ensuite).
+//! EasyList/EasyPrivacy est construit sur un thread d'arrière-plan puis
+//! installé d'un coup (`guard_api::init_bundled`).
 
-use std::sync::OnceLock;
-
-use nyx_core::adfilter::AdFilter;
+use nyx_core::guard_api;
 use nyx_core::nyxguard::NyxGuard;
-use nyx_core::url;
-
-static FILTER: OnceLock<AdFilter> = OnceLock::new();
-static GUARD: OnceLock<NyxGuard> = OnceLock::new();
 
 const EASYLIST: &[u8] = include_bytes!("../../../assets/filterlists/easylist.txt.gz");
 const EASYPRIVACY: &[u8] = include_bytes!("../../../assets/filterlists/easyprivacy.txt.gz");
 
-/// Garde partagée (politique de navigation + blocage).
+/// Garde partagée (politique de navigation + blocage), unique par processus.
 pub fn guard() -> &'static NyxGuard {
-    GUARD.get_or_init(NyxGuard::new)
+    guard_api::guard()
 }
 
-/// Lance la construction du moteur EasyList hors du thread UI (~1 s).
-/// Idempotent ; un échec de thread laisse simplement `NyxGuard` seul.
+/// Lance la construction du moteur hors du thread UI (~1 s). Idempotent ;
+/// un échec de thread laisse simplement `NyxGuard` seul.
 pub fn init_in_background() {
-    if FILTER.get().is_some() {
+    if guard_api::engine().is_some() {
         return;
     }
     let spawned = std::thread::Builder::new()
         .name("nyx-adfilter".into())
-        .spawn(|| {
-            FILTER.get_or_init(|| AdFilter::from_gz_lists([EASYLIST, EASYPRIVACY]));
-        });
+        .spawn(|| guard_api::init_bundled(&[EASYLIST.to_vec(), EASYPRIVACY.to_vec()]));
     if spawned.is_err() {
         nyx_core::sec_log::emit(nyx_core::sec_log::Level::Warn, "adfilter: thread non lancé");
     }
 }
 
-/// Décision de blocage d'une sous-ressource. Ne bloque JAMAIS un document
-/// principal (`resource_type == "document"`) ni un scheme non-http(s).
-pub fn should_block(target: &str, source_url: &str, resource_type: &str) -> bool {
-    if resource_type == "document" {
-        return false;
-    }
-    if !matches!(url::scheme_of(target).as_deref(), Some("http" | "https")) {
-        return false;
-    }
-    if guard().should_block(target) {
-        return true;
-    }
-    // EasyList suit l'interrupteur NyxGuard des réglages.
-    guard().is_enabled()
-        && FILTER
-            .get()
-            .is_some_and(|f| f.should_block(target, source_url, resource_type))
-}
-
-/// Nouvelle fenêtre vers `target` ouverte par la page `opener` : popup
-/// publicitaire connu (`$popup`, domaine publicitaire, malveillance) ?
-/// Même moteur qu'Android (`AdFilter::check_popup`).
-///
-/// TODO(windows) : filtrage cosmétique et scriptlets (paquet
-/// `nyx_ffi::guard_api::cosmetic_json` + `assets/nyxguard/content.js`) —
-/// il faut un canal de réponse par cadre (WebView2 `PostWebMessageAsJson`
-/// vise le cadre principal seulement). Cf. docs/adblock.md.
-pub fn is_ad_popup(target: &str, opener: &str) -> bool {
-    if !matches!(url::scheme_of(target).as_deref(), Some("http" | "https")) {
-        return false;
-    }
-    guard().should_block(target)
-        || (guard().is_enabled() && FILTER.get().is_some_and(|f| f.check_popup(target, opener)))
+/// Sous-ressource `target` demandée par la page `page` (page engagée de
+/// l'onglet : source ET page de premier niveau, comme Android). `None` =
+/// laisser passer, `Some("")` = bloquer, `Some("data:…")` = réponse
+/// neutre. Jamais un document principal ni un scheme non-http(s).
+pub fn block(target: &str, page: &str, resource_type: &str) -> Option<String> {
+    guard_api::block_response(target, page, resource_type, page)
 }
 
 /// WebView2 range les documents principaux ET les (i)frames sous le même
@@ -87,6 +54,7 @@ pub fn document_type(uri: &str, pending_main: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use nyx_core::adfilter::AdFilter;
 
     #[test]
     fn frames_are_subdocuments() {
@@ -94,25 +62,21 @@ mod tests {
         assert_eq!(document_type(main, main), "document");
         assert_eq!(document_type(main, "https://news.example/article#comments"), "document");
         assert_eq!(document_type("https://ad.doubleclick.net/frame", main), "subdocument");
-        assert!(!should_block(main, "", document_type(main, main)));
-        assert!(should_block("https://ad.doubleclick.net/frame", main, document_type("https://ad.doubleclick.net/frame", main)));
+        assert_eq!(block(main, "", document_type(main, main)), None);
+        let frame = "https://ad.doubleclick.net/frame";
+        assert_eq!(block(frame, main, document_type(frame, main)).as_deref(), Some(""));
     }
 
     #[test]
     fn builtin_rules_apply_before_init() {
-        assert!(should_block("https://ad.doubleclick.net/x.js", "https://news.example/", "script"));
-        assert!(!should_block("https://ad.doubleclick.net/", "", "document"));
-        assert!(!should_block("data:text/javascript,1", "", "script"));
-        assert!(!should_block("https://nyx.localhost/newtab", "", "other"));
-        assert!(!should_block("https://duckduckgo.com/", "", "xmlhttprequest"));
-    }
-
-    #[test]
-    fn ad_popups() {
-        // Règles intégrées NyxGuard, avant même le moteur de listes.
-        assert!(is_ad_popup("https://ad.doubleclick.net/click", "https://news.example/"));
-        assert!(!is_ad_popup("https://docs.example/", "https://news.example/"));
-        assert!(!is_ad_popup("nyx://settings", "https://news.example/"));
+        let page = "https://news.example/";
+        assert_eq!(block("https://ad.doubleclick.net/x.js", page, "script").as_deref(), Some(""));
+        assert_eq!(block("https://ad.doubleclick.net/", "", "document"), None);
+        assert_eq!(block("data:text/javascript,1", "", "script"), None);
+        assert_eq!(block("https://nyx.localhost/newtab", "", "other"), None);
+        assert_eq!(block("https://duckduckgo.com/", "", "xmlhttprequest"), None);
+        // Pages internes : jamais filtrées.
+        assert_eq!(block("https://ad.doubleclick.net/x.js", "https://nyx.localhost/newtab", "script"), None);
     }
 
     #[test]

@@ -6,6 +6,7 @@
 //! vit dans le sous-module `vault`. Tant qu'il est verrouillé, le chrome
 //! couvre toute la fenêtre (écran de déverrouillage) et aucun onglet n'existe.
 
+mod guard;
 mod pw_import;
 mod sync;
 mod tools;
@@ -72,16 +73,37 @@ pub enum UserEvent {
     Update(crate::update::Event),
     /// Import des mots de passe : insérer le lot suivant.
     PwImportStep,
+    /// NyxGuard : la page voulait emmener l'onglet vers un site malveillant
+    /// (navigation annulée sur place) → « Rester ici / Continuer quand même ».
+    Malware { tab: TabId, url: String },
+    /// NyxGuard : dialogue JS admis par `dialog_allowed`, en attente d'une
+    /// réponse (retenu par WebView2 dans l'onglet).
+    Dialog { tab: TabId, kind: crate::guard::DialogKind, frame: String, message: String, default: String },
 }
 
-/// Question Oui/Non en attente (enregistrement d'un mot de passe).
+/// Question en attente sous la barre (une à la fois).
 struct Pending {
     id: u32,
-    text: String,
-    host: String,
-    username: String,
-    password: Secret,
-    plan: crate::capture::Plan,
+    view: ipc::PromptView,
+    kind: PendingKind,
+}
+
+enum PendingKind {
+    /// Enregistrer un mot de passe.
+    Password { host: String, username: String, password: Secret, plan: crate::capture::Plan },
+    /// NyxGuard : site malveillant bloqué (« Continuer quand même » = oui).
+    Malware { tab: TabId, url: String },
+    /// Dialogue JS d'une page (réponse rendue à l'onglet).
+    Dialog { tab: TabId },
+}
+
+impl PendingKind {
+    fn tab(&self) -> Option<TabId> {
+        match self {
+            Self::Password { .. } => None,
+            Self::Malware { tab, .. } | Self::Dialog { tab } => Some(*tab),
+        }
+    }
 }
 
 /// Ordre des champs = ordre de destruction : service de synchronisation
@@ -95,7 +117,7 @@ struct App {
     vault_key: Option<::vault::Key>,
     /// Appareils liés tels qu'affichés (alimenté par le service).
     devices: crate::devices::DevicesUi,
-    tabs: Tabs<WebView>,
+    tabs: Tabs<content::ContentView>,
     chrome: WebView,
     context: WebContext,
     window: Window,
@@ -125,11 +147,15 @@ struct App {
     restart: bool,
     /// Import des mots de passe (CSV de Chrome ou Brave) en cours ou à résumer.
     pw_job: Option<crate::pw_import::Job>,
+    /// NyxGuard : sites autorisés (« Autoriser ce site »), un hôte par ligne.
+    guard_allow: String,
 }
 
 /// Lance Nyx. Ne rend la main qu'en cas d'erreur d'initialisation.
 pub fn run() -> Result<(), String> {
     adblock::init_in_background();
+    let guard_allow = guard_allowlist_path().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
+    nyx_core::guard_api::set_allowlist(&guard_allow);
     // Reste d'une mise à jour précédente (Nyx.old.exe, téléchargements).
     update::cleanup_previous();
     let appdata = std::env::var("APPDATA").ok();
@@ -176,6 +202,7 @@ pub fn run() -> Result<(), String> {
         updater: crate::update::Updater::default(),
         restart: false,
         pw_job: None,
+        guard_allow,
     };
     app.layout();
     app.start_vault();
@@ -212,6 +239,11 @@ pub fn run() -> Result<(), String> {
             _ => {}
         }
     })
+}
+
+/// Liste locale « Autoriser ce site » (jamais synchronisée).
+fn guard_allowlist_path() -> Option<PathBuf> {
+    paths::guard_allowlist_path(std::env::var("LOCALAPPDATA").ok().as_deref()).map(PathBuf::from)
 }
 
 /// `%LOCALAPPDATA%\Nyx\WebView2` (profil, cookies, cache partagés).
@@ -343,7 +375,13 @@ impl App {
     }
 
     fn close(&mut self, id: TabId) {
-        // La WebView rendue est détruite ici : processus de rendu libéré.
+        // Question liée à cet onglet (site dangereux, dialogue) : sans objet.
+        if self.prompt.as_ref().is_some_and(|p| p.kind.tab() == Some(id)) {
+            self.prompt = None;
+            self.layout();
+        }
+        // La WebView rendue est détruite ici (gestionnaires retirés avant) :
+        // processus de rendu libéré, dialogue en attente fermé.
         drop(self.tabs.close(id));
         self.recorder.forget(id);
         self.consoles.remove(&id);
@@ -365,6 +403,10 @@ impl App {
     }
 
     fn active_view(&self) -> Option<&WebView> {
+        self.tabs.active().map(|t| &*t.view)
+    }
+
+    fn active_content(&self) -> Option<&content::ContentView> {
         self.tabs.active().map(|t| &t.view)
     }
 
@@ -391,7 +433,7 @@ impl App {
             UserEvent::History { tab } => self.refresh(tab),
             UserEvent::Load { tab, url } => {
                 if let Some(t) = self.tabs.get(tab) {
-                    let _ = t.view.load_url(&url);
+                    t.view.load(&url);
                 }
             }
             UserEvent::OpenTab { url } => {
@@ -416,6 +458,10 @@ impl App {
             UserEvent::Sync(event) => self.on_sync_event(event),
             UserEvent::Update(event) => self.on_update_event(event),
             UserEvent::PwImportStep => self.on_password_import_step(),
+            UserEvent::Malware { tab, url } => self.on_guard_malware(tab, url),
+            UserEvent::Dialog { tab, kind, frame, message, default } => {
+                self.on_guard_dialog(tab, kind, &frame, message, default)
+            }
         }
         true
     }
@@ -431,8 +477,8 @@ impl App {
             }
             ChromeMsg::Navigate { text } => match nav::resolve_address(&text, &self.settings.borrow()) {
                 Some(url) => {
-                    if let Some(view) = self.active_view() {
-                        let _ = view.load_url(&url);
+                    if let Some(view) = self.active_content() {
+                        view.load(&url);
                         let _ = view.focus();
                     }
                 }
@@ -448,8 +494,8 @@ impl App {
             }
             ChromeMsg::Home => {
                 let home = nav::home_url(&self.settings.borrow());
-                if let Some(view) = self.active_view() {
-                    let _ = view.load_url(&home);
+                if let Some(view) = self.active_content() {
+                    view.load(&home);
                 }
             }
             ChromeMsg::NewTab => self.new_tab(),
@@ -457,7 +503,7 @@ impl App {
             ChromeMsg::SelectTab { id } => self.select(id),
             ChromeMsg::Downloads => self.active_view().into_iter().for_each(webview2::open_downloads),
             ChromeMsg::ToggleBookmark => self.toggle_bookmark(),
-            ChromeMsg::PromptAnswer { id, yes } => self.on_prompt_answer(id, yes),
+            ChromeMsg::PromptAnswer { id, yes, value } => self.on_prompt_answer(id, yes, value),
             ChromeMsg::Unlock { passphrase } => self.on_unlock(passphrase),
             ChromeMsg::Create { master, passphrase, confirm, import_capsule, capsule_passphrase } => {
                 self.on_create(master, passphrase, confirm, import_capsule, capsule_passphrase)
@@ -532,7 +578,7 @@ impl App {
             can_go_forward: active.is_some_and(|t| t.can_go_forward),
             bookmarked: self.bookmarks.borrow().iter().any(|b| b.url == url),
             can_bookmark: self.vault.is_some() && history::recordable(url),
-            prompt: self.prompt.as_ref().map(|p| ipc::PromptView { id: p.id, text: p.text.clone() }),
+            prompt: self.prompt.as_ref().map(|p| p.view.clone()),
             overlay: self.overlay.clone(),
             menu: self.menu_view(),
             capsule_cmd: paths::START_CAPSULE_CMD,
