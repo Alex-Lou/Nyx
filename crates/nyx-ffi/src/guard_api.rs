@@ -260,19 +260,20 @@ pub fn tab_under(url_: &str, from: &str, anchor: &str, popup: &str) -> bool {
     !(!popup.is_empty() && url::same_site(popup, url_) && !check_popup(popup, from))
 }
 
-/// Dialogues JS consécutifs tolérés par page avant de les taire.
+/// Dialogues JS rapprochés tolérés avant de les taire.
 const MAX_DIALOGS: u32 = 3;
 
 /// Boîte de dialogue demandée par un cadre (`kind` : `alert`, `confirm`,
-/// `prompt`, `beforeunload`) ; `shown` = dialogues de ce type déjà montrés
-/// pour cette page (compteur tenu par l'appelant, remis à zéro à chaque
-/// document principal). `true` = la montrer ; `false` = la taire (alerte
+/// `prompt`, `beforeunload`). `shown`, tenu par l'appelant : pour
+/// `beforeunload`, les « Quitter la page ? » déjà montrés pour ce document ;
+/// sinon, les dialogues montrés ces dernières secondes (fenêtre glissante,
+/// Android : 10 s). `true` = la montrer ; `false` = la taire (alerte
 /// acquittée, confirmation / saisie annulées, départ de la page accepté).
 ///
 /// • cadre d'un autre site que la page (iframe de pub) : jamais ;
 /// • « Quitter la page ? » : une seule fois par page (les pièges à
 ///   répétition qui empêchent de partir sont tus) ;
-/// • alertes en boucle : au plus [`MAX_DIALOGS`] par page.
+/// • alertes en boucle : au plus [`MAX_DIALOGS`] rapprochées.
 pub fn dialog_allowed(kind: &str, frame_url: &str, top_url: &str, shown: u32) -> bool {
     let top = if top_url.is_empty() { frame_url } else { top_url };
     if !active(top) {

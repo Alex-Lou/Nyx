@@ -32,11 +32,12 @@ class BrowserTab(val webView: WebView) {
     val blocked = AtomicInteger()
 
     /**
-     * NyxGuard : dialogues JS montrés sur la page courante (alertes /
-     * confirmations / saisies, et « Quitter la page ? »), remis à zéro à
-     * chaque document principal — les boucles de dialogues sont taries.
+     * NyxGuard : instants (`SystemClock.uptimeMillis`) des derniers dialogues
+     * JS montrés (alertes / confirmations / saisies), au plus 8, thread UI —
+     * une boucle de dialogues est tarie, une confirmation de temps en temps
+     * jamais. « Quitter la page ? » : compté par document principal.
      */
-    val dialogs = AtomicInteger()
+    val dialogTimes = ArrayDeque<Long>()
     val unloadDialogs = AtomicInteger()
 
     /**

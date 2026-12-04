@@ -403,7 +403,6 @@ object NyxGuardAndroid {
     /** Nouveau document principal : compteur de page remis à zéro. */
     fun resetPage(tab: BrowserTab) {
         tab.blocked.set(0)
-        tab.dialogs.set(0)
         tab.unloadDialogs.set(0)
     }
 
@@ -476,7 +475,7 @@ object NyxGuardAndroid {
                     count(tab)
                     if (type == "click" || msg.optBoolean("g")) tab.lastPopupAt = SystemClock.uptimeMillis()
                 }
-                "sticky", "catcher", "hist", "clip", "fs" -> count(tab)
+                "sticky", "catcher", "hist", "clip", "vib" -> count(tab)
                 "ws" -> {
                     val url = msg.optString("u")
                     val id = msg.optInt("id")

@@ -324,9 +324,17 @@ class WebViewSetup(
      */
     fun onJsDialog(tab: BrowserTab, kind: String, url: String?, result: JsResult): Boolean {
         if (!NyxCore.loaded) return false
-        val shown = if (kind == DIALOG_UNLOAD) tab.unloadDialogs else tab.dialogs
-        if (NyxCore.guardDialogAllowed(kind, url.orEmpty(), tab.pageUrl, shown.get())) {
-            shown.incrementAndGet()
+        val now = SystemClock.uptimeMillis()
+        val times = tab.dialogTimes
+        while (times.isNotEmpty() && now - times.first() > DIALOG_WINDOW_MS) times.removeFirst()
+        val shown = if (kind == DIALOG_UNLOAD) tab.unloadDialogs.get() else times.size
+        if (NyxCore.guardDialogAllowed(kind, url.orEmpty(), tab.pageUrl, shown)) {
+            if (kind == DIALOG_UNLOAD) {
+                tab.unloadDialogs.incrementAndGet()
+            } else {
+                if (times.size >= MAX_DIALOG_TIMES) times.removeFirst()
+                times.addLast(now)
+            }
             return false
         }
         NyxGuardAndroid.count(tab)
@@ -987,6 +995,10 @@ class WebViewSetup(
 
         /** Fenêtre « tab-under » après une tentative de popup. */
         private const val TAB_UNDER_MS = 1500L
+
+        /** Dialogues comptés sur cette fenêtre glissante (boucles). */
+        private const val DIALOG_WINDOW_MS = 10_000L
+        private const val MAX_DIALOG_TIMES = 8
 
         private const val DIALOG_ALERT = "alert"
         private const val DIALOG_CONFIRM = "confirm"

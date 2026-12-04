@@ -10,3 +10,10 @@ stream.nyxtest.example##.overlay-ad
 stream.nyxtest.example##.sponsor-box:has-text(Sponsorisé)
 stream.nyxtest.example##+js(set, canRunAds, true)
 stream.nyxtest.example##+js(aopr, popMagic)
+! Lecteur vidéo : SDK IMA remplacé par le substitut (la vidéo démarre).
+||imasdk.googleapis.com/js/sdkloader/ima3.js$script,redirect=google-ima.js
+! HLS : segments publicitaires retirés de la liste de lecture.
+stream.nyxtest.example##+js(m3u-prune, /ad[0-9]+\.ts/, .m3u8)
+! Appât anti-bloqueur masqué, mais getComputedStyle dit « visible ».
+##.adsbox
+stream.nyxtest.example##+js(spoof-css, .adsbox, display, block)
