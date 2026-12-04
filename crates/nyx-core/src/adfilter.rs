@@ -233,12 +233,14 @@ impl AdFilter {
         if !cross_site {
             return Verdict::Allow;
         }
-        // Avec geste : seulement les règles explicites (`$popup`, `$document`,
-        // `$all`, réunies dans le moteur popup). Sans geste : toute règle
-        // réseau qui viserait ce document, et les domaines publicitaires.
+        // Avec geste : règles explicites (`$popup`, `$document`, `$all`,
+        // réunies dans le moteur popup) et domaines publicitaires entiers —
+        // un toucher détourné vers une régie (lecteur vidéo piégé) ne doit
+        // jamais quitter la page. Sans geste : en plus, toute règle réseau
+        // qui viserait ce document.
         let ads = self.popup.check_network_request(&req).matched
-            || (!gesture
-                && (self.engine.check_network_request(&req).matched || self.ad_domain(url, source)));
+            || self.ad_domain(url, source)
+            || (!gesture && self.engine.check_network_request(&req).matched);
         if ads { Verdict::Ads } else { Verdict::Allow }
     }
 

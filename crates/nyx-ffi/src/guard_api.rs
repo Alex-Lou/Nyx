@@ -415,7 +415,7 @@ mod tests {
         assert!(popup_allowed("https://cdn.stream.example/player", page, ""));
         assert!(popup_allowed("https://docs.example/x", page, "https://docs.example/x"));
         assert_eq!(check_navigation("https://adserver.example/r", page, false), "ads");
-        assert_eq!(check_navigation("https://adserver.example/r", page, true), "");
+        assert_eq!(check_navigation("https://adserver.example/r", page, true), "ads");
         assert_eq!(check_typed("https://evil.example/"), "malware");
         assert_eq!(check_typed("https://adserver.example/"), "");
 

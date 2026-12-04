@@ -98,8 +98,8 @@ fn navigations() {
     let page = "https://stream.example/watch";
     // Redirection sans geste vers un domaine publicitaire : bloquée.
     assert_eq!(f.check_navigation("https://adserver.example/r?x", page, false), Verdict::Ads);
-    // Même lien cliqué par l'utilisateur : autorisé (règle « domaine » seule).
-    assert_eq!(f.check_navigation("https://adserver.example/r?x", page, true), Verdict::Allow);
+    // Même avec un geste (toucher détourné par le lecteur) : bloquée.
+    assert_eq!(f.check_navigation("https://adserver.example/r?x", page, true), Verdict::Ads);
     // `$document` et `$popup` valent aussi avec geste.
     assert_eq!(f.check_navigation("https://docblock.example/", page, true), Verdict::Ads);
     assert_eq!(f.check_navigation("https://popads.example/", page, true), Verdict::Ads);

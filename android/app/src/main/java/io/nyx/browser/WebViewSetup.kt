@@ -286,9 +286,36 @@ class WebViewSetup(
             NyxGuardAndroid.prime(tab, url)
             return false
         }
+        // Navigation annulée : la page en cours (et sa vidéo) reste là,
+        // rien n'est chargé à sa place, l'historique ne bouge pas.
         NyxGuardAndroid.count(tab)
-        view.loadUrl(NyxGuardAndroid.interstitialUrl(url, verdict))
+        if (verdict == "malware") confirmDangerous(tab, view, url)
         return true
+    }
+
+    private var dangerDialog: androidx.appcompat.app.AlertDialog? = null
+
+    /**
+     * Site malveillant visé par la page : fenêtre par-dessus la page (jamais
+     * de page de remplacement). « Rester ici » par défaut ; « Continuer quand
+     * même » charge le site pour cet hôte seulement. Une seule à la fois.
+     */
+    private fun confirmDangerous(tab: BrowserTab, view: WebView, url: String) {
+        if (dangerDialog?.isShowing == true || activity.isFinishing || activity.isDestroyed) return
+        val host = Uri.parse(url).host.orEmpty()
+        dangerDialog = NyxTheme.dialog(activity)
+            .setTitle(R.string.guard_danger_title)
+            .setMessage(activity.getString(R.string.guard_danger_message, host))
+            .setPositiveButton(R.string.guard_danger_stay, null)
+            .setNegativeButton(R.string.guard_danger_go) { _, _ ->
+                if (!isAlive(tab)) return@setNegativeButton
+                tab.guardBypassHost = host
+                NyxGuardAndroid.prime(tab, url)
+                prepareLoad(tab, url)
+                view.loadUrl(url)
+            }
+            .setOnDismissListener { dangerDialog = null }
+            .show()
     }
 
     /**

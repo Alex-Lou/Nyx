@@ -19,5 +19,9 @@
     <string name="guard_menu_allow">Autoriser ce site (%1$d bloquées)</string>
     <string name="guard_allowed_on">NyxGuard désactivé sur %1$s</string>
     <string name="guard_allowed_off">NyxGuard réactivé sur %1$s</string>
+    <string name="guard_danger_title">Site dangereux bloqué</string>
+    <string name="guard_danger_message">Cette page voulait vous emmener sur %1$s, connu pour diffuser des logiciels malveillants ou des arnaques. Vous êtes resté sur votre page.</string>
+    <string name="guard_danger_stay">Rester ici</string>
+    <string name="guard_danger_go">Continuer quand même</string>
     <string name="guard_popup_tab">Ouvert dans un nouvel onglet</string>
 </resources>
