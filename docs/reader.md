@@ -11,8 +11,9 @@ Menu ⋮ → **Mode lecture**, sur les pages http(s) seulement.
    document : la page n'est jamais modifiée. Rien n'est téléchargé : les
    scripts viennent de l'APK.
 2. **Nettoyage, en Rust** — le JSON renvoyé (titre, auteur, site, langue,
-   HTML) n'est pas fiable. `NyxReader.prepare` (`nyx-ffi/reader_api.rs`)
-   le passe à `nyx_core::reader::sanitize`, qui reconstruit l'article à
+   HTML) n'est pas fiable. `NyxReader.prepare` (`nyx-ffi/reader_api.rs`,
+   qui délègue à `nyx_core::reader_prepare`, partagé avec Windows) le
+   passe à `nyx_core::reader::sanitize`, qui reconstruit l'article à
    partir d'une liste blanche stricte : balises de texte, listes, tableaux,
    figures, liens, images ; aucun script, gestionnaire `on*`, `style`,
    cadre, formulaire, média ni SVG ; liens `http(s)` / `mailto`, images

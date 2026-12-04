@@ -21,6 +21,7 @@ pub mod nyxguard;
 pub mod pages;
 pub mod permissions;
 pub mod reader;
+pub mod reader_prepare;
 pub mod sec_log;
 pub mod security;
 pub mod site_data_policy;
