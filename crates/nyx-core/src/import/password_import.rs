@@ -1,5 +1,7 @@
-//! Import par lots des mots de passe exportés de Chrome ou Brave (fichier
-//! CSV), commun à Android (`nyx-ffi`) et Windows (`nyx-win`).
+//! Import par lots des mots de passe exportés d'un autre navigateur ou
+//! gestionnaire (fichier CSV : Chrome, Brave, Edge, Opera, Vivaldi, Firefox,
+//! Safari, Bitwarden, 1Password, KeePass — cf. `passwords`), commun à
+//! Android (`nyx-ffi`) et Windows (`nyx-win`).
 //!
 //! Le CSV est lu UNE fois ([`PasswordImport::from_bytes`] : tampon effacé
 //! aussitôt après l'analyse), puis inséré par lots ([`BATCH_SIZE`]) : chaque
@@ -16,7 +18,7 @@
 
 use std::collections::BTreeSet;
 
-use super::passwords::{self, wipe_bytes, wipe_string, Login};
+use super::passwords::{self, wipe_bytes, wipe_string, CsvFormat, Login};
 
 /// Taille maximale du fichier accepté (un export de plusieurs milliers
 /// d'identifiants pèse quelques centaines de Ko).
@@ -96,7 +98,7 @@ impl std::fmt::Display for ImportError {
             Self::TooLarge => "Fichier trop volumineux (10 Mo au plus)",
             Self::NotUtf8 => "Fichier illisible : ce n'est pas un export CSV de mots de passe (UTF-8)",
             Self::NotPasswordExport => {
-                "Ce fichier n'est pas un export de mots de passe de Chrome ou Brave (colonnes url et password absentes)"
+                "Ce fichier n'est pas un export de mots de passe reconnu (colonnes adresse et mot de passe absentes)"
             }
         })
     }
@@ -111,6 +113,7 @@ pub struct PasswordImport {
     logins: Vec<Login>,
     progress: Progress,
     conflict_hosts: BTreeSet<String>,
+    format: CsvFormat,
 }
 
 impl PasswordImport {
@@ -141,18 +144,23 @@ impl PasswordImport {
             return Err(ImportError::TooLarge);
         }
         let parsed = passwords::parse(text);
-        if !parsed.header_ok {
+        let (true, Some(format)) = (parsed.header_ok, parsed.format) else {
             return Err(ImportError::NotPasswordExport);
-        }
+        };
         let progress = Progress { total: parsed.logins.len(), invalid: parsed.skipped, ..Progress::default() };
         let mut logins = parsed.logins;
         // Traités par la fin (`split_off`) : remis dans l'ordre du fichier.
         logins.reverse();
-        Ok(Self { logins, progress, conflict_hosts: BTreeSet::new() })
+        Ok(Self { logins, progress, conflict_hosts: BTreeSet::new(), format })
     }
 
     pub fn progress(&self) -> Progress {
         self.progress
+    }
+
+    /// Format reconnu à l'en-tête.
+    pub fn format(&self) -> CsvFormat {
+        self.format
     }
 
     pub fn is_finished(&self) -> bool {
@@ -221,11 +229,14 @@ impl PasswordImport {
         self.conflict_hosts.len()
     }
 
-    /// Résumé JSON : progression + `conflictHosts` + `conflictHostCount`.
+    /// Résumé JSON : progression + `conflictHosts` + `conflictHostCount` +
+    /// `format` (identifiant) et `formatLabel` (libellé affiché).
     pub fn summary_json(&self) -> serde_json::Value {
         let mut v = self.progress.to_json();
         v["conflictHosts"] = serde_json::json!(self.conflict_hosts());
         v["conflictHostCount"] = serde_json::json!(self.conflict_host_count());
+        v["format"] = serde_json::json!(self.format.id());
+        v["formatLabel"] = serde_json::json!(self.format.label());
         v
     }
 }
@@ -401,6 +412,25 @@ mod tests {
             ImportError::TooLarge
         );
         assert!(ImportError::TooLarge.to_string().contains("10 Mo"));
+    }
+
+    /// Le même identifiant exporté de Firefox puis de Bitwarden : dédoublonné
+    /// d'un format à l'autre (même hôte, même identifiant, même mot de passe).
+    #[test]
+    fn cross_format_dedup_and_format_in_summary() {
+        let mut mem = Mem::default();
+        let ff = "url,username,password,httpRealm,formActionOrigin,guid,timeCreated,timeLastUsed,timePasswordChanged\r\n\
+            https://github.com,alice,gh-pw,,https://github.com,{a},1,1,1\r\n";
+        let mut imp = import(ff);
+        assert_eq!(imp.format(), CsvFormat::Firefox);
+        assert_eq!(run_all(&mut imp, &mut mem).imported, 1);
+        assert_eq!(imp.summary_json()["format"], "firefox");
+        let bw = "folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp\n\
+            ,,login,GitHub,,,0,https://github.com/login,alice,gh-pw,\n,,login,GitLab,,,0,https://gitlab.com,alice,gl,\n";
+        let mut imp = import(bw);
+        let p = run_all(&mut imp, &mut mem);
+        assert_eq!((p.imported, p.duplicates), (1, 1));
+        assert_eq!(imp.summary_json()["formatLabel"], "Bitwarden");
     }
 
     #[test]
