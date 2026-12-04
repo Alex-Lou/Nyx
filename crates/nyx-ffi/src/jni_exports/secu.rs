@@ -85,6 +85,11 @@ jstr!(
     /// `NyxCore.guardCountries(): String` — régions → pays → domaines (JSON).
     Java_io_nyx_browser_NyxCore_guardCountries() => guard_api::countries_json()
 );
+jstr!(
+    /// `NyxCore.guardListCatalog(): String` — listes téléchargées (JSON),
+    /// catalogue partagé avec Windows (`nyx_core::filter_lists`).
+    Java_io_nyx_browser_NyxCore_guardListCatalog() => nyx_core::filter_lists::catalog_json()
+);
 
 /// `NyxCore.guardSetBlockedTld(tld, on): String` — liste à enregistrer.
 #[no_mangle]

@@ -78,6 +78,8 @@ object NyxCore {
     @JvmStatic external fun guardSetBlockedTld(tld: String, on: Boolean): String?
     /** Régions → pays → domaines cochés (JSON). */
     @JvmStatic external fun guardCountries(): String?
+    /** Listes téléchargées, catalogue partagé avec Windows (JSON : id, urls, kind, strict). */
+    @JvmStatic external fun guardListCatalog(): String?
 
     @JvmStatic external fun resolveInput(text: String): String?
     @JvmStatic external fun isNavigable(url: String): Boolean

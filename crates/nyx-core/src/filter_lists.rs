@@ -1,7 +1,12 @@
-//! Listes de filtrage téléchargées — catalogue et règles de téléchargement,
-//! purs (le transport HTTPS est injecté). Utilisé par Windows (`nyx-win`,
-//! module `lists`) ; Android garde le même catalogue côté Kotlin
-//! (`NyxGuardAndroid.LISTS`), mêmes adresses, mêmes bornes.
+//! Listes de filtrage téléchargées — catalogue, niveaux et règles de
+//! téléchargement, purs (le transport HTTPS est injecté). SOURCE UNIQUE des
+//! deux coquilles : Windows (`nyx-win`, module `lists`) le lit directement,
+//! Android le reçoit en JSON par JNI (`NyxCore.guardListCatalog`, cf.
+//! [`catalog_json`]) — mêmes listes, mêmes adresses, mêmes bornes.
+//!
+//! Niveaux : Standard (pubs, traqueurs, popups, malveillance, hameçonnage)
+//! et Strict (+ désagréments : bandeaux de cookies, fenêtres d'inscription,
+//! widgets sociaux).
 //!
 //! Règles : HTTPS uniquement, 6 Mio par fichier, 12 Mio avec ses
 //! `!#include` (même dossier, 24 au plus), page d'erreur HTML refusée.
@@ -21,12 +26,42 @@ pub const DAY_SECS: u64 = 24 * 3600;
 /// Rafraîchissement des autres listes.
 pub const WEEK_SECS: u64 = 7 * DAY_SECS;
 
+/// Niveau de protection choisi dans les Réglages (préférence locale,
+/// jamais synchronisée).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Level {
+    #[default]
+    Standard,
+    /// Standard + listes de désagréments.
+    Strict,
+}
+
+impl Level {
+    /// `standard` / `strict` (valeur des préférences Android et Windows).
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim() {
+            "standard" => Some(Self::Standard),
+            "strict" => Some(Self::Strict),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Standard => "standard",
+            Self::Strict => "strict",
+        }
+    }
+}
+
 /// Une liste téléchargeable : miroirs essayés dans l'ordre.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ListDef {
     pub id: &'static str,
     pub urls: &'static [&'static str],
     pub kind: ListKind,
+    /// Seulement au niveau Strict (désagréments).
+    pub strict: bool,
 }
 
 impl ListDef {
@@ -34,6 +69,19 @@ impl ListDef {
     pub fn period_secs(&self) -> u64 {
         if self.kind == ListKind::Ads { WEEK_SECS } else { DAY_SECS }
     }
+
+    /// Liste de sécurité (malveillance, hameçonnage) ?
+    pub fn security(&self) -> bool {
+        self.kind != ListKind::Ads
+    }
+}
+
+const fn ads(id: &'static str, urls: &'static [&'static str]) -> ListDef {
+    ListDef { id, urls, kind: ListKind::Ads, strict: false }
+}
+
+const fn strict(id: &'static str, urls: &'static [&'static str]) -> ListDef {
+    ListDef { id, urls, kind: ListKind::Ads, strict: true }
 }
 
 /// uBlock Origin « Badware risks » (GPLv3).
@@ -44,6 +92,7 @@ pub const UBO_BADWARE: ListDef = ListDef {
         "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/badware.txt",
     ],
     kind: ListKind::Malware,
+    strict: false,
 };
 
 /// URLhaus (abuse.ch, CC0) mis en forme par malware-filter (MIT / CC0).
@@ -55,6 +104,7 @@ pub const URLHAUS: ListDef = ListDef {
         "https://urlhaus-filter.pages.dev/urlhaus-filter-online.txt",
     ],
     kind: ListKind::Malware,
+    strict: false,
 };
 
 /// malware-filter « Phishing URL Blocklist » (variante uBlock Origin) :
@@ -69,11 +119,96 @@ pub const PHISHING: ListDef = ListDef {
         "https://phishing-filter.pages.dev/phishing-filter.txt",
     ],
     kind: ListKind::Phishing,
+    strict: false,
 };
 
-/// Listes de sécurité téléchargées par Windows (les listes publicitaires
-/// restent les listes intégrées EasyList + EasyPrivacy).
+/// Catalogue complet, dans l'ordre de compilation (après EasyList et
+/// EasyPrivacy intégrées). Les `id` sont les noms des fichiers gardés par
+/// les deux coquilles : ne jamais en renommer un.
+pub const CATALOG: &[ListDef] = &[
+    // uBlock Origin (GPLv3) : filtres, badware, vie privée, correctifs.
+    ads(
+        "ubo-filters",
+        &[
+            "https://ublockorigin.github.io/uAssets/filters/filters.txt",
+            "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters.txt",
+        ],
+    ),
+    UBO_BADWARE,
+    ads(
+        "ubo-privacy",
+        &[
+            "https://ublockorigin.github.io/uAssets/filters/privacy.txt",
+            "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/privacy.txt",
+        ],
+    ),
+    ads(
+        "ubo-quick-fixes",
+        &[
+            "https://ublockorigin.github.io/uAssets/filters/quick-fixes.txt",
+            "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/quick-fixes.txt",
+        ],
+    ),
+    ads(
+        "ubo-unbreak",
+        &[
+            "https://ublockorigin.github.io/uAssets/filters/unbreak.txt",
+            "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/unbreak.txt",
+        ],
+    ),
+    // Peter Lowe (serveurs de pub et de pistage), format Adblock Plus.
+    ads("peter-lowe", &["https://pgl.yoyo.org/adservers/serverlist.php?hostformat=adblockplus&showintro=0&mimetype=plaintext"]),
+    URLHAUS,
+    PHISHING,
+    // AdGuard (GPLv3), variante « syntaxe uBlock Origin » : régies mobiles,
+    // et popups / popunders / pages de redirection.
+    ads("adguard-mobile", &["https://filters.adtidy.org/extension/ublock/filters/11.txt"]),
+    ads("adguard-popups", &["https://filters.adtidy.org/extension/ublock/filters/19.txt"]),
+    // Strict : désagréments (Fanboy, uBlock Origin).
+    strict(
+        "fanboy-annoyance",
+        &["https://secure.fanboy.co.nz/fanboy-annoyance.txt", "https://easylist.to/easylist/fanboy-annoyance.txt"],
+    ),
+    strict(
+        "ubo-annoyances-cookies",
+        &[
+            "https://ublockorigin.github.io/uAssets/filters/annoyances-cookies.txt",
+            "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/annoyances-cookies.txt",
+        ],
+    ),
+    strict(
+        "ubo-annoyances-others",
+        &[
+            "https://ublockorigin.github.io/uAssets/filters/annoyances-others.txt",
+            "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/annoyances-others.txt",
+        ],
+    ),
+];
+
+/// Listes de sécurité du catalogue (malveillance, hameçonnage).
 pub const SECURITY_LISTS: &[ListDef] = &[UBO_BADWARE, URLHAUS, PHISHING];
+
+/// Listes actives au niveau `level`, dans l'ordre du catalogue.
+pub fn active(level: Level) -> impl Iterator<Item = &'static ListDef> {
+    CATALOG.iter().filter(move |d| !d.strict || level == Level::Strict)
+}
+
+/// Catalogue en JSON pour Android (`[{id, urls, kind, strict}]`, `kind` :
+/// 0 pubs, 1 malveillance, 2 hameçonnage — cf. `guard_api::list_kind`).
+pub fn catalog_json() -> String {
+    let lists: Vec<serde_json::Value> = CATALOG
+        .iter()
+        .map(|d| {
+            let kind = match d.kind {
+                ListKind::Ads => 0,
+                ListKind::Malware => 1,
+                ListKind::Phishing => 2,
+            };
+            serde_json::json!({"id": d.id, "urls": d.urls, "kind": kind, "strict": d.strict})
+        })
+        .collect();
+    serde_json::Value::Array(lists).to_string()
+}
 
 /// Une liste de filtres, pas une page d'erreur HTML.
 pub fn looks_like_list(text: &str) -> bool {
@@ -164,11 +299,68 @@ mod tests {
     }
 
     #[test]
+    fn catalog_matches_both_shells() {
+        // Même ensemble qu'Android avant le passage au catalogue partagé.
+        let ids: Vec<&str> = CATALOG.iter().map(|d| d.id).collect();
+        assert_eq!(
+            ids,
+            [
+                "ubo-filters",
+                "ubo-badware",
+                "ubo-privacy",
+                "ubo-quick-fixes",
+                "ubo-unbreak",
+                "peter-lowe",
+                "urlhaus",
+                "phishing-filter",
+                "adguard-mobile",
+                "adguard-popups",
+                "fanboy-annoyance",
+                "ubo-annoyances-cookies",
+                "ubo-annoyances-others",
+            ]
+        );
+        let mut unique = ids.clone();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(unique.len(), ids.len(), "identifiants uniques");
+        for d in CATALOG {
+            assert!(!d.urls.is_empty() && d.urls.iter().all(|u| u.starts_with("https://")), "{}", d.id);
+            assert!(!(d.strict && d.security()), "{} : la sécurité ne dépend pas du niveau", d.id);
+            assert!(d.id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'), "{}", d.id);
+        }
+        for d in SECURITY_LISTS {
+            assert!(CATALOG.contains(d) && d.security());
+        }
+        assert_eq!(CATALOG.iter().filter(|d| d.security()).count(), SECURITY_LISTS.len());
+        assert_eq!(active(Level::Standard).count(), 10);
+        assert_eq!(active(Level::Strict).count(), CATALOG.len());
+        assert!(active(Level::Standard).all(|d| !d.strict));
+        assert_eq!(Level::parse(" strict "), Some(Level::Strict));
+        assert_eq!(Level::parse("standard").map(Level::as_str), Some("standard"));
+        assert_eq!(Level::parse("max"), None);
+        assert_eq!(Level::default(), Level::Standard);
+    }
+
+    #[test]
+    fn catalog_json_for_android() {
+        let v: serde_json::Value = serde_json::from_str(&catalog_json()).unwrap();
+        let a = v.as_array().unwrap();
+        assert_eq!(a.len(), CATALOG.len());
+        assert_eq!((a[0]["id"].as_str(), a[0]["kind"].as_i64(), a[0]["strict"].as_bool()), (Some("ubo-filters"), Some(0), Some(false)));
+        assert_eq!(a[1]["kind"], 1);
+        assert_eq!((a[7]["id"].as_str(), a[7]["kind"].as_i64()), (Some("phishing-filter"), Some(2)));
+        assert_eq!(a[7]["urls"].as_array().map(Vec::len), Some(5));
+        assert_eq!(a[12]["strict"], true);
+        assert_eq!(a[5]["urls"][0], "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=adblockplus&showintro=0&mimetype=plaintext");
+    }
+
+    #[test]
     fn due_rules() {
         assert!(due(&PHISHING, 0, 1000));
         assert!(!due(&PHISHING, 1000, 1000 + DAY_SECS - 1));
         assert!(due(&PHISHING, 1000, 1000 + DAY_SECS));
-        let ads = ListDef { id: "x", urls: &[], kind: ListKind::Ads };
+        let ads = ListDef { id: "x", urls: &[], kind: ListKind::Ads, strict: false };
         assert!(!due(&ads, 1000, 1000 + DAY_SECS * 3));
         // Horloge reculée : pas de panique, pas de mise à jour en boucle.
         assert!(!due(&PHISHING, 5000, 10));
