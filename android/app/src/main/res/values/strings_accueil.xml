@@ -1,0 +1,105 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Confort à une main : raccourcis de l'accueil, barre d'adresse et gestes,
+     grille d'onglets, recherche externe et widget, accueil de première ouverture. -->
+<resources>
+    <!-- Raccourcis de l'accueil -->
+    <string name="menu_add_home">Ajouter à l\'accueil</string>
+    <string name="shortcut_rename">Renommer</string>
+    <string name="shortcut_move">Déplacer</string>
+    <string name="shortcut_remove">Retirer</string>
+    <string name="shortcut_position">En position %1$d (à la place de « %2$s »)</string>
+    <string name="shortcut_name_hint">Nom</string>
+    <string name="shortcut_url_hint">Adresse du site</string>
+    <string name="shortcut_add_title">Ajouter à l\'accueil</string>
+    <string name="shortcut_add_ok">Ajouter</string>
+    <string name="shortcut_other">Autre adresse…</string>
+    <string name="shortcut_added">Ajouté à l\'accueil</string>
+    <string name="shortcut_exists">Déjà sur l\'accueil</string>
+    <string name="shortcut_full">L\'accueil a déjà %1$d raccourcis : retirez-en un d\'abord</string>
+    <string name="shortcut_invalid">Adresse non valable (http ou https seulement)</string>
+
+    <!-- Réglages : barre d'adresse, gestes, raccourcis -->
+    <string name="settings_toolbar">Barre d\'adresse</string>
+    <string name="settings_bottom_bar">Barre d\'adresse en bas</string>
+    <string name="settings_bottom_bar_desc">Toute la barre passe en bas, à portée de pouce, au-dessus de la barre de navigation.</string>
+    <string name="settings_hide_on_scroll">Masquer la barre en lisant</string>
+    <string name="settings_hide_on_scroll_desc">La barre se replie quand la page descend et revient dès qu\'on remonte. Jamais sur une page courte ni pendant la saisie.</string>
+    <string name="settings_gestures">Gestes</string>
+    <string name="settings_pull_refresh">Tirer pour actualiser</string>
+    <string name="settings_pull_refresh_desc">Tirer la page vers le bas, tout en haut, pour la recharger. Ignoré quand la page gère elle-même le glisser.</string>
+    <string name="settings_swipe_tabs">Glisser sur la barre pour changer d\'onglet</string>
+    <string name="settings_swipe_tabs_desc">Vers la gauche : onglet suivant ; vers la droite : onglet précédent. Le geste se fait sur la barre, jamais sur la page.</string>
+    <string name="settings_shortcuts">Raccourcis de l\'accueil</string>
+    <string name="settings_shortcuts_discret">Bande discrète + panneau</string>
+    <string name="settings_shortcuts_focus">Panneau seulement (au toucher de la recherche)</string>
+    <string name="settings_shortcuts_off">Masqués</string>
+    <string name="settings_shortcuts_desc">Huit raccourcis au plus, gardés dans le coffre et synchronisés. Appui long sur un raccourci : renommer, déplacer, retirer ; menu ⋮ › « Ajouter à l\'accueil ».</string>
+
+    <!-- Grille d'onglets -->
+    <plurals name="tabs_open_count">
+        <item quantity="one">%1$d ouvert</item>
+        <item quantity="other">%1$d ouverts</item>
+    </plurals>
+    <string name="tabs_seg_normal">Normaux · %1$d</string>
+    <string name="tabs_seg_private">Privés · %1$d</string>
+    <string name="tabs_new">+ Nouvel onglet</string>
+    <string name="tabs_new_private">+ Onglet privé</string>
+    <string name="tabs_recent_closed">Fermé récemment :</string>
+    <string name="tabs_recent_title">Fermés récemment</string>
+    <string name="tab_closed">Onglet fermé</string>
+    <string name="tab_reopen">Rouvrir</string>
+    <string name="menu_reopen_closed">Rouvrir l\'onglet fermé</string>
+    <string name="cd_tab_current">%1$s, onglet affiché</string>
+    <string name="cd_close_named_tab">Fermer « %1$s »</string>
+    <string name="cd_reopen_closed">Rouvrir « %1$s ». Appui long : les dix derniers onglets fermés</string>
+
+    <!-- Recherche externe et widget -->
+    <string name="search_voice_prompt">Rechercher avec Nyx</string>
+    <string name="search_voice_unavailable">Aucune saisie vocale sur cet appareil</string>
+    <string name="search_qr_prompt">Visez un QR code</string>
+    <string name="search_qr_unavailable">Scanner indisponible sur cet appareil</string>
+    <string name="search_camera_denied">Caméra refusée : impossible de lire le QR code</string>
+    <string name="widget_search_name">Recherche Nyx</string>
+    <string name="widget_search_shortcuts_name">Recherche Nyx et raccourcis</string>
+    <string name="widget_search_label">Rechercher avec Nyx</string>
+    <string name="widget_search_desc">Une barre de recherche qui ouvre Nyx directement sur l\'adresse.</string>
+    <string name="widget_search_shortcuts_desc">La recherche Nyx et vos quatre premiers raccourcis.</string>
+    <string name="cd_widget_voice">Recherche vocale</string>
+    <string name="cd_widget_qr">Scanner un QR code</string>
+    <string name="perm_read_shortcuts">lire les raccourcis de Nyx</string>
+    <string name="perm_read_shortcuts_desc">Lire les raccourcis de l\'accueil de Nyx (nom, adresse, couleur, icône) et le dernier onglet normal. Réservé aux applis de la même famille.</string>
+
+    <!-- Accueil de première ouverture -->
+    <string name="onb_tagline">une lumière plus douce</string>
+    <string name="onb_skip">Passer</string>
+    <string name="onb_next">Suivant</string>
+    <string name="onb_go">C\'est parti</string>
+    <string name="onb_step">Étape %1$d sur %2$d</string>
+    <string name="onb_welcome_title">Bienvenue</string>
+    <string name="onb_welcome_body">Nyx est un navigateur privé, calme et léger.</string>
+    <string name="onb_welcome_point1">Pas de pub, pas de traqueurs</string>
+    <string name="onb_welcome_point2">Pas de compte : tout reste sur ton appareil</string>
+    <string name="onb_welcome_point3">Favoris et mots de passe dans un coffre chiffré</string>
+    <string name="onb_ambiance_title">Ambiance</string>
+    <string name="onb_ambiance_body">Le fond animé de chaque nouvel onglet. La bulle en bas de l\'accueil en propose d\'autres.</string>
+    <string name="onb_theme_meduses">Méduses</string>
+    <string name="onb_theme_nebula">Nébuleuse</string>
+    <string name="onb_theme_aurora">Aurore</string>
+    <string name="onb_theme_solaire">Système solaire</string>
+    <string name="onb_theme_rose">Rose</string>
+    <string name="onb_theme_vortex">Tourbillon</string>
+    <string name="onb_follow_wuos">Nyx suit les couleurs de WuOS ✓</string>
+    <string name="onb_nyx_colors">Couleurs de Nyx : nuit, aurore et nébuleuse.</string>
+    <string name="onb_handling_title">Prise en main</string>
+    <string name="onb_handling_body">Où préfères-tu la barre d\'adresse ?</string>
+    <string name="onb_bar_top">En haut</string>
+    <string name="onb_bar_bottom">En bas</string>
+    <string name="onb_gestures">Gestes</string>
+    <string name="onb_gestures_desc">Tirer pour actualiser, glisser sur la barre pour changer d\'onglet.</string>
+    <string name="onb_protection_title">Protection</string>
+    <string name="onb_protection_body">NyxGuard bloque les pubs, les traqueurs et les sites malveillants.</string>
+    <string name="onb_countries">Les pays bloqués se règlent dans Réglages › Pays bloqués.</string>
+    <string name="onb_master_title">Mot de passe principal</string>
+    <string name="onb_master_body">Le coffre s\'ouvre tout seul grâce à une clé protégée par Android. Tu peux aussi le verrouiller par un mot de passe, demandé à chaque lancement.</string>
+    <string name="onb_master_now">Définir un mot de passe</string>
+</resources>

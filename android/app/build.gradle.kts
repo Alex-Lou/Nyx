@@ -77,6 +77,10 @@ dependencies {
     implementation("com.google.android.material:material:1.12.0")
     implementation("androidx.webkit:webkit:1.12.1")
     implementation("androidx.core:core-splashscreen:1.0.1")
+    // Confort : tirer pour actualiser (1.1.0 = dernière stable) et grille
+    // d'onglets (RecyclerView + ItemTouchHelper, 1.3.2 = stable).
+    implementation("androidx.swiperefreshlayout:swiperefreshlayout:1.1.0")
+    implementation("androidx.recyclerview:recyclerview:1.3.2")
     // « Afficher » / « Copier » un mot de passe : verrouillage de l'appareil
     // (biométrie ou code) via BiometricPrompt. 1.1.0 = dernière stable.
     implementation("androidx.biometric:biometric:1.1.0")

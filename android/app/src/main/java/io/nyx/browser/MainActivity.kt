@@ -5,6 +5,7 @@ import android.animation.AnimatorListenerAdapter
 import android.animation.AnimatorSet
 import android.animation.ObjectAnimator
 import android.app.Activity
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
@@ -15,8 +16,6 @@ import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
-import android.text.TextUtils
-import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
@@ -29,10 +28,8 @@ import android.webkit.WebView
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageButton
-import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
-import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
@@ -47,8 +44,6 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.widget.doAfterTextChanged
 import androidx.webkit.WebViewAssetLoader
-import com.google.android.material.bottomsheet.BottomSheetDialog
-import com.google.android.material.button.MaterialButton
 
 class MainActivity : AppCompatActivity() {
 
@@ -103,6 +98,42 @@ class MainActivity : AppCompatActivity() {
     /** Apparence « privée » appliquée à la barre (`null` : à recalculer). */
     private var privateLook: Boolean? = null
 
+    // ── Confort : barre, gestes, grille d'onglets, accueil ───────────────
+    // (logique dans ToolbarLayout, Gestures, TabGrid, TabThumbnails,
+    // ClosedTabs, HomeShortcuts*, SearchIntents, Onboarding*)
+
+    /** Barre en haut / en bas, repli en lisant, cadres de gestes. */
+    private lateinit var toolbarLayout: ToolbarLayout
+
+    /** Tirer pour actualiser (prudent, cf. [PullToRefresh]). */
+    private lateinit var pull: PullToRefresh
+
+    /** Raccourcis de la page Nouvel onglet (pont `nyxhome`). */
+    private lateinit var homeBridge: HomeShortcutsBridge
+
+    /** Aperçus et favicons des onglets, mémoire seulement. */
+    private val thumbnails = TabThumbnails()
+
+    /** Onglets normaux fermés récemment (enregistrés avec la session). */
+    private val closedTabs = ClosedTabs()
+
+    /** Grille d'onglets, créée à la première ouverture. */
+    private var tabGridOrNull: TabGrid? = null
+
+    /** Accueil de première ouverture (installation neuve seulement). */
+    private var onboarding: Onboarding? = null
+
+    /** Recherche reçue de l'extérieur, jouée une fois les onglets prêts. */
+    private var pendingSearch: SearchIntents.Request? = null
+
+    /** Clavier affiché (insets) : la barre ne se replie pas. */
+    private var imeVisible = false
+
+    /** Saisie vocale et QR (widget, carte WuOS) ; enregistrés avant onStart. */
+    private val searchLaunchers = SearchIntents.Launchers(this) { go(it) }
+
+    private val onComfortChanged: () -> Unit = { applyComfort() }
+
     /** Favoris / Historique / Mots de passe : l'URL choisie s'ouvre dans l'onglet courant. */
     private val libraryLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -134,6 +165,9 @@ class MainActivity : AppCompatActivity() {
         findBar = findViewById(R.id.find_bar)
         findInput = findViewById(R.id.find_input)
         findCount = findViewById(R.id.find_count)
+        toolbarLayout = ToolbarLayout(root as LinearLayout, findViewById(R.id.toolbar), progress, container) { chromeBusy() }
+        // Installation neuve ? (avant l'ouverture du coffre, qui crée ses fichiers)
+        val firstRun = OnboardingState.isFirstRun(this)
 
         WindowInsetsControllerCompat(window, window.decorView).apply {
             isAppearanceLightStatusBars = false
@@ -147,13 +181,19 @@ class MainActivity : AppCompatActivity() {
                     WindowInsetsCompat.Type.ime()
             )
             v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            // Clavier ouvert : barre rendue et jamais repliée.
+            imeVisible = insets.isVisible(WindowInsetsCompat.Type.ime())
+            if (imeVisible) toolbarLayout.reveal()
             WindowInsetsCompat.CONSUMED
         }
 
         assetLoader = NewTabPage.loader(this)
         capture = PasswordCapture(this)
         pip = VideoPip(this, { current }, { setup.isFullscreen })
-        setup.onFullscreenChanged = { pip.update() }
+        setup.onFullscreenChanged = {
+            pip.update()
+            if (!setup.isFullscreen) toolbarLayout.reset()
+        }
         // NyxGuard : nouvelle fenêtre autorisée → onglet d'arrière-plan.
         // Popup d'un onglet privé : privé lui aussi.
         setup.onPopup = { opener, url -> openTab(url, foreground = false, isPrivate = opener.isPrivate) }
@@ -161,16 +201,27 @@ class MainActivity : AppCompatActivity() {
         // suggestions distantes depuis un onglet privé.
         suggestions = Suggestions(this, address, container, { current?.isPrivate == true }) { go(it) }
         bindChrome()
+        bindComfort()
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() = onBack()
         })
 
+        pendingSearch = SearchIntents.parse(intent)
         startSession(splash)
+        if (firstRun) onboarding = Onboarding(this, onboardingHost).also { it.show() }
         // Coffre : ouverture silencieuse (clé d'appareil), sinon bienvenue
-        // ou mot de passe principal. La navigation n'attend pas.
-        VaultDialogs.start(this) {
+        // (ou dernier écran de l'accueil de première ouverture) ou mot de
+        // passe principal. La navigation n'attend pas.
+        val firstLaunch: ((() -> Unit) -> Boolean) = { ready ->
+            val o = onboarding
+            o?.attachVault(ready)
+            o != null
+        }
+        VaultDialogs.start(this, firstLaunch) {
             current?.takeIf { !it.isPrivate }?.let { capture.onPageFinished(it.webView, it.pageUrl) }
+            // Raccourcis de l'accueil : la liste du coffre fait foi.
+            HomeShortcuts.syncFromVault(this)
             // Appareils liés : synchronisation à l'ouverture (Wi-Fi seulement).
             SyncRepo.autoSync(this)
         }
@@ -257,6 +308,7 @@ class MainActivity : AppCompatActivity() {
      */
     private fun onPaletteChanged() {
         applyPalette()
+        applyComfort()
         suggestions.dismiss()
         privateLook = null
         refreshPrivateLook()
@@ -295,6 +347,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
         address.setOnFocusChangeListener { _, hasFocus ->
+            if (hasFocus) toolbarLayout.reveal()
             if (!hasFocus) {
                 suggestions.dismiss()
                 refreshAddress()
@@ -383,6 +436,9 @@ class MainActivity : AppCompatActivity() {
         }
         menu.add(MENU_BOOKMARK, if (starred) R.string.bookmark_remove else R.string.bookmark_add, GROUP_PAGE)
             .enabled(canStar)
+        // Raccourcis de l'accueil : jamais depuis un onglet privé.
+        menu.add(MENU_ADD_HOME, R.string.menu_add_home, GROUP_PAGE)
+            .enabled(canStar && tab?.isPrivate != true && !HomeShortcuts.contains(url))
         menu.add(MENU_NEW_TAB, R.string.new_tab, GROUP_PAGE)
         // Navigation privée : grisée et expliquée si la WebView ne sait pas
         // séparer les profils (jamais de faux mode privé).
@@ -391,6 +447,7 @@ class MainActivity : AppCompatActivity() {
             .icon(R.drawable.ic_private)
             .enabled(canPrivate)
             .summary(if (canPrivate) null else getString(R.string.private_unavailable))
+        menu.add(MENU_REOPEN_CLOSED, R.string.menu_reopen_closed, GROUP_PAGE).enabled(!closedTabs.isEmpty)
         menu.add(MENU_FIND, R.string.find_in_page, GROUP_PAGE)
         menu.add(MENU_DESKTOP, R.string.menu_desktop, GROUP_PAGE)
             .checkable(tab?.desktop == true)
@@ -419,6 +476,8 @@ class MainActivity : AppCompatActivity() {
             when (item.id) {
                 MENU_UPDATE -> UpdateChecker.startUpdate(this)
                 MENU_BOOKMARK -> toggleBookmark()
+                MENU_ADD_HOME -> tab?.let { HomeShortcutDialogs.addPage(this, it.pageUrl, it.title) }
+                MENU_REOPEN_CLOSED -> closedTabs.latest()?.let { reopenClosed(it) }
                 MENU_NEW_TAB -> openTab(null)
                 MENU_PRIVATE_TAB -> openTab(null, isPrivate = true)
                 MENU_FIND -> openFindBar()
@@ -567,6 +626,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun openFindBar() {
         if (current == null) return
+        toolbarLayout.reveal()
         findBar.visibility = View.VISIBLE
         findCount.text = ""
         findInput.requestFocus()
@@ -623,6 +683,7 @@ class MainActivity : AppCompatActivity() {
         val p = current?.progress ?: 100
         progress.progress = p
         progress.visibility = if (p in 1..99) View.VISIBLE else View.INVISIBLE
+        pull.onProgress(p)
     }
 
     private fun refreshTabCount() {
@@ -702,6 +763,7 @@ class MainActivity : AppCompatActivity() {
             TabSession.discard(this)
             session.skipRestore()
             openTab(incoming)
+            runPendingSearch()
             return
         }
         if (incoming != null) openTab(incoming)
@@ -726,12 +788,14 @@ class MainActivity : AppCompatActivity() {
             }
         }
         tabs.addAll(0, restored)
+        closedTabs.restore(saved?.closed.orEmpty())
         when {
             current != null -> refreshTabCount()
             restored.isNotEmpty() -> switchTo(restored[(saved?.active ?: 0).coerceIn(restored.indices)])
             else -> openTab(null)
         }
         session.scheduleSave()
+        runPendingSearch()
     }
 
     /** Instantané enregistré par [session] (thread UI). */
@@ -746,7 +810,7 @@ class MainActivity : AppCompatActivity() {
             // Onglet actif non enregistrable (page NyxGuard) : son voisin.
             if (tab === lastShown) active = (saved.size - 1).coerceAtLeast(0)
         }
-        return TabSession.Snapshot(saved, active)
+        return TabSession.Snapshot(saved, active, closedTabs.list())
     }
 
     // ── Onglets ────────────────────────────────────────────────────────────
@@ -799,6 +863,11 @@ class MainActivity : AppCompatActivity() {
         // Onglet privé : aucune capture ni pré-remplissage de mot de passe.
         if (!tab.isPrivate) capture.attach(webView)
         pip.attach(webView)
+        // Raccourcis (page Nouvel onglet seulement) et barre repliée en lisant.
+        homeBridge.attach(webView, tab)
+        webView.setOnScrollChangeListener { _, _, scrollY, _, oldScrollY ->
+            if (tab === current) toolbarLayout.onScroll(webView, scrollY, oldScrollY)
+        }
         return webView
     }
 
@@ -822,6 +891,8 @@ class MainActivity : AppCompatActivity() {
             closeFindBar()
             suggestions.dismiss()
         }
+        // Aperçu pour la grille : pris une fois, en quittant l'onglet.
+        if (previous != null && previous !== tab) thumbnails.capture(previous)
         previous?.webViewOrNull?.takeIf { previous !== tab }?.let {
             it.onPause()
             container.removeView(it)
@@ -842,6 +913,7 @@ class MainActivity : AppCompatActivity() {
             )
         }
         tab.webView.onResume()
+        if (previous !== tab) toolbarLayout.reveal(animate = false)
         refreshChrome()
         pip.update()
     }
@@ -850,6 +922,8 @@ class MainActivity : AppCompatActivity() {
         val index = tabs.indexOf(tab)
         if (index < 0) return
         tabs.removeAt(index)
+        closedTabs.push(tab)
+        thumbnails.remove(tab)
         releaseTab(tab)
         if (current === tab) current = null
         if (lastShown === tab) lastShown = null
@@ -859,13 +933,17 @@ class MainActivity : AppCompatActivity() {
             if (lastPrivate) it.clearCache(true)
             setup.destroyWebView(it)
         }
-        if (lastPrivate) PrivateMode.wipe()
+        if (lastPrivate) {
+            PrivateMode.wipe()
+            thumbnails.dropPrivate()
+        }
         when {
             tabs.isEmpty() -> openTab(null)
             current == null -> switchTo(tabs[minOf(index, tabs.size - 1)])
             else -> refreshTabCount()
         }
         if (!tab.isPrivate) session.scheduleSave()
+        tabGridOrNull?.refresh()
     }
 
     /** Rend la main à la page : aucun callback WebView ne survit à l'onglet. */
@@ -875,159 +953,51 @@ class MainActivity : AppCompatActivity() {
         tab.webViewOrNull?.let { pip.detach(it) }
     }
 
-    // ── Sélecteur d'onglets ────────────────────────────────────────────────
+    // ── Grille d'onglets (cf. TabGrid) ─────────────────────────────────────
 
     private fun showTabSwitcher() {
-        val pad = dp(16)
-        val palette = NyxTheme.of(this)
-        var dialog: BottomSheetDialog? = null
-
-        val list = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(pad, dp(6), pad, pad)
-        }
-
-        val header = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(4), 0, 0, dp(8))
-        }
-        header.addView(
-            TextView(this).apply {
-                text = getString(R.string.tabs_title)
-                textSize = 18f
-                setTextColor(palette.text)
-                NyxTheme.font(this, palette, bold = true)
-            },
-            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
-        )
-        header.addView(
-            MaterialButton(this).apply {
-                text = getString(R.string.new_tab)
-                cornerRadius = dp(18)
-                backgroundTintList = ColorStateList.valueOf(palette.accent)
-                setTextColor(palette.onAccent)
-                NyxTheme.font(this, palette)
-                setOnClickListener {
-                    dialog?.dismiss()
-                    openTab(null)
-                }
-            },
-        )
-        list.addView(header)
-
-        val dismiss: () -> Unit = { dialog?.dismiss() }
-        for (tab in tabs.filter { !it.isPrivate }) list.addView(tabRow(tab, palette, list, dismiss))
-
-        // Onglets privés : groupe à part, teinté `accent2`, sous son masque.
-        val privateTabs = tabs.filter { it.isPrivate }
-        if (privateTabs.isNotEmpty()) {
-            list.addView(privateHeader(palette))
-            for (tab in privateTabs) list.addView(tabRow(tab, palette, list, dismiss))
-        }
-
-        val sheet = NyxSheet.show(this, ScrollView(this).apply { addView(list) })
-        // Titres d'onglets privés à l'écran : pas de capture de la feuille non plus.
-        if (privateTabs.isNotEmpty()) sheet.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        dialog = sheet
+        suggestions.dismiss()
+        // Aperçu frais de l'onglet affiché.
+        current?.let { thumbnails.capture(it) }
+        val grid = tabGridOrNull ?: TabGrid(this, gridHost).also { tabGridOrNull = it }
+        grid.show()
     }
 
-    /** En-tête du groupe privé : masque, titre, explication courte. */
-    private fun privateHeader(p: NyxPalette): View {
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(4), dp(18), dp(4), 0)
-        }
-        val line = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        line.addView(
-            ImageView(this).apply {
-                setImageDrawable(privateIcon(p, 20))
-                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            },
-            LinearLayout.LayoutParams(dp(20), dp(20)).apply { marginEnd = dp(10) },
-        )
-        line.addView(
-            TextView(this).apply {
-                text = getString(R.string.private_tabs_title)
-                textSize = 15f
-                setTextColor(p.accent2)
-                NyxTheme.font(this, p, bold = true)
-            },
-        )
-        box.addView(line)
-        box.addView(
-            TextView(this).apply {
-                text = getString(R.string.private_tabs_note)
-                textSize = 12f
-                setTextColor(p.muted)
-                NyxTheme.font(this, p)
-                setPadding(0, dp(2), 0, 0)
-            },
-        )
-        return box
-    }
+    private val gridHost = object : TabGrid.Host {
+        override val tabs: List<BrowserTab> get() = this@MainActivity.tabs
+        override val current: BrowserTab? get() = this@MainActivity.current
+        override val thumbnails: TabThumbnails get() = this@MainActivity.thumbnails
+        override val closedTabs: ClosedTabs get() = this@MainActivity.closedTabs
+        override fun label(tab: BrowserTab): String = tabLabel(tab)
+        override fun select(tab: BrowserTab) = switchTo(tab)
+        override fun close(tab: BrowserTab) = closeTab(tab)
+        override fun newTab(isPrivate: Boolean) = openTab(null, isPrivate = isPrivate)
+        override fun reopen(entry: TabSession.Saved) = reopenClosed(entry)
 
-    /** Carte d'un onglet du sélecteur ; onglet privé : teinte `accent2` et masque. */
-    private fun tabRow(tab: BrowserTab, palette: NyxPalette, list: LinearLayout, dismiss: () -> Unit): View {
-        val active = tab === current
-        val tint = if (tab.isPrivate) palette.accent2 else palette.accent
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            minimumHeight = dp(52)
-            setPadding(dp(14), 0, dp(2), 0)
-            background = when {
-                active -> NyxTheme.rounded(this@MainActivity, ColorUtils.setAlphaComponent(tint, 0x1F), tint, 16f)
-                tab.isPrivate -> NyxTheme.rounded(this@MainActivity, palette.raised, ColorUtils.setAlphaComponent(tint, 0x80), 16f)
-                else -> NyxTheme.rounded(this@MainActivity, palette.raised, palette.line, 16f)
+        override fun undoClose(url: String, title: String, isPrivate: Boolean, index: Int) {
+            if (!isPrivate) closedTabs.list().firstOrNull { it.url == url }?.let { closedTabs.remove(it) }
+            val all = this@MainActivity.tabs
+            val before = all.size
+            openTab(url, isPrivate = isPrivate)
+            // Même place qu'avant la fermeture (nouvel onglet ajouté en fin de liste).
+            if (all.size > before) {
+                val reopened = all.removeAt(all.size - 1)
+                all.add(index.coerceIn(0, all.size), reopened)
             }
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-                .apply { topMargin = dp(8) }
+            if (!isPrivate) session.scheduleSave()
         }
-        if (tab.isPrivate) {
-            row.addView(
-                ImageView(this).apply {
-                    setImageDrawable(privateIcon(palette, 18))
-                    contentDescription = getString(R.string.cd_private_tab)
-                },
-                LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginEnd = dp(10) },
-            )
+
+        override fun restoreSecure() {
+            privateLook = null
+            refreshPrivateLook()
         }
-        val label = TextView(this).apply {
-            text = tabLabel(tab)
-            textSize = 15f
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-            setTextColor(if (active) tint else palette.text)
-            NyxTheme.font(this, palette, bold = active)
-            setPadding(0, dp(14), dp(8), dp(14))
-        }
-        row.setOnClickListener {
-            dismiss()
-            switchTo(tab)
-        }
-        row.addView(label, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        row.addView(
-            ImageButton(this).apply {
-                setImageResource(R.drawable.ic_close)
-                imageTintList = ColorStateList.valueOf(palette.text2)
-                contentDescription = getString(R.string.cd_close_tab)
-                setBackgroundResource(android.R.color.transparent)
-                setOnClickListener {
-                    list.removeView(row)
-                    val wasLast = tabs.size == 1
-                    val lastPrivate = tab.isPrivate && tabs.count { it.isPrivate } == 1
-                    closeTab(tab)
-                    // Groupe privé vidé : la feuille (en-tête compris) se referme.
-                    if (wasLast || lastPrivate) dismiss()
-                }
-            },
-            LinearLayout.LayoutParams(dp(44), dp(44)),
-        )
-        return row
+    }
+
+    /** « Fermé récemment » / ⋮ « Rouvrir l'onglet fermé ». */
+    private fun reopenClosed(entry: TabSession.Saved) {
+        closedTabs.remove(entry)
+        openTab(entry.url)
+        session.scheduleSave()
     }
 
     private fun tabLabel(tab: BrowserTab): String = when {
@@ -1038,6 +1008,81 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    // ── Confort : barre, gestes, recherche externe, accueil ───────────────
+
+    private fun bindComfort() {
+        pull = PullToRefresh(toolbarLayout.swipe, { current }, { chromeBusy() })
+        homeBridge = HomeShortcutsBridge(this) { tabs }
+        homeBridge.start()
+        val bar = toolbarLayout.bar
+        bar.allowed = { ComfortPrefs.swipeTabs(this) && !address.hasFocus() && !setup.isFullscreen }
+        bar.hasNeighbour = { dir -> neighbour(dir) != null }
+        bar.onSwipe = { dir -> neighbour(dir)?.let { switchTo(it) } }
+        ComfortPrefs.addListener(onComfortChanged)
+        applyComfort()
+    }
+
+    /** Réglages de confort et palette : barre, liste de suggestions, tirer pour actualiser. */
+    private fun applyComfort() {
+        toolbarLayout.apply()
+        suggestions.fromBottom = toolbarLayout.isBottom
+        pull.applyPrefs()
+        if (!ComfortPrefs.hideOnScroll(this)) toolbarLayout.reveal()
+    }
+
+    /** Saisie, recherche dans la page, plein écran, grille… : ni repli ni geste de page. */
+    private fun chromeBusy(): Boolean =
+        address.hasFocus() || imeVisible || findBar.visibility == View.VISIBLE || suggestions.isShowing ||
+            setup.isFullscreen || tabGridOrNull?.isShowing == true || onboarding?.isShowing == true
+
+    /** Onglet voisin du même genre (normal / privé) : `+1` suivant, `-1` précédent. */
+    private fun neighbour(dir: Int): BrowserTab? {
+        val cur = current ?: return null
+        val same = tabs.filter { it.isPrivate == cur.isPrivate }
+        return same.getOrNull(same.indexOf(cur) + dir)
+    }
+
+    /** Recherche reçue au lancement : jouée quand un onglet est prêt. */
+    private fun runPendingSearch() {
+        val req = pendingSearch ?: return
+        pendingSearch = null
+        handleSearch(req)
+    }
+
+    /**
+     * Carte WuOS, widget, autre appli ([SearchIntents]) : texte résolu comme
+     * dans la barre d'adresse puis NyxGuard, dans un nouvel onglet ; vide →
+     * barre d'adresse ; voix / QR → saisie correspondante.
+     */
+    private fun handleSearch(req: SearchIntents.Request) {
+        tabGridOrNull?.dismiss()
+        when {
+            req.voice -> searchLaunchers.startVoice()
+            req.qr -> searchLaunchers.startQr()
+            req.query.isNotEmpty() -> {
+                val resolved = NyxCore.safeResolveInput(req.query)
+                if (resolved.isEmpty()) NyxToast.show(this, R.string.address_refused) else openTab(resolved)
+            }
+            else -> focusAddress()
+        }
+    }
+
+    private fun focusAddress() {
+        if (current == null) return
+        toolbarLayout.reveal()
+        address.requestFocus()
+        address.selectAll()
+        address.post {
+            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+            imm.showSoftInput(address, InputMethodManager.SHOW_IMPLICIT)
+        }
+    }
+
+    private val onboardingHost = object : Onboarding.Host {
+        override fun themeChosen() = homeBridge.pushAll()
+        override fun onboardingDone() = runPendingSearch()
+    }
 
     // ── Retour, intents, cycle de vie ─────────────────────────────────────
 
@@ -1065,6 +1110,10 @@ class MainActivity : AppCompatActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        SearchIntents.parse(intent)?.let {
+            handleSearch(it)
+            return
+        }
         val url = viewIntentUrl(intent) ?: return
         openTab(url)
     }
@@ -1091,6 +1140,8 @@ class MainActivity : AppCompatActivity() {
         if (!isInPictureInPictureMode) pipSession = false
         // Réglage peut-être changé entre-temps.
         pip.update()
+        // Raccourcis reçus d'un appareil lié pendant l'absence.
+        if (VaultRepo.isOpen) HomeShortcuts.syncFromVault(this)
     }
 
     override fun onPause() {
@@ -1106,6 +1157,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStop() {
         session.flush()
+        // Nyx en arrière-plan : aperçus des onglets privés oubliés.
+        thumbnails.dropPrivate()
         // Miniature fermée : vidéo en pause, WebView mise au repos.
         if (pipSession) {
             pipSession = false
@@ -1125,20 +1178,33 @@ class MainActivity : AppCompatActivity() {
         super.onPictureInPictureModeChanged(inPip, newConfig)
         if (inPip) {
             pipSession = true
+            tabGridOrNull?.dismiss()
             findWasVisible = findBar.visibility == View.VISIBLE
             findViewById<View>(R.id.toolbar).visibility = View.GONE
             progress.visibility = View.GONE
             findBar.visibility = View.GONE
         } else {
             findViewById<View>(R.id.toolbar).visibility = View.VISIBLE
+            toolbarLayout.reset()
             if (findWasVisible) findBar.visibility = View.VISIBLE
             refreshProgress()
         }
         pip.onPipModeChanged(inPip)
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        // Mémoire basse : les cartes repassent en pastille + titre.
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) thumbnails.trim()
+    }
+
     override fun onDestroy() {
         UpdateChecker.removeListener(onUpdateState)
+        ComfortPrefs.removeListener(onComfortChanged)
+        homeBridge.release()
+        pull.release()
+        onboarding?.release()
+        tabGridOrNull?.dismiss()
         capture.release()
         suggestions.release()
         session.release()
@@ -1152,6 +1218,7 @@ class MainActivity : AppCompatActivity() {
         if (hadPrivate) PrivateMode.wipe()
         current = null
         lastShown = null
+        thumbnails.clear()
         super.onDestroy()
     }
 
@@ -1165,6 +1232,7 @@ class MainActivity : AppCompatActivity() {
             pip.reset(view)
             SiteDarkening.follow(view, url)
             if (tab === current) {
+                toolbarLayout.reveal()
                 refreshAddress()
                 refreshNav()
             }
@@ -1204,6 +1272,12 @@ class MainActivity : AppCompatActivity() {
             if (tab === current) refreshProgress()
         }
 
+        /** Favicon : pastille de la grille ; icône d'un raccourci (onglets normaux seulement). */
+        override fun onReceivedIcon(view: WebView, icon: Bitmap?) {
+            thumbnails.setIcon(tab, icon)
+            if (!tab.isPrivate) HomeShortcuts.onIcon(this@MainActivity, tab.pageUrl, icon)
+        }
+
         override fun onReceivedTitle(view: WebView, title: String?) {
             tab.title = title ?: ""
             if (!tab.isPrivate) {
@@ -1230,6 +1304,10 @@ class MainActivity : AppCompatActivity() {
         const val MENU_PRIVATE_TAB = 14
         const val MENU_READER = 15
         const val MENU_NO_DARKEN = 16
+
+        // Confort (raccourcis, onglets fermés).
+        const val MENU_ADD_HOME = 40
+        const val MENU_REOPEN_CLOSED = 41
 
         // Groupes du menu principal (séparateur entre deux groupes).
         const val GROUP_UPDATE = 0
