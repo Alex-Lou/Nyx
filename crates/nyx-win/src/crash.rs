@@ -118,12 +118,11 @@ pub fn panic_report(version: &str, when_unix: u64, thread: &str, message: &str, 
     out
 }
 
-/// Rapport d'une exception native non gérée.
-pub fn native_report(version: &str, when_unix: u64, code: u32, address: usize) -> String {
+/// En-tête d'une exception native, sans les balises (écrit en premier).
+pub fn native_head(version: &str, when_unix: u64, code: u32, address: usize) -> String {
     format!(
-        "=== Nyx a planté (exception native) ===\nversion : {version}\nhorodatage (unix) : {when_unix}\ncode : 0x{code:08X} ({})\nadresse : 0x{address:X}\n{}\n",
-        code_name(code),
-        trail()
+        "=== Nyx a planté (exception native) ===\nversion : {version}\nhorodatage (unix) : {when_unix}\ncode : 0x{code:08X} ({})\nadresse : 0x{address:X}\n",
+        code_name(code)
     )
 }
 
@@ -201,7 +200,7 @@ mod tests {
         let r = panic_report("v1", 5, "main", "boom on https://bank.example/x?token=1", "src/a.rs:1:2", "frames");
         assert!(r.contains("[adresse masquée]") && !r.contains("bank.example"));
         assert!(r.contains("src/a.rs:1:2") && r.contains("frames"));
-        assert!(native_report("v1", 5, 0xC000_0005, 0x1234).contains("violation d'accès"));
+        assert!(native_head("v1", 5, 0xC000_0005, 0x1234).contains("violation d'accès"));
     }
 
     #[test]

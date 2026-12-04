@@ -641,7 +641,9 @@ pub fn install_content_hooks(
                 if verdict == NavVerdict::Allow {
                     if let Some(core) = sender {
                         prime(&core, &nav_shared, &uri);
-                        replace_script(&core, &nav_shared, |s| &s.dark, crate::darken::script_for(&uri));
+                        // (v0.15.3) Plus de réenregistrement du script « sites
+                        // assombris » dans NavigationStarting : suspect du
+                        // plantage WebView2 ; appliqué après chargement.
                     }
                     return Ok(());
                 }
@@ -796,7 +798,9 @@ pub fn install_content_hooks(
             keep!(core, remove_ScriptDialogOpening);
         }
     }
-    install_favicon_hook(view, tab, proxy.clone(), hooks);
+    // Suspendu (v0.15.3) : suspect du plantage WebView2 0x80000003 sur PC.
+    // Les raccourcis de l'accueil gardent leur lettre en attendant.
+    let _ = install_favicon_hook;
     hooks.removers.push(install_shortcuts(view, proxy)?);
     Ok(())
 }
@@ -1191,7 +1195,11 @@ unsafe extern "system" fn native_crash_filter(info: *const EXCEPTION_POINTERS) -
     };
     if let Some((path, version)) = CRASH_TARGET.get() {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-        crate::crash::append(path, &crate::crash::native_report(version, now, code, address));
+        // D'abord l'essentiel (code, adresse), puis les balises : si la
+        // seconde écriture échoue, la première est déjà sur le disque.
+        crate::crash::append(path, &crate::crash::native_head(version, now, code, address));
+        crate::crash::append(path, &crate::crash::trail());
+        crate::crash::append(path, "\n");
     }
     0 // EXCEPTION_CONTINUE_SEARCH : Windows termine le processus comme avant.
 }

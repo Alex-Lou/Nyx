@@ -118,7 +118,7 @@ fn main() {
 #[cfg(windows)]
 fn install_crash_journal() {
     let Some(path) = crash::log_path(std::env::var("LOCALAPPDATA").ok().as_deref()) else { return };
-    let version = env!("CARGO_PKG_VERSION");
+    let version = NYX_VERSION;
     let previous = crash::take_unread(&path);
     let hook_path = path.clone();
     let default = std::panic::take_hook();
@@ -145,6 +145,10 @@ fn install_crash_journal() {
         ));
     }
 }
+
+/// Version de Nyx (fichier VERSION du dépôt), pas celle du paquet Rust.
+#[cfg(windows)]
+const NYX_VERSION: &str = include_str!("../../../VERSION");
 
 #[cfg(windows)]
 fn unix_now() -> u64 {
