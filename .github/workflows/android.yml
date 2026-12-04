@@ -158,7 +158,7 @@ jobs:
             sleep 15
             adb logcat -d > "${{ runner.temp }}/logcat.txt"
             if grep -E "Fatal signal|FATAL EXCEPTION|Process: io\.nyx\.browser|ANR in io\.nyx\.browser" "${{ runner.temp }}/logcat.txt"; then echo "Nyx plante"; grep -E -A30 "Fatal signal|FATAL EXCEPTION|\*\*\* \*\*\* \*\*\*" "${{ runner.temp }}/logcat.txt" | head -120; exit 1; fi
-            adb shell pidof io.nyx.browser || { echo "Nyx ne tourne plus"; grep -iE "io\.nyx\.browser" "${{ runner.temp }}/logcat.txt" | grep -iE "kill|died|proc|start|displayed|lowmem" | tail -40; exit 1; }
+            adb shell pidof io.nyx.browser || { echo "Nyx ne tourne plus"; adb logcat -d -b all -v threadtime > "${{ runner.temp }}/all.txt"; grep -iE "lowmemory|lmkd|kill|died|Fatal|signal|abort|panic|nyx|rust|OutOfMemory|tombstone|DEBUG" "${{ runner.temp }}/all.txt" | grep -vE "chromium|cr_" | tail -150; adb shell dumpsys meminfo | head -40; exit 1; }
             echo "Démarrage OK"
 
       - name: Journal en cas d'échec
