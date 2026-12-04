@@ -86,6 +86,8 @@ mod darken;
 mod home;
 /// Actions des Paramètres `nyx://confort/…`.
 mod confort;
+/// Journal de plantage local (panique, exception native), montré une fois.
+mod crash;
 
 #[cfg(windows)]
 mod app;
@@ -101,12 +103,52 @@ mod webview2;
 
 #[cfg(windows)]
 fn main() {
+    install_crash_journal();
     if let Err(err) = app::run() {
         webview2::error_box(&format!(
             "Nyx n'a pas pu démarrer.\n\n{err}\n\nVérifiez que le runtime Microsoft Edge WebView2 est installé."
         ));
         std::process::exit(1);
     }
+}
+
+/// Journal de plantage : crochet de panique (avant toute autre chose),
+/// filtre d'exception native, puis rapport du dernier plantage s'il n'a
+/// pas encore été montré.
+#[cfg(windows)]
+fn install_crash_journal() {
+    let Some(path) = crash::log_path(std::env::var("LOCALAPPDATA").ok().as_deref()) else { return };
+    let version = env!("CARGO_PKG_VERSION");
+    let previous = crash::take_unread(&path);
+    let hook_path = path.clone();
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let message = info
+            .payload()
+            .downcast_ref::<&str>()
+            .map(|s| (*s).to_owned())
+            .or_else(|| info.payload().downcast_ref::<String>().cloned())
+            .unwrap_or_else(|| "(sans message)".into());
+        let location = info.location().map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column())).unwrap_or_default();
+        let thread = std::thread::current().name().unwrap_or("?").to_owned();
+        let backtrace = std::backtrace::Backtrace::force_capture().to_string();
+        let report = crash::panic_report(version, unix_now(), &thread, &message, &location, &backtrace);
+        crash::append(&hook_path, &report);
+        default(info);
+    }));
+    webview2::install_native_crash_filter(path, version);
+    if let Some(report) = previous {
+        webview2::info_box(&format!(
+            "Nyx s'est fermé de façon inattendue la dernière fois.\n\n\
+             Le rapport (sans aucune adresse visitée) est dans\n%LOCALAPPDATA%\\Nyx\\crash.log.lu\n\n\
+             Envoie-le à Cybwu pour qu'il corrige.\n\n{report}"
+        ));
+    }
+}
+
+#[cfg(windows)]
+fn unix_now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
 #[cfg(not(windows))]

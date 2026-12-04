@@ -51,6 +51,8 @@ windows      = { version = "0.62", features = [
     # Sélecteur de fichier natif (IFileOpenDialog, module `file_dialog`) :
     # import des mots de passe exportés de Chrome ou Brave.
     "Win32_System_Com",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_Kernel",
     "Win32_UI_Shell",
     "Win32_UI_Shell_Common",
     "Win32_UI_Input_KeyboardAndMouse",

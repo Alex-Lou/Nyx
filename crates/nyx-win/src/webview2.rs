@@ -57,10 +57,11 @@ use windows::core::{w, IUnknown, Interface, BOOL, HSTRING, PWSTR};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Gdi::{CombineRgn, CreateRectRgn, DeleteObject, SetWindowRgn, RGN_OR};
 use windows::Win32::System::Com::{IStream, STREAM_SEEK_END, STREAM_SEEK_SET};
+use windows::Win32::System::Diagnostics::Debug::{SetUnhandledExceptionFilter, EXCEPTION_POINTERS};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_SHIFT};
 use windows::Win32::UI::Shell::SHCreateMemStream;
 use windows::Win32::UI::WindowsAndMessaging::{
-    MessageBoxW, SetWindowPos, HWND_TOP, MB_ICONERROR, MB_OK, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    MessageBoxW, SetWindowPos, HWND_TOP, MB_ICONERROR, MB_ICONINFORMATION, MB_OK, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
 };
 use wry::{WebView, WebViewExtWindows};
 
@@ -810,11 +811,14 @@ fn install_favicon_hook(view: &WebView, tab: TabId, proxy: EventLoopProxy<UserEv
 pub fn favicon_png(view: &WebView, max: usize, done: impl FnOnce(Vec<u8>) + 'static) {
     let Ok(core15) = view.webview().cast::<ICoreWebView2_15>() else { return };
     let handler = GetFaviconCompletedHandler::create(Box::new(move |result, stream| {
-        if result.is_ok() {
-            if let Some(bytes) = stream.and_then(|s| read_stream_bounded(&s, max)) {
-                done(bytes);
+        // Une panique ici traverserait COM et fermerait Nyx d'un coup.
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+            if result.is_ok() {
+                if let Some(bytes) = stream.and_then(|s| read_stream_bounded(&s, max)) {
+                    done(bytes);
+                }
             }
-        }
+        }));
         Ok(())
     }));
     // SAFETY : WebView vivante (wry) ; le gestionnaire (une fois, thread UI)
@@ -1085,7 +1089,10 @@ pub fn capture_preview(view: &WebView, done: impl FnOnce(Option<Vec<u8>>) + 'sta
         let Some(stream) = SHCreateMemStream(None) else { return finish(&slot, None) };
         let (reader, mine) = (stream.clone(), slot.clone());
         let handler = CapturePreviewCompletedHandler::create(Box::new(move |result| {
-            finish(&mine, result.ok().and_then(|()| read_stream(&reader)));
+            // Une panique ici traverserait COM et fermerait Nyx d'un coup.
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                finish(&mine, result.ok().and_then(|()| read_stream(&reader)));
+            }));
             Ok(())
         }));
         if view.webview().CapturePreview(COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG, &stream, &handler).is_err() {
@@ -1120,6 +1127,42 @@ fn read_stream(stream: &IStream) -> Option<Vec<u8>> {
         buf.truncate(filled);
         (!buf.is_empty()).then_some(buf)
     }
+}
+
+/// Boîte d'information modale (rapport du dernier plantage).
+pub fn info_box(text: &str) {
+    // SAFETY : appel Win32 synchrone, chaînes possédées le temps de l'appel.
+    unsafe {
+        MessageBoxW(None, &HSTRING::from(text), w!("Nyx"), MB_OK | MB_ICONINFORMATION);
+    }
+}
+
+/// Journal des plantages natifs (exception non gérée : COM, WebView2…) :
+/// code et adresse ajoutés à `path`, puis comportement normal de Windows.
+pub fn install_native_crash_filter(path: std::path::PathBuf, version: &'static str) {
+    let _ = CRASH_TARGET.set((path, version));
+    // SAFETY : filtre de processus, fonction `extern "system"` statique.
+    unsafe {
+        SetUnhandledExceptionFilter(Some(native_crash_filter));
+    }
+}
+
+static CRASH_TARGET: std::sync::OnceLock<(std::path::PathBuf, &'static str)> = std::sync::OnceLock::new();
+
+unsafe extern "system" fn native_crash_filter(info: *const EXCEPTION_POINTERS) -> i32 {
+    // SAFETY : pointeurs fournis par Windows pour la durée du filtre ;
+    // lus seulement s'ils ne sont pas nuls. Aucun verrou pris ici.
+    let (code, address) = unsafe {
+        match info.as_ref().and_then(|p| p.ExceptionRecord.as_ref()) {
+            Some(r) => (r.ExceptionCode.0 as u32, r.ExceptionAddress as usize),
+            None => (0, 0),
+        }
+    };
+    if let Some((path, version)) = CRASH_TARGET.get() {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        crate::crash::append(path, &crate::crash::native_report(version, now, code, address));
+    }
+    0 // EXCEPTION_CONTINUE_SEARCH : Windows termine le processus comme avant.
 }
 
 /// Boîte d'erreur modale (le binaire n'a pas de console).

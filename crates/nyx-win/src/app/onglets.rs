@@ -257,10 +257,10 @@ impl App {
             self.onglets.captured.remove(&tab);
             return;
         }
-        let visible = self.overlay.is_none() && self.tabs.active_id() == Some(tab);
-        if visible && !self.is_private(tab) && self.onglets.captured.insert(tab) {
-            self.capture_thumb(tab, false);
-        }
+        // Plus de capture automatique à chaque fin de chargement (suspecte
+        // d'un plantage sur PC) : l'aperçu de l'onglet affiché est pris à
+        // l'ouverture de la vue des onglets seulement.
+        let _ = tab;
     }
 
     /// Capture puis réduit (fil dédié) la vignette de `tab`.
@@ -268,6 +268,7 @@ impl App {
         let Some(t) = self.tabs.get(tab) else { return };
         let proxy = self.proxy.clone();
         webview2::capture_preview(&t.view, move |png| {
+            // Rappel COM : aucune panique ne doit le traverser (arrêt net).
             let send = move |png: Option<Vec<u8>>| {
                 let _ = proxy.send_event(UserEvent::Onglets(Event::Thumb { tab, png, open_grid }));
             };
