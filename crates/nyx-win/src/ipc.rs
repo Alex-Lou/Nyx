@@ -103,6 +103,20 @@ pub enum ChromeMsg {
         #[serde(default)]
         confirm: Secret,
     },
+    // ── Onglets : privés, vue d'ensemble, fermés récemment, suggestions
+    // (`app::onglets`) ──────────────────────────────────────────────────
+    /// ⋮ › « Nouvel onglet privé » (Ctrl+Maj+N).
+    NewPrivateTab,
+    /// Vue des onglets (grille) : ouvrir / fermer (Ctrl+Maj+A).
+    TabGrid,
+    /// Rouvrir l'onglet fermé `index` (0 = le plus récent ; Ctrl+Maj+T).
+    ReopenClosed { index: u32 },
+    /// Texte de la barre d'adresse à compléter (`seq` : numéro de la
+    /// requête, les réponses plus anciennes sont ignorées ; `left`/`width` :
+    /// position du champ, px CSS, pour la liste déroulante).
+    Suggest { text: String, seq: u32, left: u32, width: u32 },
+    /// Liste des suggestions fermée (Échap, perte du focus, choix fait).
+    SuggestClose,
 }
 
 impl ChromeMsg {
@@ -132,6 +146,8 @@ pub struct TabView {
     pub title: String,
     pub active: bool,
     pub loading: bool,
+    /// Onglet privé (teinte, masque).
+    pub private: bool,
 }
 
 /// Question affichée sous la barre (jamais le mot de passe lui-même) :
@@ -233,6 +249,9 @@ pub enum Overlay {
     /// Réglages › Sauvegarde du coffre : phrase de passe d'export (avec
     /// confirmation) ou de restauration.
     Backup { mode: BackupMode, error: String },
+    /// Vue des onglets (grille plein écran) ; contenu envoyé à part
+    /// (`app::onglets`, vignettes comprises).
+    TabGrid,
 }
 
 /// Saisie demandée par le panneau « Sauvegarde du coffre ».
@@ -250,15 +269,17 @@ impl Overlay {
     }
 
     pub fn set_error(&mut self, message: &str) {
-        let (Self::Welcome { error, .. }
+        if let Self::Welcome { error, .. }
         | Self::Unlock { error, .. }
         | Self::Capsule { error, .. }
         | Self::Master { error, .. }
         | Self::Pairing { error, .. }
         | Self::Revoke { error, .. }
         | Self::PasswordImport { error, .. }
-        | Self::Backup { error, .. }) = self;
-        *error = message.to_string();
+        | Self::Backup { error, .. } = self
+        {
+            *error = message.to_string();
+        }
     }
 
     /// Panneau d'appairage vierge (en attente de l'offre du service).
@@ -304,6 +325,10 @@ pub struct ChromeState {
     /// Pastille « ! » jaune sur le bouton ⋮ : une mise à jour attend
     /// (même après « Plus tard »).
     pub has_update: bool,
+    /// Onglet actif privé : teinte de la barre d'adresse, masque.
+    pub private: bool,
+    /// « Rouvrir l'onglet fermé » possible (Ctrl+Maj+T).
+    pub can_reopen: bool,
 }
 
 /// Script de mise à jour du chrome.
@@ -503,6 +528,37 @@ mod tests {
     }
 
     #[test]
+    fn tab_messages() {
+        assert_eq!(ChromeMsg::parse(r#"{"cmd":"newPrivateTab"}"#), Some(ChromeMsg::NewPrivateTab));
+        assert_eq!(ChromeMsg::parse(r#"{"cmd":"tabGrid"}"#), Some(ChromeMsg::TabGrid));
+        assert_eq!(ChromeMsg::parse(r#"{"cmd":"reopenClosed","index":0}"#), Some(ChromeMsg::ReopenClosed { index: 0 }));
+        assert_eq!(
+            ChromeMsg::parse(r#"{"cmd":"suggest","text":"rust","seq":4,"left":120,"width":600}"#),
+            Some(ChromeMsg::Suggest { text: "rust".into(), seq: 4, left: 120, width: 600 })
+        );
+        assert_eq!(ChromeMsg::parse(r#"{"cmd":"suggestClose"}"#), Some(ChromeMsg::SuggestClose));
+        for bad in [
+            r#"{"cmd":"reopenClosed"}"#,
+            r#"{"cmd":"reopenClosed","index":-1}"#,
+            r#"{"cmd":"suggest","text":"x","seq":1,"left":-3,"width":10}"#,
+            r#"{"cmd":"suggest","text":"x","seq":1,"left":1.5,"width":10}"#,
+            r#"{"cmd":"suggest","text":"x","seq":1,"left":1,"width":10,"remote":true}"#,
+        ] {
+            assert_eq!(ChromeMsg::parse(bad), None, "{bad}");
+        }
+        for m in [ChromeMsg::NewPrivateTab, ChromeMsg::TabGrid, ChromeMsg::SuggestClose, ChromeMsg::ReopenClosed { index: 0 }] {
+            assert!(!m.allowed_while_locked(), "{m:?}");
+        }
+        assert_eq!(js_literal(&Overlay::TabGrid), r#"{"kind":"tabGrid"}"#);
+        let mut grid = Overlay::TabGrid;
+        grid.set_error("sans effet");
+        assert_eq!(grid, Overlay::TabGrid);
+        assert!(!grid.is_locked_screen());
+        let js = update_script(&ChromeState { private: true, can_reopen: true, ..ChromeState::default() });
+        assert!(js.contains(r#""private":true,"canReopen":true"#), "{js}");
+    }
+
+    #[test]
     fn rejects_oversized() {
         let big = format!(r#"{{"cmd":"navigate","text":"{}"}}"#, "a".repeat(MAX_MESSAGE_LEN));
         assert_eq!(ChromeMsg::parse(&big), None);
@@ -516,6 +572,7 @@ mod tests {
                 title: "</script><img onerror=x>\u{2028}\"'".into(),
                 active: true,
                 loading: false,
+                private: false,
             }],
             url: "https://x/\u{2029}".into(),
             prompt: Some(PromptView::yes_no(1, "<b>".into())),

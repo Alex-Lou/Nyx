@@ -9,6 +9,8 @@
 /// Adresses, sauvegarde du coffre, envoi d'onglets.
 mod coffre;
 mod guard;
+/// Onglets : session, privés, fermés récemment, suggestions, vue des onglets.
+mod onglets;
 mod pw_import;
 mod sync;
 mod tools;
@@ -53,8 +55,9 @@ pub enum UserEvent {
     History { tab: TabId },
     /// Charger `url` dans l'onglet (redirection décidée par `nav`).
     Load { tab: TabId, url: String },
-    /// `target=_blank` / `window.open` → nouvel onglet actif.
-    OpenTab { url: String },
+    /// `target=_blank` / `window.open` → nouvel onglet actif, privé si
+    /// l'onglet d'origine `from` l'est.
+    OpenTab { url: String, from: TabId },
     Download { name: String, blocked: bool },
     Shortcut(Shortcut),
     /// Action interne autorisée (page interne émettrice, `security::decide`).
@@ -95,6 +98,8 @@ pub enum UserEvent {
     Address { tab: TabId, source: String, msg: nyx_core::address_autofill::Message },
     /// Sauvegarde du coffre : fin d'un calcul lent (thread dédié).
     Coffre(coffre::CoffreEvent),
+    /// Onglets : suggestions DuckDuckGo, vignettes (fils dédiés).
+    Onglets(onglets::Event),
 }
 
 /// Question en attente sous la barre (une à la fois).
@@ -171,6 +176,9 @@ struct App {
     coffre: coffre::State,
     /// NyxGuard : sites autorisés (« Autoriser ce site »), un hôte par ligne.
     guard_allow: String,
+    /// Onglets : réglages, fermés récents, vignettes, suggestions, fil
+    /// d'écriture de la session (cf. `app::onglets`).
+    onglets: onglets::State,
 }
 
 /// Lance Nyx. Ne rend la main qu'en cas d'erreur d'initialisation.
@@ -229,6 +237,7 @@ pub fn run() -> Result<(), String> {
         pw_job: None,
         coffre: coffre::State::default(),
         guard_allow,
+        onglets: onglets::State::default(),
     };
     app.layout();
     app.start_vault();
@@ -366,8 +375,10 @@ impl App {
 
     fn layout(&self) {
         let size = self.window_size();
-        // Menu ⋮ : chrome sur toute la fenêtre, découpé à la barre + au menu.
-        let chrome_height = if self.menu_open { size.height } else { self.chrome_height() };
+        // Menu ⋮ ou suggestions : chrome sur toute la fenêtre, découpé à la
+        // barre + au menu (ou à la liste).
+        let expanded = self.menu_open || (self.overlay.is_none() && self.onglets.dropdown.is_open());
+        let chrome_height = if expanded { size.height } else { self.chrome_height() };
         let _ = self.chrome.set_bounds(rect(0.0, 0.0, size.width, chrome_height));
         self.apply_menu_region();
         let bounds = self.content_bounds();
@@ -382,10 +393,16 @@ impl App {
     }
 
     fn open_tab(&mut self, url: &str, activate: bool) -> wry::Result<()> {
+        self.open_tab_kind(url, activate, false)
+    }
+
+    /// Ouvre un onglet normal ou privé (profil InPrivate, `crate::private`).
+    fn open_tab_kind(&mut self, url: &str, activate: bool, private: bool) -> wry::Result<()> {
         let id = self.tabs.next_id();
         let bounds = self.content_bounds();
-        let view = content::build(&self.window, &mut self.context, &self.proxy, id, url, bounds, activate)?;
-        self.tabs.open(view, url);
+        let visible = activate && self.overlay.is_none();
+        let view = content::build(&self.window, &mut self.context, &self.proxy, id, url, bounds, visible, private)?;
+        self.tabs.open_with(view, url, private);
         if activate {
             self.select(id);
         }
@@ -394,12 +411,17 @@ impl App {
     }
 
     fn select(&mut self, id: TabId) {
+        // Onglet restauré en sommeil : sa WebView naît maintenant.
+        if !self.wake(id) {
+            return;
+        }
         let Some(previous) = self.tabs.activate(id) else { return };
         if let Some(old) = previous.and_then(|p| self.tabs.get(p)) {
             let _ = old.view.set_visible(false);
         }
         if let Some(tab) = self.tabs.get(id) {
-            let _ = tab.view.set_visible(true);
+            // Sous la vue des onglets, l'onglet reste caché (elle se ferme après).
+            let _ = tab.view.set_visible(self.overlay.is_none());
             let _ = tab.view.focus();
         }
         self.push_state();
@@ -411,17 +433,26 @@ impl App {
             self.prompt = None;
             self.layout();
         }
+        // Onglet normal avec une vraie page : « Fermé récemment » + annonce.
+        let reopenable = self.remember_closed(id);
         // La WebView rendue est détruite ici (gestionnaires retirés avant) :
         // processus de rendu libéré, dialogue en attente fermé.
         drop(self.tabs.close(id));
         self.recorder.forget(id);
         self.consoles.remove(&id);
+        if reopenable {
+            self.announce_closed();
+        }
         if self.tabs.is_empty() {
             self.new_tab();
             return;
         }
+        // Voisin en sommeil devenu actif : réveillé.
+        if let Some(active) = self.tabs.active_id() {
+            self.wake(active);
+        }
         if let Some(tab) = self.tabs.active() {
-            let _ = tab.view.set_visible(true);
+            let _ = tab.view.set_visible(self.overlay.is_none());
             let _ = tab.view.focus();
         }
         self.push_state();
@@ -453,6 +484,7 @@ impl App {
                 if !loading {
                     self.after_load(tab);
                 }
+                self.on_tab_load(tab, loading);
             }
             UserEvent::Title { tab, title } => {
                 if let Some(t) = self.tabs.get_mut(tab) {
@@ -467,8 +499,10 @@ impl App {
                     t.view.load(&url);
                 }
             }
-            UserEvent::OpenTab { url } => {
-                if self.vault.is_some() && self.open_tab(&url, true).is_err() {
+            UserEvent::OpenTab { url, from } => {
+                // Ouvert depuis un onglet privé : privé aussi (même profil InPrivate).
+                let private = self.is_private(from);
+                if self.vault.is_some() && self.open_tab_kind(&url, true, private).is_err() {
                     self.toast("Impossible d'ouvrir un onglet");
                 }
             }
@@ -506,6 +540,7 @@ impl App {
             }
             UserEvent::Address { tab, source, msg } => self.on_address_message(tab, source, msg),
             UserEvent::Coffre(event) => self.on_coffre_event(event),
+            UserEvent::Onglets(event) => self.on_onglets_event(event),
         }
         true
     }
@@ -542,9 +577,15 @@ impl App {
                     view.load(&home);
                 }
             }
-            ChromeMsg::NewTab => self.new_tab(),
+            ChromeMsg::NewTab => {
+                self.new_tab();
+                self.close_grid();
+            }
             ChromeMsg::CloseTab { id } => self.close(id),
-            ChromeMsg::SelectTab { id } => self.select(id),
+            ChromeMsg::SelectTab { id } => {
+                self.select(id);
+                self.close_grid();
+            }
             ChromeMsg::Downloads => self.active_view().into_iter().for_each(webview2::open_downloads),
             ChromeMsg::ToggleBookmark => self.toggle_bookmark(),
             ChromeMsg::PromptAnswer { id, yes, value } => self.on_prompt_answer(id, yes, value),
@@ -572,11 +613,21 @@ impl App {
             ChromeMsg::Update { action } => return self.on_update_cmd(action),
             ChromeMsg::PwImport { action } => self.on_password_import(action),
             ChromeMsg::BackupPassphrase { passphrase, confirm } => self.on_backup_passphrase(passphrase, confirm),
+            // Onglets (`app::onglets`).
+            ChromeMsg::NewPrivateTab => self.new_private_tab(),
+            ChromeMsg::TabGrid => self.toggle_grid(),
+            ChromeMsg::ReopenClosed { index } => self.reopen_closed(index as usize),
+            ChromeMsg::Suggest { text, seq, left, width } => self.on_suggest(&text, seq, left, width),
+            ChromeMsg::SuggestClose => self.on_suggest_close(),
         }
         true
     }
 
     fn on_shortcut(&mut self, shortcut: Shortcut) {
+        // Ctrl+Maj+A referme aussi la vue des onglets (seul panneau concerné).
+        if shortcut == Shortcut::TabGrid && matches!(self.overlay, Some(Overlay::TabGrid)) {
+            return self.close_grid();
+        }
         if self.vault.is_none() || self.overlay.is_some() {
             return;
         }
@@ -597,6 +648,10 @@ impl App {
                     self.select(id);
                 }
             }
+            // Onglets (`app::onglets`).
+            Shortcut::NewPrivateTab => self.new_private_tab(),
+            Shortcut::ReopenClosed => self.reopen_closed(0),
+            Shortcut::TabGrid => self.toggle_grid(),
         }
     }
 
@@ -613,6 +668,8 @@ impl App {
 
     /// Pousse l'état au chrome s'il a changé.
     fn push_state(&mut self) {
+        // Onglets : session (regroupée, dédoublonnée), grille ouverte.
+        self.onglets_sync();
         let active = self.tabs.active();
         let url = active.map(|t| t.url.as_str()).unwrap_or("");
         let state = ChromeState {
@@ -629,6 +686,8 @@ impl App {
             capsule_cmd: paths::START_CAPSULE_CMD,
             update: self.vault.as_ref().and(self.updater.banner()),
             has_update: self.vault.is_some() && self.updater.manifest().is_some(),
+            private: active.is_some_and(|t| t.private),
+            can_reopen: self.vault.is_some() && !self.onglets.closed.is_empty(),
         };
         if self.last_state.as_ref() == Some(&state) {
             return;

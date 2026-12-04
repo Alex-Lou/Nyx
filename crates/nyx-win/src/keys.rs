@@ -11,6 +11,12 @@ pub enum Shortcut {
     FocusUrl,
     NextTab,
     PrevTab,
+    /// Ctrl+Maj+N : nouvel onglet privé.
+    NewPrivateTab,
+    /// Ctrl+Maj+T : rouvrir le dernier onglet fermé.
+    ReopenClosed,
+    /// Ctrl+Maj+A : vue des onglets (grille).
+    TabGrid,
 }
 
 // Codes de touches virtuelles Win32 (`VK_*`).
@@ -18,7 +24,9 @@ const VK_TAB: u32 = 0x09;
 const VK_PRIOR: u32 = 0x21; // Page préc.
 const VK_NEXT: u32 = 0x22; // Page suiv.
 const VK_F6: u32 = 0x75;
+const VK_A: u32 = 0x41;
 const VK_L: u32 = 0x4C;
+const VK_N: u32 = 0x4E;
 const VK_T: u32 = 0x54;
 const VK_W: u32 = 0x57;
 
@@ -31,6 +39,9 @@ pub fn shortcut(vk: u32, ctrl: bool, shift: bool) -> Option<Shortcut> {
         (VK_L, true, false) | (VK_F6, false, false) => Some(Shortcut::FocusUrl),
         (VK_TAB, true, false) | (VK_NEXT, true, false) => Some(Shortcut::NextTab),
         (VK_TAB, true, true) | (VK_PRIOR, true, false) => Some(Shortcut::PrevTab),
+        (VK_N, true, true) => Some(Shortcut::NewPrivateTab),
+        (VK_T, true, true) => Some(Shortcut::ReopenClosed),
+        (VK_A, true, true) => Some(Shortcut::TabGrid),
         _ => None,
     }
 }
@@ -49,12 +60,16 @@ mod tests {
         assert_eq!(shortcut(VK_TAB, true, true), Some(Shortcut::PrevTab));
         assert_eq!(shortcut(VK_NEXT, true, false), Some(Shortcut::NextTab));
         assert_eq!(shortcut(VK_PRIOR, true, false), Some(Shortcut::PrevTab));
+        assert_eq!(shortcut(VK_N, true, true), Some(Shortcut::NewPrivateTab));
+        assert_eq!(shortcut(VK_T, true, true), Some(Shortcut::ReopenClosed));
+        assert_eq!(shortcut(VK_A, true, true), Some(Shortcut::TabGrid));
     }
 
     #[test]
     fn leaves_other_keys_to_the_page() {
         assert_eq!(shortcut(VK_T, false, false), None, "simple frappe");
-        assert_eq!(shortcut(VK_T, true, true), None, "Ctrl+Maj+T : pas en phase 1");
+        assert_eq!(shortcut(VK_N, true, false), None, "Ctrl+N : laissé à la page");
+        assert_eq!(shortcut(VK_A, true, false), None, "Ctrl+A : tout sélectionner");
         assert_eq!(shortcut(VK_TAB, false, false), None);
         assert_eq!(shortcut(0x43, true, false), None, "Ctrl+C");
     }

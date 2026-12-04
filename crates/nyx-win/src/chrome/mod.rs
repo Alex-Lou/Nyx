@@ -12,3 +12,7 @@ pub const BANNER_HEIGHT: f64 = 40.0;
 pub const INDEX_HTML: &str = include_str!("index.html");
 pub const CSS: &str = include_str!("chrome.css");
 pub const JS: &str = include_str!("chrome.js");
+/// Onglets (suggestions, vue des onglets, onglets privés, annonce « Onglet
+/// fermé ») : fichiers à part, chargés avant `chrome.js`.
+pub const ONGLETS_CSS: &str = include_str!("onglets.css");
+pub const ONGLETS_JS: &str = include_str!("onglets.js");

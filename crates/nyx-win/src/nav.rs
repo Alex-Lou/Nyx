@@ -79,6 +79,9 @@ pub enum Action {
     /// Adresses / sauvegarde du coffre (`nyx://coffre/…`, analysé par
     /// `coffre::CoffreOp`). Émetteur interne.
     Coffre(crate::coffre::CoffreOp),
+    /// Réglages des onglets (`nyx://onglets/restore|remote?on=0|1`,
+    /// analysé par `session::TabsOp`). Émetteur interne.
+    Onglets(crate::session::TabsOp),
 }
 
 /// Visualiseurs en lecture seule propres à la coquille Windows.
@@ -172,6 +175,13 @@ fn local_decide(target: &str, current: &str) -> Option<Nav> {
                 return Some(Nav::Deny);
             }
             Some(crate::coffre::CoffreOp::parse(p, query).map_or(Nav::Deny, |op| Nav::Action(Action::Coffre(op))))
+        }
+        p if p.starts_with(crate::session::PREFIX) => {
+            if !is_internal(current) {
+                nyx_core::sec_log::emit(nyx_core::sec_log::Level::Block, "nyx://onglets from remote page");
+                return Some(Nav::Deny);
+            }
+            Some(crate::session::TabsOp::parse(p, query).map_or(Nav::Deny, |op| Nav::Action(Action::Onglets(op))))
         }
         p if p.starts_with(UPDATE_PREFIX) => {
             if !is_internal(current) {
@@ -500,6 +510,26 @@ mod tests {
         }
         assert_eq!(decide("https://nyx.localhost/update/run", SETTINGS_URL, &g()), Nav::Deny);
         assert_eq!(internal_action("nyx://update/auto?on=x", SETTINGS_URL, &g()), None);
+    }
+
+    #[test]
+    fn tab_settings_are_internal_only() {
+        use crate::session::TabsOp;
+        let remote = "https://evil.example/";
+        assert_eq!(
+            internal_action("nyx://onglets/restore?on=0", SETTINGS_URL, &g()),
+            Some(Action::Onglets(TabsOp::Restore(false)))
+        );
+        assert_eq!(
+            internal_action("nyx://onglets/remote?on=1", SETTINGS_URL, &g()),
+            Some(Action::Onglets(TabsOp::Remote(true)))
+        );
+        for op in ["onglets/restore?on=1", "onglets/remote?on=1"] {
+            assert_eq!(internal_action(&format!("nyx://{op}"), remote, &g()), None, "{op}");
+            assert_eq!(decide(&format!("{INTERNAL_ORIGIN}{op}"), remote, &g()), Nav::Deny, "{op}");
+            assert_eq!(decide_main(&format!("{INTERNAL_ORIGIN}{op}"), SETTINGS_URL, remote, &g()), Nav::Deny, "{op}");
+        }
+        assert_eq!(internal_action("nyx://onglets/remote?on=oui", SETTINGS_URL, &g()), None);
     }
 
     #[test]

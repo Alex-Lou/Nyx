@@ -20,7 +20,9 @@ impl App {
         let tab = self.tabs.active();
         let url = tab.map_or("", |t| t.url.as_str());
         let guard = tab.map(|t| t.view.guard_state()).unwrap_or_default();
-        Some(menu::view(url, tab.map_or(1.0, |t| webview2::zoom_factor(&t.view)), self.updater.menu_label(), guard))
+        let view = menu::view(url, tab.map_or(1.0, |t| webview2::zoom_factor(&t.view)), self.updater.menu_label(), guard);
+        // Groupe « Onglets » en tête (privé, rouvrir, vue des onglets).
+        Some(menu::with_tab_entries(view, !self.onglets.closed.is_empty()))
     }
 
     /// Ouvre / ferme le menu. Jamais par-dessus un panneau ni coffre fermé.
@@ -33,18 +35,23 @@ impl App {
         self.push_state();
     }
 
-    /// Découpe du chrome : barre (+ question) et rectangle du menu, en
-    /// pixels physiques ; aucune découpe menu fermé.
+    /// Découpe du chrome : barre (+ question) et rectangle du menu (ou de
+    /// la liste des suggestions), en pixels physiques ; aucune découpe
+    /// quand les deux sont fermés.
     pub(super) fn apply_menu_region(&self) {
-        let rects = self.menu_view().map(|view| {
-            let size = self.window_size();
+        let size = self.window_size();
+        let extra = match self.menu_view() {
+            Some(view) => Some(menu::rect(&view, size.width, chrome::HEIGHT)),
+            None if self.overlay.is_none() => self.onglets.dropdown.rect(size.width, chrome::HEIGHT),
+            None => None,
+        };
+        let rects = extra.map(|(mx, my, mw, mh)| {
             let scale = self.window.scale_factor();
             let px = |x: f64, y: f64, w: f64, h: f64| {
                 let (x0, y0) = ((x * scale).floor() as i32, (y * scale).floor() as i32);
                 let (x1, y1) = (((x + w) * scale).ceil() as i32, ((y + h) * scale).ceil() as i32);
                 (x0, y0, x1 - x0, y1 - y0)
             };
-            let (mx, my, mw, mh) = menu::rect(&view, size.width, chrome::HEIGHT);
             [px(0.0, 0.0, size.width, self.chrome_height()), px(mx, my, mw, mh)]
         });
         webview2::set_chrome_region(&self.chrome, rects.as_ref().map(|r| &r[..]));
@@ -59,6 +66,13 @@ impl App {
         }
         if item == MenuCmd::Update {
             return self.on_update_menu();
+        }
+        // Onglets (`app::onglets`) : sans rapport avec la page affichée.
+        match item {
+            MenuCmd::NewPrivateTab => return self.new_private_tab(),
+            MenuCmd::ReopenClosed => return self.reopen_closed(0),
+            MenuCmd::TabGrid => return self.toggle_grid(),
+            _ => {}
         }
         let Some(tab) = self.tabs.active() else { return };
         let (id, inspect) = (tab.id, menu::can_inspect(&tab.url));
@@ -85,7 +99,14 @@ impl App {
             }
             MenuCmd::AllowSite if inspect => self.toggle_guard_allow(id),
             MenuCmd::SendTab if inspect => self.send_tab_menu(id),
-            MenuCmd::ViewSource | MenuCmd::Console | MenuCmd::AllowSite | MenuCmd::Update | MenuCmd::SendTab => {}
+            MenuCmd::ViewSource
+            | MenuCmd::Console
+            | MenuCmd::AllowSite
+            | MenuCmd::Update
+            | MenuCmd::SendTab
+            | MenuCmd::NewPrivateTab
+            | MenuCmd::ReopenClosed
+            | MenuCmd::TabGrid => {}
         }
     }
 

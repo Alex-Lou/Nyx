@@ -43,6 +43,7 @@ pub fn settings_html(
     devices: &DevicesUi,
     about: &str,
     coffre: &str,
+    onglets: &str,
 ) -> String {
     let chk = |on: bool| if on { " checked" } else { "" };
     let engine = s.search_engine.id();
@@ -84,6 +85,7 @@ pub fn settings_html(
         .replace("{{MASTER}}", &nyx_core::pages::master::section(has_master, "Windows"))
         .replace("{{DEVICES}}", &devices::section_html(devices))
         .replace("{{COFFRE}}", coffre)
+        .replace("{{ONGLETS}}", onglets)
         .replace("{{ABOUT}}", about)
         .replace("{{COUNTRIES}}", &countries_html(&nyx_core::guard_api::countries_json()))
 }
@@ -139,8 +141,10 @@ mod tests {
             dark_websites: true,
             ..AppSettings::default()
         };
-        let html = settings_html(&s, &[], false, &DevicesUi::default(), "<section id=\"about\"></section>", "");
+        let onglets = crate::session::settings_section(crate::session::Prefs::default());
+        let html = settings_html(&s, &[], false, &DevicesUi::default(), "<section id=\"about\"></section>", "", &onglets);
         assert!(!html.contains("{{"), "placeholders");
+        assert!(html.contains("id=\"onglets\"") && html.contains("nyx://onglets/restore?on="), "section Onglets");
         assert!(html.contains("value=\"ddg\" checked"));
         assert!(html.contains("name=\"adblock\" value=\"true\" checked"));
         assert!(!html.contains("name=\"savepw\" value=\"true\" checked"));
@@ -176,7 +180,7 @@ mod tests {
             has_bookmarks: true,
             has_history: true,
         };
-        let html = settings_html(&AppSettings::default(), &[p], true, &DevicesUi::default(), "", "");
+        let html = settings_html(&AppSettings::default(), &[p], true, &DevicesUi::default(), "", "", "");
         assert!(html.contains("data-action=\"nyx://import/chrome?profile=Profile+1\""), "{html}");
         assert!(html.contains("&lt;i&gt;Profile 1"));
         assert!(html.contains("data-action=\"nyx://master/remove\""));

@@ -20,7 +20,10 @@
 //! • console en lecture seule (événements du protocole DevTools : seuls
 //!   `Runtime.enable` / `Log.enable` sont appelés, jamais d'évaluation) ;
 //! • facteur de zoom courant ;
-//! • découpe (région Win32) du chrome pendant que le menu ⋮ est ouvert ;
+//! • découpe (région Win32) du chrome pendant que le menu ⋮ ou la liste
+//!   des suggestions est ouvert ;
+//! • onglets privés : profil InPrivate effectif relu après création ;
+//!   vignettes de la vue des onglets (`CapturePreview`, PNG en mémoire) ;
 //! • boîte d'erreur fatale.
 //!
 //! SÛRETÉ : chaque appel COM porte sur une interface obtenue de wry (ou d'un
@@ -42,7 +45,7 @@ use tao::event_loop::EventLoopProxy;
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
     take_pwstr, AcceleratorKeyPressedEventHandler, AddScriptToExecuteOnDocumentCreatedCompletedHandler,
-    CallDevToolsProtocolMethodCompletedHandler, DevToolsProtocolEventReceivedEventHandler,
+    CallDevToolsProtocolMethodCompletedHandler, CapturePreviewCompletedHandler, DevToolsProtocolEventReceivedEventHandler,
     DownloadStartingEventHandler, FrameChildFrameCreatedEventHandler, FrameCreatedEventHandler,
     FrameDestroyedEventHandler, FrameWebMessageReceivedEventHandler, HistoryChangedEventHandler,
     NavigationCompletedEventHandler, NavigationStartingEventHandler, NewWindowRequestedEventHandler, ScriptDialogOpeningEventHandler,
@@ -51,6 +54,7 @@ use webview2_com::{
 use windows::core::{w, IUnknown, Interface, BOOL, HSTRING, PWSTR};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Gdi::{CombineRgn, CreateRectRgn, DeleteObject, SetWindowRgn, RGN_OR};
+use windows::Win32::System::Com::{IStream, STREAM_SEEK_END, STREAM_SEEK_SET};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_SHIFT};
 use windows::Win32::UI::Shell::SHCreateMemStream;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -678,7 +682,7 @@ pub fn install_content_hooks(
                 let open =
                     popup_shared.guard.borrow_mut().popup(&uri, &opener, user.as_bool(), adblock::guard(), Instant::now());
                 if let Some(url) = open {
-                    let _ = popup_proxy.send_event(UserEvent::OpenTab { url });
+                    let _ = popup_proxy.send_event(UserEvent::OpenTab { url, from: tab });
                 }
                 Ok(())
             })),
@@ -960,6 +964,87 @@ pub fn set_chrome_region(view: &WebView, rects: Option<&[(i32, i32, i32, i32)]>)
             return;
         }
         let _ = SetWindowPos(hwnd, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+}
+
+// ── Onglets : onglets privés, vignettes (`app::onglets`) ────────────────
+
+/// Capture lue au plus (octets) : une capture PNG plein écran 4K tient
+/// largement dessous ; au-delà, elle est ignorée.
+const MAX_CAPTURE: u64 = 48 * 1024 * 1024;
+
+/// L'onglet tourne-t-il VRAIMENT dans un profil InPrivate ? wry demande
+/// `IsInPrivateModeEnabled` à la création, mais retombe sans rien dire sur
+/// le contrôleur par défaut si le runtime ne connaît pas les options de
+/// contrôleur : on relit donc le profil effectif. `false` en cas de doute.
+pub fn is_in_private(view: &WebView) -> bool {
+    let mut private = BOOL::default();
+    // SAFETY : WebView vivante (wry) ; interfaces obtenues par `cast`
+    // vérifié, gardées vivantes le temps de l'appel ; thread UI.
+    let read = unsafe {
+        view.webview()
+            .cast::<ICoreWebView2_13>()
+            .and_then(|c| c.Profile())
+            .and_then(|p| p.IsInPrivateModeEnabled(&mut private))
+    };
+    read.is_ok() && private.as_bool()
+}
+
+/// Vignette : capture PNG de ce que montre l'onglet (`CapturePreview`),
+/// rendue à `done` sur le thread UI (`None` : échec). Le gestionnaire est
+/// à usage unique (libéré par WebView2 après l'appel, aucun jeton à
+/// retirer) et ne tient que le flux mémoire et `done` : rien ne retient la
+/// WebView, fermer l'onglet pendant la capture ne fuit rien.
+pub fn capture_preview(view: &WebView, done: impl FnOnce(Option<Vec<u8>>) + 'static) {
+    // Appelé une seule fois : par le gestionnaire, ou ici si l'appel échoue.
+    type Done = Box<dyn FnOnce(Option<Vec<u8>>)>;
+    let slot: Rc<RefCell<Option<Done>>> = Rc::new(RefCell::new(Some(Box::new(done))));
+    let finish = |slot: &Rc<RefCell<Option<Done>>>, png: Option<Vec<u8>>| {
+        let done = slot.borrow_mut().take();
+        if let Some(done) = done {
+            done(png);
+        }
+    };
+    // SAFETY : flux mémoire COM possédé (`IStream` compté) ; WebView vivante
+    // pendant l'appel ; le gestionnaire tourne sur le thread UI.
+    unsafe {
+        let Some(stream) = SHCreateMemStream(None) else { return finish(&slot, None) };
+        let (reader, mine) = (stream.clone(), slot.clone());
+        let handler = CapturePreviewCompletedHandler::create(Box::new(move |result| {
+            finish(&mine, result.ok().and_then(|()| read_stream(&reader)));
+            Ok(())
+        }));
+        if view.webview().CapturePreview(COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG, &stream, &handler).is_err() {
+            finish(&slot, None);
+        }
+    }
+}
+
+/// Contenu complet d'un flux mémoire (borné par [`MAX_CAPTURE`]).
+fn read_stream(stream: &IStream) -> Option<Vec<u8>> {
+    let mut end = 0u64;
+    // SAFETY : flux possédé ; tampon de `len` octets écrit par `Read`
+    // (au plus `len`, longueur réelle rendue dans `got`).
+    unsafe {
+        stream.Seek(0, STREAM_SEEK_END, Some(&mut end)).ok()?;
+        if end == 0 || end > MAX_CAPTURE {
+            return None;
+        }
+        stream.Seek(0, STREAM_SEEK_SET, None).ok()?;
+        let len = usize::try_from(end).ok()?;
+        let mut buf = vec![0u8; len];
+        let mut filled = 0usize;
+        while filled < len {
+            let mut got = 0u32;
+            let want = u32::try_from(len - filled).unwrap_or(u32::MAX);
+            let hr = stream.Read(buf[filled..].as_mut_ptr().cast(), want, Some(&mut got));
+            if hr.is_err() || got == 0 {
+                break;
+            }
+            filled += got as usize;
+        }
+        buf.truncate(filled);
+        (!buf.is_empty()).then_some(buf)
     }
 }
 

@@ -115,6 +115,9 @@ impl ContentView {
 }
 
 /// Construit la WebView de l'onglet `id` chargeant `url` (URL moteur).
+/// `private` : profil WebView2 InPrivate à part (`crate::private`), vérifié
+/// après création — erreur s'il n'est pas effectif (jamais de faux privé).
+#[allow(clippy::too_many_arguments)]
 pub fn build(
     window: &Window,
     context: &mut WebContext,
@@ -123,7 +126,9 @@ pub fn build(
     url: &str,
     bounds: Rect,
     visible: bool,
+    private: bool,
 ) -> wry::Result<ContentView> {
+    let kind = crate::private::Kind::of(private);
     let shared = Rc::new(TabShared::default());
     // Premier chargement : décidé par l'app (onglet, fenêtre déjà vérifiée),
     // HTTPS d'abord, page d'alerte si besoin.
@@ -184,11 +189,16 @@ pub fn build(
     let on_ipc = move |request: wry::http::Request<String>| {
         let source = request.uri().to_string();
         // Adresses (pont `address_autofill.js`) : contexte revalidé par l'app.
+        // Onglet privé : pont non injecté, message d'une page ignoré.
         if let Some(msg) = nyx_core::address_autofill::parse_message(request.body()) {
-            let _ = ipc_proxy.send_event(UserEvent::Address { tab: id, source, msg });
+            if kind.captures() {
+                let _ = ipc_proxy.send_event(UserEvent::Address { tab: id, source, msg });
+            }
             return;
         }
         let event = match ContentMsg::parse(request.body()) {
+            // Onglet privé : aucune capture d'identifiants.
+            Some(ContentMsg::Password { .. }) if !kind.captures() => None,
             Some(ContentMsg::Password { username, password, host }) => {
                 content_ipc::password_host(&source, &ipc_shared.current.borrow(), &host)
                     .map(|host| UserEvent::Credential { host, username, password })
@@ -220,7 +230,7 @@ pub fn build(
         }
     };
 
-    let view = WebViewBuilder::new_with_web_context(context)
+    let mut builder = WebViewBuilder::new_with_web_context(context)
         .with_url(url)
         .with_bounds(bounds)
         .with_visible(visible)
@@ -231,8 +241,18 @@ pub fn build(
         .with_theme(wry::Theme::Dark)
         .with_devtools(cfg!(debug_assertions))
         .with_hotkeys_zoom(true)
-        .with_initialization_script_for_main_only(CAPTURE_JS, true)
-        .with_initialization_script_for_main_only(nyx_core::address_autofill::BRIDGE_JS, true)
+        // Onglet privé : profil InPrivate nommé, à part (crate::private).
+        .with_incognito(kind.is_private());
+    if let Some(profile) = kind.profile() {
+        builder = builder.with_profile_name(profile);
+    }
+    // Capture des identifiants et pont d'adresses : jamais en privé.
+    if kind.captures() {
+        builder = builder
+            .with_initialization_script_for_main_only(CAPTURE_JS, true)
+            .with_initialization_script_for_main_only(nyx_core::address_autofill::BRIDGE_JS, true);
+    }
+    let view = builder
         .with_initialization_script_for_main_only(secrets.page_script(), false)
         .with_asynchronous_custom_protocol("nyx".into(), on_protocol)
         .with_ipc_handler(on_ipc)
@@ -242,6 +262,12 @@ pub fn build(
         .with_document_title_changed_handler(on_title)
         .with_permission_handler(permission)
         .build_as_child(window)?;
+    // Privé demandé mais profil InPrivate non effectif (runtime ancien) :
+    // la WebView est libérée aussitôt, aucun onglet n'est ouvert.
+    if kind.is_private() && !webview2::is_in_private(&view) {
+        drop(view);
+        return Err(wry::Error::Io(std::io::Error::new(std::io::ErrorKind::Unsupported, crate::private::UNSUPPORTED)));
+    }
 
     let mut hooks = Hooks::default();
     if let Err(err) = webview2::install_content_hooks(&view, id, shared.clone(), secrets, proxy.clone(), &mut hooks) {

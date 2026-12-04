@@ -87,6 +87,8 @@
             if (e.button === 1) send('closeTab', { id: t.id });
         });
         el.append(dot, label, close);
+        // Onglet privé : teinte + masque (onglets.js).
+        if (window.nyxOnglets) window.nyxOnglets.decorateTab(el, t);
         return el;
     }
 
@@ -495,7 +497,15 @@
             if (wasOpen && menu.contains(document.activeElement)) more.focus();
             return;
         }
-        const rows = (m.items || []).map((e) => menuButton(e, String(e.label)));
+        // Groupe « Onglets » (privé, rouvrir, vue des onglets) puis séparateur.
+        const group = (m.tabs || []).map((e) => menuButton(e, String(e.label)));
+        if (group.length) {
+            const gsep = document.createElement('div');
+            gsep.className = 'menu-sep';
+            gsep.setAttribute('role', 'separator');
+            group.push(gsep);
+        }
+        const rows = group.concat((m.items || []).map((e) => menuButton(e, String(e.label))));
         const zoom = document.createElement('div');
         zoom.className = 'menu-row';
         zoom.setAttribute('role', 'group');
@@ -613,6 +623,8 @@
             renderUpdate(s.update || null);
             more.classList.toggle('has-update', Boolean(s.hasUpdate));
             more.setAttribute('aria-label', s.hasUpdate ? "Plus d'options — mise à jour disponible" : "Plus d'options");
+            // Onglets : teinte privée, vue des onglets (onglets.js).
+            if (window.nyxOnglets) window.nyxOnglets.state(s);
         },
         toast(text) {
             toastEl.textContent = String(text);

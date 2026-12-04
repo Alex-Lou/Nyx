@@ -9,6 +9,10 @@
 //! `nav`, `protocol`, `pages`, `adblock`, `guard` (NyxGuard des onglets), `downloads`, `keys`, `chrome`,
 //! `secret`, `paths`, `menu` (menu ⋮, zoom), `source` (visualiseur du code
 //! source), `console` (console en lecture seule).
+//! Onglets (testés partout) : `session` (session chiffrée DPAPI, « Fermé
+//! récemment »), `private` (règles des onglets privés InPrivate),
+//! `suggest` (liste des suggestions), `overview` (vue des onglets,
+//! vignettes en mémoire) ; exécution dans `app::onglets` (Windows).
 //! Coffre (phase 2, testés partout avec de vrais coffres SQLCipher) :
 //! `store` (favoris/réglages), `capture`, `autofill`, `history`, `migrate`
 //! (capsule WSL), `import_chrome`.
@@ -50,15 +54,23 @@ mod lists;
 mod menu;
 mod migrate;
 mod nav;
+/// Vue des onglets : vignettes en mémoire (bornées), grille.
+mod overview;
 mod pages;
 mod paths;
+/// Onglets privés : règles (profil InPrivate, aucune trace).
+mod private;
 mod protocol;
 /// Import des mots de passe exportés de Chrome ou Brave (CSV, par lots).
 mod pw_import;
 mod qr;
 mod secret;
+/// Session d'onglets chiffrée (DPAPI) et « Fermé récemment ».
+mod session;
 mod source;
 mod store;
+/// Suggestions de la barre d'adresse (liste déroulante).
+mod suggest;
 mod sync_service;
 mod tabs;
 mod update;

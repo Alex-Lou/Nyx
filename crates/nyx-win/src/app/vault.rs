@@ -214,10 +214,9 @@ impl App {
         self.start_sync();
         self.start_updates();
         self.set_overlay(None);
+        // Session enregistrée (onglets en sommeil) ou page d'accueil.
         let home = nav::home_url(&self.settings.borrow());
-        if self.open_tab(&home, true).is_err() {
-            self.toast("Impossible d'ouvrir un onglet");
-        }
+        self.open_initial_tabs(&home);
         if let Some(note) = note {
             self.toast(&note);
         }
@@ -419,14 +418,16 @@ impl App {
     pub(super) fn after_load(&mut self, id: TabId) {
         let Some(vault) = &self.vault else { return };
         let Some(tab) = self.tabs.get(id) else { return };
-        let private = self.settings.borrow().private_mode;
+        // Onglet privé : ni historique ni pré-remplissage (`crate::private`).
+        let kind = crate::private::Kind::of(tab.private);
+        let global = self.settings.borrow().private_mode;
         let url = tab.url.clone();
-        if self.recorder.on_loaded(id, &url, private) {
+        if self.recorder.on_loaded(id, &url, !kind.records_history(global)) {
             let _ = vault.push_history(&url, &webview2::document_title(&tab.view));
         }
-        if let Some(host) = nyx_core::url::host_of(&url) {
+        if let Some(host) = nyx_core::url::host_of(&url).filter(|_| kind.autofills(global)) {
             let creds = vault.passwords_for(&host).unwrap_or_default();
-            if let Some(js) = autofill::script(&url, &creds, private) {
+            if let Some(js) = autofill::script(&url, &creds, false) {
                 let _ = tab.view.evaluate_script(&js);
             }
         }
@@ -471,6 +472,7 @@ impl App {
                     &self.devices,
                     &self.about_html(),
                     &self.coffre_section(),
+                    &self.onglets_section(),
                 ))
             }
             (Some(_), Page::Bookmarks) => Asset::page(nyx_core::pages::bookmarks::page_html(&self.bookmarks.borrow())),
@@ -535,6 +537,7 @@ impl App {
             Action::GuardProceed { url, http } => self.guard_proceed(tab, &url, http),
             Action::BlockedTld(tld, on) => self.set_blocked_tld(Some((&tld, on))),
             Action::Coffre(op) => self.on_coffre_action(op),
+            Action::Onglets(op) => self.on_tabs_op(op),
             Action::BlockedTldsReset => {
                 self.set_blocked_tld(None);
                 if let Some(t) = self.tabs.get(tab) {

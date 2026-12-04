@@ -127,6 +127,9 @@ pub fn chrome_asset(host: &str, path: &str) -> Asset {
         "/" | "/index.html" => Asset::ok("text/html; charset=utf-8", CHROME_INDEX.as_str()),
         "/chrome.css" => Asset::ok("text/css; charset=utf-8", chrome::CSS),
         "/chrome.js" => Asset::ok("text/javascript; charset=utf-8", chrome::JS),
+        // Onglets : suggestions, vue des onglets, onglets privés, annonce.
+        "/onglets.css" => Asset::ok("text/css; charset=utf-8", chrome::ONGLETS_CSS),
+        "/onglets.js" => Asset::ok("text/javascript; charset=utf-8", chrome::ONGLETS_JS),
         _ => return Asset::not_found(),
     };
     asset.csp = Some(CHROME_CSP);

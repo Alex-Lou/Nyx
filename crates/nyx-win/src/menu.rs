@@ -40,6 +40,11 @@ pub enum MenuCmd {
     Update,
     /// « Envoyer à… » un appareil lié (`app::coffre`).
     SendTab,
+    /// Onglets (`app::onglets`) : nouvel onglet privé, rouvrir le dernier
+    /// onglet fermé, vue des onglets.
+    NewPrivateTab,
+    ReopenClosed,
+    TabGrid,
 }
 
 impl MenuCmd {
@@ -62,6 +67,8 @@ pub struct MenuEntry {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MenuView {
+    /// Groupe « Onglets » tout en haut, suivi d'un séparateur (vide : absent).
+    pub tabs: Vec<MenuEntry>,
     /// Entrées du haut (outils de la page).
     pub items: Vec<MenuEntry>,
     /// Ligne Zoom : −, valeur (réinitialiser), +.
@@ -110,6 +117,7 @@ pub fn view(url: &str, zoom: f64, update: Option<String>, guard: GuardState) -> 
         footer.push(MenuEntry { cmd: MenuCmd::Update, label: label.into(), enabled: true });
     }
     MenuView {
+        tabs: Vec::new(),
         items: vec![
             entry(MenuCmd::ViewSource, "Voir le code source", inspect),
             entry(MenuCmd::Console, "Console (lecture seule)", inspect),
@@ -126,10 +134,23 @@ pub fn view(url: &str, zoom: f64, update: Option<String>, guard: GuardState) -> 
     }
 }
 
-/// Hauteur logique du menu : entrées + ligne zoom + séparateur + pied.
+/// Groupe « Onglets » du menu (`can_reopen` : un onglet fermé peut revenir).
+pub fn with_tab_entries(mut view: MenuView, can_reopen: bool) -> MenuView {
+    let entry = |cmd, label: &'static str, enabled| MenuEntry { cmd, label: label.into(), enabled };
+    view.tabs = vec![
+        entry(MenuCmd::NewPrivateTab, "Nouvel onglet privé", true),
+        entry(MenuCmd::ReopenClosed, "Rouvrir l'onglet fermé", can_reopen),
+        entry(MenuCmd::TabGrid, "Vue des onglets", true),
+    ];
+    view
+}
+
+/// Hauteur logique du menu : [onglets + séparateur] + entrées + ligne zoom
+/// + séparateur + pied.
 pub fn height(view: &MenuView) -> f64 {
-    let rows = view.items.len() + 1 + view.footer.len();
-    PADDING + rows as f64 * ITEM_HEIGHT + SEPARATOR_HEIGHT
+    let rows = view.tabs.len() + view.items.len() + 1 + view.footer.len();
+    let seps = if view.tabs.is_empty() { 1.0 } else { 2.0 };
+    PADDING + rows as f64 * ITEM_HEIGHT + seps * SEPARATOR_HEIGHT
 }
 
 /// Rectangle logique `(x, y, w, h)` du menu dans une fenêtre de largeur
@@ -233,6 +254,21 @@ mod tests {
         for rule in ["width: 248px", "height: 32px", "height: 9px", "padding: 6px 0", "right: 8px"] {
             assert!(css.contains(rule), "chrome.css doit contenir « {rule} »");
         }
+    }
+
+    #[test]
+    fn tab_group_on_top() {
+        let base = view("https://a.b/", 1.0, None, GuardState::default());
+        assert!(base.tabs.is_empty());
+        let v = with_tab_entries(base.clone(), false);
+        let cmds: Vec<MenuCmd> = v.tabs.iter().map(|e| e.cmd).collect();
+        assert_eq!(cmds, [MenuCmd::NewPrivateTab, MenuCmd::ReopenClosed, MenuCmd::TabGrid]);
+        assert_eq!(v.tabs[0].label, "Nouvel onglet privé");
+        assert_eq!(v.tabs[1].label, "Rouvrir l'onglet fermé");
+        assert!(!v.tabs[1].enabled && with_tab_entries(base.clone(), true).tabs[1].enabled);
+        assert_eq!(height(&v), height(&base) + 3.0 * ITEM_HEIGHT + SEPARATOR_HEIGHT);
+        assert_eq!(serde_json::from_str::<MenuCmd>(r#""reopenClosed""#).ok(), Some(MenuCmd::ReopenClosed));
+        assert!(!MenuCmd::TabGrid.keeps_open());
     }
 
     #[test]

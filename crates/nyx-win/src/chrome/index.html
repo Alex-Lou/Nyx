@@ -5,12 +5,15 @@
 <title>Nyx</title>
 {{TOKENS}}
 <link rel="stylesheet" href="chrome.css">
+<link rel="stylesheet" href="onglets.css">
+<script src="onglets.js" defer></script>
 <script src="chrome.js" defer></script>
 </head>
 <body>
 <nav id="strip" aria-label="Onglets">
   <div id="tabs" role="tablist"></div>
   <button id="newtab" class="btn" title="Nouvel onglet (Ctrl+T)" aria-label="Nouvel onglet">+</button>
+  <button id="grid-btn" class="btn" title="Vue des onglets (Ctrl+Maj+A)" aria-label="Vue des onglets">&#x25A6;</button>
 </nav>
 <header id="bar">
   <button id="back" class="btn" title="Précédent (Alt+←)" aria-label="Précédent" disabled>&#x2190;</button>
@@ -18,6 +21,7 @@
   <button id="reload" class="btn" title="Recharger (F5)" aria-label="Recharger">&#x27F3;</button>
   <button id="home" class="btn" title="Accueil" aria-label="Accueil">&#x2302;</button>
   <form id="go" autocomplete="off">
+    <svg id="url-mask" class="mask" viewBox="0 0 24 24" aria-label="Onglet privé" role="img" hidden><path fill-rule="evenodd" d="M2.5 8.2C2.5 6.9 3.5 6 4.8 6h14.4c1.3 0 2.3.9 2.3 2.2v1.6c0 4-2.8 7.2-6 7.2-1.7 0-2.6-1.1-3.5-2.6-.9 1.5-1.8 2.6-3.5 2.6-3.2 0-6-3.2-6-7.2zM6.6 10.6c0 .9 1 1.5 2 1.5s2-.6 2-1.5-1-1.4-2-1.4-2 .5-2 1.4zm6.8 0c0 .9 1 1.5 2 1.5s2-.6 2-1.5-1-1.4-2-1.4-2 .5-2 1.4z"/></svg>
     <input id="url" type="text" spellcheck="false" maxlength="8000"
            placeholder="Rechercher" aria-label="Barre d'adresse">
   </form>
@@ -44,6 +48,31 @@
 </div>
 <div id="progress" aria-hidden="true"></div>
 <div id="toast" role="status" aria-live="polite"></div>
+
+<!-- Onglets (onglets.js) : suggestions, annonce « Onglet fermé », grille. -->
+<div id="suggest" role="listbox" aria-label="Suggestions" hidden></div>
+<div id="snack" role="status" aria-live="polite" hidden>
+  <span id="snack-text"></span>
+  <button id="snack-undo" type="button">Rouvrir</button>
+</div>
+<section id="grid" role="dialog" aria-modal="true" aria-labelledby="grid-title" hidden>
+  <div class="grid-top">
+    <h1 id="grid-title">Onglets</h1>
+    <small id="grid-count"></small>
+    <span class="spacer"></span>
+    <button id="grid-new-private" type="button" class="pill private">Nouvel onglet privé</button>
+    <button id="grid-new" type="button" class="pill primary">+ Nouvel onglet</button>
+    <button id="grid-close" type="button" class="btn" title="Fermer (Échap)" aria-label="Fermer la vue des onglets">&#x2715;</button>
+  </div>
+  <div class="grid-body">
+    <div id="grid-normal-head" class="grid-head"></div>
+    <div id="grid-normal" class="cards"></div>
+    <div id="grid-private-head" class="grid-head private" hidden></div>
+    <div id="grid-private" class="cards" hidden></div>
+    <div id="grid-recent-head" class="grid-head" hidden>Fermé récemment</div>
+    <div id="grid-recent" class="recent" hidden></div>
+  </div>
+</section>
 
 <!-- Coffre : bienvenue / déverrouillage / mot de passe principal / import de la capsule. -->
 <section id="lock" hidden>
