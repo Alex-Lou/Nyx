@@ -8,6 +8,8 @@
 
 /// Adresses, sauvegarde du coffre, envoi d'onglets.
 mod coffre;
+/// Contenu : mode lecture, raccourcis de l'accueil, sites assombris.
+pub(crate) mod contenu;
 mod guard;
 /// Onglets : session, privés, fermés récemment, suggestions, vue des onglets.
 mod onglets;
@@ -100,6 +102,8 @@ pub enum UserEvent {
     Coffre(coffre::CoffreEvent),
     /// Onglets : suggestions DuckDuckGo, vignettes (fils dédiés).
     Onglets(onglets::Event),
+    /// Contenu : mode lecture, raccourcis de l'accueil (cf. `app::contenu`).
+    Contenu(contenu::Event),
 }
 
 /// Question en attente sous la barre (une à la fois).
@@ -179,6 +183,8 @@ struct App {
     /// Onglets : réglages, fermés récents, vignettes, suggestions, fil
     /// d'écriture de la session (cf. `app::onglets`).
     onglets: onglets::State,
+    /// Mode lecture, raccourcis de l'accueil, sites assombris.
+    contenu: contenu::State,
 }
 
 /// Lance Nyx. Ne rend la main qu'en cas d'erreur d'initialisation.
@@ -238,6 +244,7 @@ pub fn run() -> Result<(), String> {
         coffre: coffre::State::default(),
         guard_allow,
         onglets: onglets::State::default(),
+        contenu: contenu::State::default(),
     };
     app.layout();
     app.start_vault();
@@ -541,6 +548,7 @@ impl App {
             UserEvent::Address { tab, source, msg } => self.on_address_message(tab, source, msg),
             UserEvent::Coffre(event) => self.on_coffre_event(event),
             UserEvent::Onglets(event) => self.on_onglets_event(event),
+            UserEvent::Contenu(event) => self.on_contenu(event),
         }
         true
     }
@@ -652,6 +660,7 @@ impl App {
             Shortcut::NewPrivateTab => self.new_private_tab(),
             Shortcut::ReopenClosed => self.reopen_closed(0),
             Shortcut::TabGrid => self.toggle_grid(),
+            Shortcut::Reader => self.open_reader(),
         }
     }
 

@@ -213,6 +213,7 @@ impl App {
         self.vault_key = key;
         self.start_sync();
         self.start_updates();
+        self.contenu_unlocked();
         self.set_overlay(None);
         // Session enregistrée (onglets en sommeil) ou page d'accueil.
         let home = nav::home_url(&self.settings.borrow());
@@ -431,6 +432,7 @@ impl App {
                 let _ = tab.view.evaluate_script(&js);
             }
         }
+        self.contenu_after_load(id);
     }
 
     pub(super) fn retitle(&self, id: TabId) {
@@ -472,7 +474,7 @@ impl App {
                     &self.devices,
                     &self.about_html(),
                     &self.coffre_section(),
-                    &self.onglets_section(),
+                    &format!("{}{}", self.onglets_section(), self.contenu_settings_html()),
                 ))
             }
             (Some(_), Page::Bookmarks) => Asset::page(nyx_core::pages::bookmarks::page_html(&self.bookmarks.borrow())),
@@ -487,7 +489,10 @@ impl App {
     pub(super) fn on_action(&mut self, tab: TabId, action: Action) {
         let Some(vault) = &self.vault else { return };
         match action {
-            Action::Apply(url) => store::apply_settings(&url, &self.settings, vault, adblock::guard()),
+            Action::Apply(url) => {
+                store::apply_settings(&url, &self.settings, vault, adblock::guard());
+                self.contenu_settings_changed();
+            }
             Action::MoveBookmark(url) => {
                 // Le coffre fait foi : relu avant de réécrire toute la liste
                 // (sinon des favoris reçus par synchronisation seraient
@@ -538,6 +543,7 @@ impl App {
             Action::BlockedTld(tld, on) => self.set_blocked_tld(Some((&tld, on))),
             Action::Coffre(op) => self.on_coffre_action(op),
             Action::Onglets(op) => self.on_tabs_op(op),
+            Action::Confort(op) => self.on_confort_action(op),
             Action::BlockedTldsReset => {
                 self.set_blocked_tld(None);
                 if let Some(t) = self.tabs.get(tab) {

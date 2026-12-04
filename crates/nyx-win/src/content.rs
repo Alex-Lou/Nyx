@@ -112,6 +112,18 @@ impl ContentView {
     pub fn answer_dialog(&self, accept: bool, text: Option<&str>) {
         self.shared.answer_dialog(accept, text);
     }
+
+    /// Sites assombris : script de début de document remis à jour pour la
+    /// page engagée (réglage ou exception changés).
+    pub fn refresh_dark(&self) {
+        let current = self.shared.current.borrow().clone();
+        webview2::set_dark_script(&self.view, &self.shared, &current);
+    }
+
+    /// Favicon de la page (PNG rendu par WebView2, `max` octets au plus).
+    pub fn favicon(&self, max: usize, done: impl FnOnce(Vec<u8>) + 'static) {
+        webview2::favicon_png(&self.view, max, done);
+    }
 }
 
 /// Construit la WebView de l'onglet `id` chargeant `url` (URL moteur).
@@ -188,6 +200,12 @@ pub fn build(
     let ipc_proxy = proxy.clone();
     let on_ipc = move |request: wry::http::Request<String>| {
         let source = request.uri().to_string();
+        // Raccourcis de la page Nouvel onglet : émetteur revalidé par l'app.
+        if let Some(msg) = crate::home::parse_message(request.body()) {
+            let event = crate::app::contenu::Event::Home { tab: id, source, msg };
+            let _ = ipc_proxy.send_event(UserEvent::Contenu(event));
+            return;
+        }
         // Adresses (pont `address_autofill.js`) : contexte revalidé par l'app.
         // Onglet privé : pont non injecté, message d'une page ignoré.
         if let Some(msg) = nyx_core::address_autofill::parse_message(request.body()) {

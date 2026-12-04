@@ -24,6 +24,8 @@
 //!   des suggestions est ouvert ;
 //! • onglets privés : profil InPrivate effectif relu après création ;
 //!   vignettes de la vue des onglets (`CapturePreview`, PNG en mémoire) ;
+//! • contenu : script « sites assombris » en début de document, favicon
+//!   des pages (raccourcis de l'accueil : `FaviconChanged`, `GetFavicon`) ;
 //! • boîte d'erreur fatale.
 //!
 //! SÛRETÉ : chaque appel COM porte sur une interface obtenue de wry (ou d'un
@@ -46,8 +48,8 @@ use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
     take_pwstr, AcceleratorKeyPressedEventHandler, AddScriptToExecuteOnDocumentCreatedCompletedHandler,
     CallDevToolsProtocolMethodCompletedHandler, CapturePreviewCompletedHandler, DevToolsProtocolEventReceivedEventHandler,
-    DownloadStartingEventHandler, FrameChildFrameCreatedEventHandler, FrameCreatedEventHandler,
-    FrameDestroyedEventHandler, FrameWebMessageReceivedEventHandler, HistoryChangedEventHandler,
+    DownloadStartingEventHandler, FaviconChangedEventHandler, FrameChildFrameCreatedEventHandler, FrameCreatedEventHandler,
+    FrameDestroyedEventHandler, FrameWebMessageReceivedEventHandler, GetFaviconCompletedHandler, HistoryChangedEventHandler,
     NavigationCompletedEventHandler, NavigationStartingEventHandler, NewWindowRequestedEventHandler, ScriptDialogOpeningEventHandler,
     SourceChangedEventHandler, WebMessageReceivedEventHandler, WebResourceRequestedEventHandler,
 };
@@ -94,6 +96,8 @@ pub struct TabShared {
     fp: RefCell<Option<Primed>>,
     /// Téléchargement retenu en attente de « Télécharger quand même ».
     download: RefCell<Option<DownloadReply>>,
+    /// Sites assombris : script de début de document de la page visée.
+    dark: RefCell<Option<Primed>>,
 }
 
 impl TabShared {
@@ -380,6 +384,12 @@ pub fn set_fp_script(view: &WebView, shared: &Rc<TabShared>) {
     replace_script(&view.webview(), shared, |s| &s.fp, Some(js));
 }
 
+/// Sites assombris (`darken::script_for`) : script de début de document
+/// pour `target`, remplaçant le précédent (retiré si sans objet).
+pub fn set_dark_script(view: &WebView, shared: &Rc<TabShared>, target: &str) {
+    replace_script(&view.webview(), shared, |s| &s.dark, crate::darken::script_for(target));
+}
+
 /// Remplace le script de début de document gardé dans `slot` (au plus un
 /// script, plus un en cours d'enregistrement).
 fn replace_script(
@@ -618,6 +628,7 @@ pub fn install_content_hooks(
                 if verdict == NavVerdict::Allow {
                     if let Some(core) = sender {
                         prime(&core, &nav_shared, &uri);
+                        replace_script(&core, &nav_shared, |s| &s.dark, crate::darken::script_for(&uri));
                     }
                     return Ok(());
                 }
@@ -767,8 +778,71 @@ pub fn install_content_hooks(
             keep!(core, remove_ScriptDialogOpening);
         }
     }
+    install_favicon_hook(view, tab, proxy.clone(), hooks);
     hooks.removers.push(install_shortcuts(view, proxy)?);
     Ok(())
+}
+
+/// Raccourcis de l'accueil : favicon de la page changée (`FaviconChanged`,
+/// runtime récent ; sinon rien, les raccourcis gardent leur lettre).
+fn install_favicon_hook(view: &WebView, tab: TabId, proxy: EventLoopProxy<UserEvent>, hooks: &mut Hooks) {
+    let Ok(core15) = view.webview().cast::<ICoreWebView2_15>() else { return };
+    let mut token = 0i64;
+    let handler = FaviconChangedEventHandler::create(Box::new(move |_, _| {
+        let event = crate::app::contenu::Event::FaviconChanged { tab };
+        let _ = proxy.send_event(UserEvent::Contenu(event));
+        Ok(())
+    }));
+    // SAFETY : WebView vivante (wry) ; gestionnaire sur le thread UI, retiré
+    // par `hooks` (fermeture de l'onglet) avant la destruction de la WebView.
+    if unsafe { core15.add_FaviconChanged(&handler, &mut token) }.is_ok() {
+        hooks.removers.push(Box::new(move || {
+            // SAFETY : interface gardée vivante par la fermeture ; jeton de l'ajout.
+            let _ = unsafe { core15.remove_FaviconChanged(token) };
+        }));
+    }
+}
+
+/// Favicon courante de l'onglet en PNG (au plus `max` octets), rendue à
+/// `done` sur le thread UI. Rien si le runtime est trop ancien, si la page
+/// n'a pas d'icône ou si elle est trop lourde. L'icône est celle que
+/// WebView2 a déjà chargée pour la page : aucune requête vers un tiers.
+pub fn favicon_png(view: &WebView, max: usize, done: impl FnOnce(Vec<u8>) + 'static) {
+    let Ok(core15) = view.webview().cast::<ICoreWebView2_15>() else { return };
+    let handler = GetFaviconCompletedHandler::create(Box::new(move |result, stream| {
+        if result.is_ok() {
+            if let Some(bytes) = stream.and_then(|s| read_stream_bounded(&s, max)) {
+                done(bytes);
+            }
+        }
+        Ok(())
+    }));
+    // SAFETY : WebView vivante (wry) ; le gestionnaire (une fois, thread UI)
+    // ne tient que `done`, libéré après l'appel.
+    let _ = unsafe { core15.GetFavicon(COREWEBVIEW2_FAVICON_IMAGE_FORMAT_PNG, &handler) };
+}
+
+/// Lit tout `stream`, `None` au-delà de `max` octets ou en cas d'erreur.
+fn read_stream_bounded(stream: &IStream, max: usize) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut buf = [0u8; 8192];
+    loop {
+        let mut read = 0u32;
+        // SAFETY : `buf` est un tampon valide de `buf.len()` octets, `read`
+        // reçoit le nombre d'octets écrits ; flux vivant pendant l'appel.
+        let hr = unsafe { stream.Read(buf.as_mut_ptr().cast(), buf.len() as u32, Some(&mut read)) };
+        if hr.is_err() {
+            return None;
+        }
+        let n = (read as usize).min(buf.len());
+        if n == 0 {
+            return Some(out);
+        }
+        out.extend_from_slice(&buf[..n]);
+        if out.len() > max {
+            return None;
+        }
+    }
 }
 
 /// Type adblock d'une requête. Un document qui n'est pas la navigation

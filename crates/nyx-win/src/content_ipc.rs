@@ -64,7 +64,7 @@ pub fn password_host(source_url: &str, tab_url: &str, claimed_host: &str) -> Opt
 /// `nyx_core::security::decide` avec `page_internal` = émetteur interne.
 /// Une page web ne peut donc jamais déclencher `move`, `apply`, etc.
 pub fn action(source_url: &str, action_url: &str, guard: &NyxGuard) -> Option<Action> {
-    if !nav::is_internal(source_url) {
+    if !nav::is_trusted(source_url) {
         return None;
     }
     nav::internal_action(action_url, source_url, guard)
@@ -126,7 +126,9 @@ mod tests {
             action(settings, "nyx://master/remove", &g),
             Some(Action::MasterPassword(nyx_core::security::MasterOp::Remove))
         );
-        for remote in ["https://evil.example/", "https://nyx.localhost.evil.com/", "", "about:blank"] {
+        // Page de lecture : servie par Nyx, mais contenu d'un site.
+        let reader = "https://nyx.localhost/lecture?a=0123456789abcdef0123456789abcdef";
+        for remote in ["https://evil.example/", "https://nyx.localhost.evil.com/", "", "about:blank", reader] {
             for a in [
                 "nyx://move?idx=0&to=A",
                 "nyx://history/clear",

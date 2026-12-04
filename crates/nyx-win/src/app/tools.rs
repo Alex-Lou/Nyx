@@ -20,7 +20,8 @@ impl App {
         let tab = self.tabs.active();
         let url = tab.map_or("", |t| t.url.as_str());
         let guard = tab.map(|t| t.view.guard_state()).unwrap_or_default();
-        let view = menu::view(url, tab.map_or(1.0, |t| webview2::zoom_factor(&t.view)), self.updater.menu_label(), guard);
+        let mut view = menu::view(url, tab.map_or(1.0, |t| webview2::zoom_factor(&t.view)), self.updater.menu_label(), guard);
+        view.items.extend(self.contenu_menu_entries(url));
         // Groupe « Onglets » en tête (privé, rouvrir, vue des onglets).
         Some(menu::with_tab_entries(view, !self.onglets.closed.is_empty()))
     }
@@ -72,6 +73,8 @@ impl App {
             MenuCmd::NewPrivateTab => return self.new_private_tab(),
             MenuCmd::ReopenClosed => return self.reopen_closed(0),
             MenuCmd::TabGrid => return self.toggle_grid(),
+            // Contenu (`app::contenu`).
+            MenuCmd::Reader | MenuCmd::AddHome | MenuCmd::DarkSite => return self.on_contenu_menu(item),
             _ => {}
         }
         let Some(tab) = self.tabs.active() else { return };
@@ -106,7 +109,10 @@ impl App {
             | MenuCmd::SendTab
             | MenuCmd::NewPrivateTab
             | MenuCmd::ReopenClosed
-            | MenuCmd::TabGrid => {}
+            | MenuCmd::TabGrid
+            | MenuCmd::Reader
+            | MenuCmd::AddHome
+            | MenuCmd::DarkSite => {}
         }
     }
 
@@ -143,6 +149,7 @@ impl App {
     pub(super) fn serve_viewer(&self, page: Dynamic, responder: Responder) {
         let empty = Log::default();
         let asset = match (&self.vault, page) {
+            (_, Dynamic::Reader(token)) => return self.serve_reader(&token, responder),
             (None, _) | (_, Dynamic::Page(_)) => Asset::not_found(),
             (Some(_), Dynamic::Source(tab)) => {
                 Asset::page_with_csp(source::page_html(self.snapshots.get(tab)), source::SOURCE_CSP)

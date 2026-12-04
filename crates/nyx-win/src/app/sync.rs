@@ -134,6 +134,8 @@ impl App {
             store::load_bookmarks(&self.bookmarks, vault);
         }
         self.reload_pages(&["nyx://settings", "nyx://bookmarks", "nyx://history"]);
+        // Raccourcis de l'accueil et réglages reçus : pages Nouvel onglet à jour.
+        self.contenu_settings_changed();
         self.last_state = None;
         self.push_state();
     }

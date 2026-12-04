@@ -36,6 +36,8 @@ pub fn history_html(entries: &[HistoryEntry]) -> String {
 /// Page réglages avec les valeurs courantes, les profils Chrome détectés,
 /// l'état du mot de passe principal (`has_master`), les appareils liés et
 /// la section « À propos » (`about`, déjà rendue par `update::section_html`).
+/// `sections` : sections hors formulaire, déjà rendues (Onglets, puis
+/// Raccourcis de l'accueil et exceptions d'assombrissement).
 pub fn settings_html(
     s: &AppSettings,
     profiles: &[ChromeProfile],
@@ -43,18 +45,13 @@ pub fn settings_html(
     devices: &DevicesUi,
     about: &str,
     coffre: &str,
-    onglets: &str,
+    sections: &str,
 ) -> String {
     let chk = |on: bool| if on { " checked" } else { "" };
     let engine = s.search_engine.id();
-    // Options du desktop sans interrupteur ici : renvoyées telles quelles,
-    // sinon `apply_from_url` (case absente = false) les effacerait.
-    let mut keep = String::new();
-    for (name, on) in [("dark", s.dark_websites), ("rejectcookies", s.reject_cookies)] {
-        if on {
-            keep.push_str(&format!("<input type=\"hidden\" name=\"{name}\" value=\"true\">"));
-        }
-    }
+    // Option du desktop sans interrupteur ici : renvoyée telle quelle,
+    // sinon `apply_from_url` (case absente = false) l'effacerait.
+    let keep = if s.reject_cookies { "<input type=\"hidden\" name=\"rejectcookies\" value=\"true\">" } else { "" };
     let chrome = if profiles.is_empty() {
         "<span class=\"none\">Aucun profil Chrome détecté</span>".to_string()
     } else {
@@ -80,12 +77,13 @@ pub fn settings_html(
         .replace("{{BLOCKAUTH}}", chk(s.block_third_party))
         .replace("{{SAVEPW}}", chk(s.save_passwords))
         .replace("{{PRIVATE}}", chk(s.private_mode))
-        .replace("{{KEEP}}", &keep)
+        .replace("{{KEEP}}", keep)
+        .replace("{{DARK}}", &crate::darken::settings_row(s.dark_websites))
         .replace("{{CHROME_PROFILES}}", &chrome)
         .replace("{{MASTER}}", &nyx_core::pages::master::section(has_master, "Windows"))
         .replace("{{DEVICES}}", &devices::section_html(devices))
         .replace("{{COFFRE}}", coffre)
-        .replace("{{ONGLETS}}", onglets)
+        .replace("{{SECTIONS}}", sections)
         .replace("{{ABOUT}}", about)
         .replace("{{COUNTRIES}}", &countries_html(&nyx_core::guard_api::countries_json()))
 }
@@ -142,13 +140,18 @@ mod tests {
             ..AppSettings::default()
         };
         let onglets = crate::session::settings_section(crate::session::Prefs::default());
-        let html = settings_html(&s, &[], false, &DevicesUi::default(), "<section id=\"about\"></section>", "", &onglets);
+        let sections = format!("{onglets}<p id=\"contenu\"></p>");
+        let html = settings_html(&s, &[], false, &DevicesUi::default(), "<section id=\"about\"></section>", "", &sections);
         assert!(!html.contains("{{"), "placeholders");
         assert!(html.contains("id=\"onglets\"") && html.contains("nyx://onglets/restore?on="), "section Onglets");
         assert!(html.contains("value=\"ddg\" checked"));
         assert!(html.contains("name=\"adblock\" value=\"true\" checked"));
         assert!(!html.contains("name=\"savepw\" value=\"true\" checked"));
-        assert!(html.contains("<input type=\"hidden\" name=\"dark\" value=\"true\">"));
+        // Assombrissement : vraie case du formulaire (plus un champ caché).
+        assert!(html.contains("<input type=\"checkbox\" name=\"dark\" value=\"true\" checked>"));
+        assert!(!html.contains("type=\"hidden\" name=\"dark\""));
+        let form_end = html.find("</form>").unwrap();
+        assert!(html.find("name=\"dark\"").unwrap() < form_end && html.find("id=\"contenu\"").unwrap() > form_end);
         assert!(!html.contains("\"><script>"));
         assert!(html.contains("Aucun profil Chrome"));
         assert!(html.contains("nyx://import/capsule"));

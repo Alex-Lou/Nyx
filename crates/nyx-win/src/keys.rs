@@ -17,6 +17,8 @@ pub enum Shortcut {
     ReopenClosed,
     /// Ctrl+Maj+A : vue des onglets (grille).
     TabGrid,
+    /// F9 : mode lecture (comme Edge / Firefox).
+    Reader,
 }
 
 // Codes de touches virtuelles Win32 (`VK_*`).
@@ -25,6 +27,7 @@ const VK_PRIOR: u32 = 0x21; // Page préc.
 const VK_NEXT: u32 = 0x22; // Page suiv.
 const VK_F6: u32 = 0x75;
 const VK_A: u32 = 0x41;
+const VK_F9: u32 = 0x78;
 const VK_L: u32 = 0x4C;
 const VK_N: u32 = 0x4E;
 const VK_T: u32 = 0x54;
@@ -42,6 +45,7 @@ pub fn shortcut(vk: u32, ctrl: bool, shift: bool) -> Option<Shortcut> {
         (VK_N, true, true) => Some(Shortcut::NewPrivateTab),
         (VK_T, true, true) => Some(Shortcut::ReopenClosed),
         (VK_A, true, true) => Some(Shortcut::TabGrid),
+        (VK_F9, false, false) => Some(Shortcut::Reader),
         _ => None,
     }
 }
@@ -63,6 +67,8 @@ mod tests {
         assert_eq!(shortcut(VK_N, true, true), Some(Shortcut::NewPrivateTab));
         assert_eq!(shortcut(VK_T, true, true), Some(Shortcut::ReopenClosed));
         assert_eq!(shortcut(VK_A, true, true), Some(Shortcut::TabGrid));
+        assert_eq!(shortcut(VK_F9, false, false), Some(Shortcut::Reader));
+        assert_eq!(shortcut(VK_F9, true, false), None);
     }
 
     #[test]
