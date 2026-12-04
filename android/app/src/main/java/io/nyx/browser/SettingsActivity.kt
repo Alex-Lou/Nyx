@@ -16,6 +16,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.SwitchCompat
+import com.google.android.material.button.MaterialButton
 
 /**
  * Réglages Android, persistés dans le coffre (clé `app_settings`, même
@@ -96,6 +97,13 @@ class SettingsActivity : AppCompatActivity() {
 
     private fun build() {
         val pad = NyxUi.dp(this, 16)
+
+        // Mise à jour disponible : carte tout en haut, visible sans défiler.
+        content.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            tag = UPDATE_TOP_TAG
+            visibility = View.GONE
+        })
 
         content.addView(NyxUi.section(this, getString(R.string.settings_search)))
         engines = RadioGroup(this).apply {
@@ -314,8 +322,71 @@ class SettingsActivity : AppCompatActivity() {
         renderAbout()
     }
 
+    /**
+     * Carte du haut : « Nyx vX est disponible » + « Mettre à jour » (ou la
+     * progression), seulement quand une mise à jour attend.
+     */
+    private fun renderUpdateTop() {
+        val box = content.findViewWithTag<LinearLayout>(UPDATE_TOP_TAG) ?: return
+        box.removeAllViews()
+        val s = UpdateChecker.state
+        val text = when (s) {
+            is UpdateChecker.State.Available -> getString(R.string.update_available, s.release.version)
+            is UpdateChecker.State.Failed -> getString(R.string.menu_update_retry, s.release.version)
+            is UpdateChecker.State.Downloading -> getString(R.string.update_downloading, s.release.version, s.percent)
+            is UpdateChecker.State.Installing -> getString(R.string.update_installing, s.release.version)
+            else -> null
+        }
+        if (text == null || !UpdateChecker.enabled()) {
+            box.visibility = View.GONE
+            return
+        }
+        val p = NyxTheme.of(this)
+        val pad = NyxUi.dp(this, 16)
+        box.visibility = View.VISIBLE
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = NyxTheme.rounded(this@SettingsActivity, p.raised, p.line, 18f)
+            setPadding(pad, NyxUi.dp(this@SettingsActivity, 12), NyxUi.dp(this@SettingsActivity, 10), NyxUi.dp(this@SettingsActivity, 12))
+        }
+        card.addView(
+            ImageView(this).apply {
+                setImageResource(R.drawable.ic_update_alert)
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            },
+            LinearLayout.LayoutParams(NyxUi.dp(this, 22), NyxUi.dp(this, 22)).apply { marginEnd = NyxUi.dp(this@SettingsActivity, 12) },
+        )
+        card.addView(
+            TextView(this).apply {
+                this.text = text
+                textSize = 15f
+                setTextColor(p.text)
+                NyxTheme.font(this, p)
+            },
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        if (s is UpdateChecker.State.Available || s is UpdateChecker.State.Failed) {
+            card.addView(MaterialButton(this).apply {
+                this.text = getString(R.string.update_install)
+                cornerRadius = NyxUi.dp(this@SettingsActivity, 18)
+                backgroundTintList = android.content.res.ColorStateList.valueOf(p.accent)
+                setTextColor(p.onAccent)
+                NyxTheme.font(this, p)
+                setOnClickListener { UpdateChecker.startUpdate(this@SettingsActivity) }
+            })
+        }
+        box.addView(
+            card,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                setMargins(pad, NyxUi.dp(this@SettingsActivity, 12), pad, NyxUi.dp(this@SettingsActivity, 4))
+            },
+        )
+    }
+
     /** Version, « Vérifier les mises à jour », « Vérifier maintenant », état. */
     private fun renderAbout() {
+        renderUpdateTop()
         val box = content.findViewWithTag<LinearLayout>(ABOUT_TAG) ?: return
         box.removeAllViews()
         val pad = NyxUi.dp(this, 16)
@@ -524,6 +595,7 @@ class SettingsActivity : AppCompatActivity() {
         const val DESKTOP_TAG = "desktop"
         const val APPS_TAG = "webapps"
         const val ABOUT_TAG = "about"
+        const val UPDATE_TOP_TAG = "update-top"
         val ENGINES = listOf("ddg" to "DuckDuckGo", "brave" to "Brave Search", "ecosia" to "Ecosia")
     }
 }
