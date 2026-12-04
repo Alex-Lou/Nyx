@@ -357,10 +357,18 @@ impl App {
 
     /// Question abandonnée : un dialogue JS reçoit sa réponse par défaut.
     fn drop_prompt(&self, p: Pending) {
-        if let PendingKind::Dialog { tab } = p.kind {
-            if let Some(t) = self.tabs.get(tab) {
-                t.view.answer_dialog(false, None);
+        match p.kind {
+            PendingKind::Dialog { tab } => {
+                if let Some(t) = self.tabs.get(tab) {
+                    t.view.answer_dialog(false, None);
+                }
             }
+            PendingKind::Download { tab } => {
+                if let Some(t) = self.tabs.get(tab) {
+                    t.view.answer_download(false);
+                }
+            }
+            _ => {}
         }
     }
 
@@ -393,6 +401,11 @@ impl App {
                 if let Some(t) = self.tabs.get(tab) {
                     let text: Option<String> = value.map(|v| v.chars().take(4096).collect());
                     t.view.answer_dialog(yes, text.as_deref());
+                }
+            }
+            PendingKind::Download { tab } => {
+                if let Some(t) = self.tabs.get(tab) {
+                    t.view.answer_download(yes);
                 }
             }
         }
@@ -517,6 +530,14 @@ impl App {
             Action::Devices(url) => self.on_devices_action(&url),
             Action::ClearConsole(target, filter) => self.clear_console(tab, target, filter),
             Action::Update(op) => self.on_update_op(op),
+            Action::GuardProceed { url, http } => self.guard_proceed(tab, &url, http),
+            Action::BlockedTld(tld, on) => self.set_blocked_tld(Some((&tld, on))),
+            Action::BlockedTldsReset => {
+                self.set_blocked_tld(None);
+                if let Some(t) = self.tabs.get(tab) {
+                    let _ = t.view.reload();
+                }
+            }
         }
         self.push_state();
     }

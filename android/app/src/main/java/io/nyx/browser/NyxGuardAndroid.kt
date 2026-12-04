@@ -23,6 +23,8 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.net.URL
+import java.util.Collections
+import java.util.WeakHashMap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
@@ -54,12 +56,16 @@ object NyxGuardAndroid {
     private const val KEY_UPDATED = "updated_at"
     private const val KEY_ERROR = "update_error"
     private const val KEY_CACHE = "cache_key"
+    private const val KEY_SECURITY_UPDATED = "security_updated_at"
+    private const val KEY_TLDS = "blocked_tlds"
 
     const val CHANNEL = "nyxguard"
     const val LEVEL_STANDARD = "standard"
     const val LEVEL_STRICT = "strict"
     const val INTERSTITIAL_PATH = "/nyxguard/blocked.html"
     const val PROCEED_PATH = "/nyxguard/proceed"
+    /** Lien « Modifier les pays bloqués » de la page d'alerte. */
+    const val COUNTRIES_PATH = "/nyxguard/countries"
 
     private const val KEY_MISSING_TRY = "missing_try_at"
     private const val DAY_MS = 24L * 3600 * 1000
@@ -71,8 +77,18 @@ object NyxGuardAndroid {
 
     private val BUNDLED = listOf("filterlists/easylist.txt.gz", "filterlists/easyprivacy.txt.gz")
 
-    /** Une liste téléchargée : miroirs essayés dans l'ordre. */
-    private class ListDef(val id: String, val urls: List<String>, val malware: Boolean = false, val strict: Boolean = false)
+    /** Nature d'une liste (cf. `guard_api::list_kind`). */
+    private const val KIND_ADS = 0
+    private const val KIND_MALWARE = 1
+    private const val KIND_PHISHING = 2
+
+    /**
+     * Une liste téléchargée : miroirs essayés dans l'ordre. Listes de
+     * sécurité (malveillance, hameçonnage) : rafraîchies chaque jour.
+     */
+    private class ListDef(val id: String, val urls: List<String>, val kind: Int = KIND_ADS, val strict: Boolean = false) {
+        val security: Boolean get() = kind != KIND_ADS
+    }
 
     private const val UBO = "https://ublockorigin.github.io/uAssets/filters/"
     private const val UBO_RAW = "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/"
@@ -80,7 +96,7 @@ object NyxGuardAndroid {
 
     private val LISTS = listOf(
         ListDef("ubo-filters", ubo("filters.txt")),
-        ListDef("ubo-badware", ubo("badware.txt"), malware = true),
+        ListDef("ubo-badware", ubo("badware.txt"), kind = KIND_MALWARE),
         ListDef("ubo-privacy", ubo("privacy.txt")),
         ListDef("ubo-quick-fixes", ubo("quick-fixes.txt")),
         ListDef("ubo-unbreak", ubo("unbreak.txt")),
@@ -95,7 +111,20 @@ object NyxGuardAndroid {
                 "https://malware-filter.gitlab.io/malware-filter/urlhaus-filter-online.txt",
                 "https://urlhaus-filter.pages.dev/urlhaus-filter-online.txt",
             ),
-            malware = true,
+            kind = KIND_MALWARE,
+        ),
+        // Hameçonnage : malware-filter « phishing-filter » (OpenPhish +
+        // IPThreat, deux mises à jour par jour), variante uBlock Origin.
+        ListDef(
+            "phishing-filter",
+            listOf(
+                "https://malware-filter.gitlab.io/malware-filter/phishing-filter.txt",
+                "https://malware-filter.gitlab.io/phishing-filter/phishing-filter.txt",
+                "https://curbengh.github.io/phishing-filter/phishing-filter.txt",
+                "https://malware-filter.pages.dev/phishing-filter.txt",
+                "https://phishing-filter.pages.dev/phishing-filter.txt",
+            ),
+            kind = KIND_PHISHING,
         ),
         // AdGuard, variante « syntaxe uBlock Origin » (moteur compatible) :
         // régies mobiles, et popups / popunders / pages de redirection.
@@ -150,9 +179,13 @@ object NyxGuardAndroid {
         total.set(prefs().getLong(KEY_TOTAL, 0))
         if (!NyxCore.loaded) return
         pushAllowlist()
+        pushBlockedTlds()
         worker.execute {
             loadEngine()
-            if (updateDue()) updateLists(force = false)
+            when {
+                updateDue() -> updateLists(force = false)
+                securityDue() -> updateLists(force = false, securityOnly = true)
+            }
         }
     }
 
@@ -198,11 +231,11 @@ object NyxGuardAndroid {
     /** Reconstruit depuis les listes intégrées + téléchargées (fil worker). */
     private fun rebuild(): Boolean {
         val bytes = mutableListOf<ByteArray>()
-        val malware = mutableListOf<Boolean>()
+        val kinds = mutableListOf<Int>()
         for (path in BUNDLED) {
             try {
                 bytes += app.assets.open(path).use { it.readBytes() }
-                malware += false
+                kinds += KIND_ADS
             } catch (e: IOException) {
                 Log.w(TAG, "Liste intégrée illisible : $path", e)
             }
@@ -212,13 +245,13 @@ object NyxGuardAndroid {
             if (!f.exists()) continue
             try {
                 bytes += f.readBytes()
-                malware += d.malware
+                kinds += d.kind
             } catch (e: IOException) {
                 Log.w(TAG, "Liste illisible : ${d.id}", e)
             }
         }
         val key = cacheKey()
-        val stats = NyxCore.guardBuild(bytes.toTypedArray(), malware.toBooleanArray(), cacheFile().path).orEmpty()
+        val stats = NyxCore.guardBuild(bytes.toTypedArray(), kinds.toIntArray(), cacheFile().path).orEmpty()
         bytes.clear()
         val ok = stats.contains("\"ok\":true")
         Log.i(TAG, "Moteur construit : $stats")
@@ -249,6 +282,25 @@ object NyxGuardAndroid {
         return due
     }
 
+    /**
+     * Listes de sécurité (malveillance, hameçonnage) : une fois par jour sur
+     * réseau non facturé à l'usage, sur tout réseau après 3 jours.
+     */
+    private fun securityDue(): Boolean {
+        val age = System.currentTimeMillis() - prefs().getLong(KEY_SECURITY_UPDATED, 0)
+        if (age in 0 until DAY_MS) return false
+        val cm = app.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
+        if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) return false
+        return age >= 3 * DAY_MS || caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+    }
+
+    /** Retour au premier plan : listes de sécurité vérifiées (au plus une fois par jour). */
+    fun refreshSecurityLists() {
+        if (!NyxCore.loaded || updating || !::app.isInitialized) return
+        worker.execute { if (!updating && securityDue()) updateLists(force = false, securityOnly = true) }
+    }
+
     /** « Mettre à jour les listes » (ou changement de niveau). */
     fun updateNow() {
         if (!NyxCore.loaded || updating) return
@@ -274,12 +326,13 @@ object NyxGuardAndroid {
         }
     }
 
-    private fun updateLists(force: Boolean) {
+    private fun updateLists(force: Boolean, securityOnly: Boolean = false) {
         updating = true
         notifyListeners()
         var changed = false
         val errors = mutableListOf<String>()
-        for (d in activeLists()) {
+        val wanted = activeLists().filter { !securityOnly || it.security }
+        for (d in wanted) {
             val text = try {
                 download(d)
             } catch (e: IOException) {
@@ -294,12 +347,14 @@ object NyxGuardAndroid {
             tmp.writeBytes(bytes)
             if (tmp.renameTo(f)) changed = true
         }
-        val allFailed = errors.size == activeLists().size
+        val allFailed = errors.size == wanted.size
         if (changed || force) {
             if (!rebuild()) errors += "moteur"
         }
         val editor = prefs().edit()
-        if (!allFailed) editor.putLong(KEY_UPDATED, System.currentTimeMillis())
+        val now = System.currentTimeMillis()
+        if (!allFailed && !securityOnly) editor.putLong(KEY_UPDATED, now)
+        if (wanted.any { it.security && it.id !in errors }) editor.putLong(KEY_SECURITY_UPDATED, now)
         editor.putString(KEY_ERROR, if (errors.isEmpty()) "" else errors.joinToString(", "))
         editor.apply()
         updating = false
@@ -431,12 +486,66 @@ object NyxGuardAndroid {
         if (wasAllowed) set.removeAll { h -> host == h || host.endsWith(".$h") || h.endsWith(".$host") } else set += host
         prefs().edit().putStringSet(KEY_ALLOW, set).apply()
         pushAllowlist()
+        refreshFp()
         return host
     }
 
     fun clearAllowlist() {
         prefs().edit().remove(KEY_ALLOW).apply()
         pushAllowlist()
+        refreshFp()
+    }
+
+    // ── Pays bloqués (domaines nationaux) ──────────────────────────────────
+
+    /** Préférence locale (jamais synchronisée) ; absente = présélection. */
+    private fun pushBlockedTlds() {
+        val text = prefs().getString(KEY_TLDS, null) ?: NyxCore.guardDefaultBlockedTlds().orEmpty()
+        NyxCore.guardSetBlockedTlds(text)
+    }
+
+    /** Régions → pays → domaines cochés (JSON de `guard_api::countries_json`). */
+    fun countries(): String = if (NyxCore.loaded) NyxCore.guardCountries().orEmpty() else "[]"
+
+    /** Coche / décoche un domaine national (ASCII, ex. `ru`, `xn--p1ai`). */
+    fun setBlockedTld(tld: String, on: Boolean) {
+        if (!NyxCore.loaded) return
+        val text = NyxCore.guardSetBlockedTld(tld, on) ?: return
+        prefs().edit().putString(KEY_TLDS, text).apply()
+    }
+
+    /** Retour à la présélection. */
+    fun resetBlockedTlds() {
+        prefs().edit().remove(KEY_TLDS).apply()
+        if (NyxCore.loaded) pushBlockedTlds()
+    }
+
+    // ── Anti-empreinte (`assets/nyxguard/fp.js`) ───────────────────────────
+
+    /** Onglets dont la WebView porte le script (réinjecté quand la liste d'autorisation change). */
+    private val fpTabs: MutableSet<BrowserTab> = Collections.newSetFromMap(WeakHashMap<BrowserTab, Boolean>())
+
+    /** Tous les cadres, avant les scripts de la page ; coupé sur les sites autorisés. Thread UI. */
+    private fun attachFp(webView: WebView, tab: BrowserTab) {
+        tab.fpHandler?.remove()
+        tab.fpHandler = null
+        val js = NyxCore.guardFpScript().orEmpty()
+        if (js.isEmpty()) return
+        try {
+            tab.fpHandler = WebViewCompat.addDocumentStartJavaScript(webView, js, setOf("*"))
+            fpTabs += tab
+        } catch (e: IllegalArgumentException) {
+            Log.w(TAG, "Anti-empreinte indisponible", e)
+        }
+    }
+
+    /** Liste « Autoriser ce site » changée : script réinjecté dans chaque onglet vivant. */
+    private fun refreshFp() {
+        if (!docStart) return
+        for (tab in fpTabs.toList()) {
+            val webView = tab.webViewOrNull ?: continue
+            attachFp(webView, tab)
+        }
     }
 
     // ── Pages : script de début de document + pont de messages ─────────────
@@ -449,6 +558,7 @@ object NyxGuardAndroid {
     fun attach(webView: WebView, tab: BrowserTab) {
         if (!NyxCore.loaded) return
         watchServiceWorkers()
+        if (docStart) attachFp(webView, tab)
         if (!messages || !docStart) return
         val js = contentJs ?: return
         val listener = WebViewCompat.WebMessageListener { _, message, sourceOrigin, isMainFrame, proxy ->
@@ -618,8 +728,12 @@ object NyxGuardAndroid {
 
     // ── Page « redirection bloquée » ───────────────────────────────────────
 
-    fun interstitialUrl(target: String, kind: String): String =
-        "https://${NewTabPage.HOST}$INTERSTITIAL_PATH?k=${Uri.encode(kind)}&u=${Uri.encode(target)}"
+    /** Page d'alerte pleine page pour [target] (`k`, `u`, détails `i` calculés en Rust). */
+    fun interstitialUrl(target: String, kind: String): String {
+        val query = if (NyxCore.loaded) NyxCore.guardInterstitialQuery(target, kind).orEmpty() else ""
+        return "https://${NewTabPage.HOST}$INTERSTITIAL_PATH?" +
+            query.ifEmpty { "k=${Uri.encode(kind)}&u=${Uri.encode(target)}" }
+    }
 
     fun isInterstitial(url: String?): Boolean =
         url != null && url.startsWith("https://${NewTabPage.HOST}$INTERSTITIAL_PATH")

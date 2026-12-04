@@ -30,7 +30,8 @@ object NyxCore {
     // NyxGuard (crate nyx-ffi, guard_api) — cf. [NyxGuardAndroid].
     /** `null` = laisser passer, `""` = bloquer, `data:…` = réponse neutre. */
     @JvmStatic external fun blockResponse(url: String, sourceUrl: String, resourceType: String, topUrl: String): String?
-    @JvmStatic external fun guardBuild(lists: Array<ByteArray>, malware: BooleanArray, cachePath: String): String?
+    /** `kinds[i]` : 0 pubs, 1 malveillance, 2 hameçonnage. */
+    @JvmStatic external fun guardBuild(lists: Array<ByteArray>, kinds: IntArray, cachePath: String): String?
     @JvmStatic external fun guardLoadCache(path: String): Boolean
     @JvmStatic external fun guardSetAllowlist(hosts: String)
     @JvmStatic external fun guardSiteHost(url: String): String?
@@ -52,6 +53,31 @@ object NyxCore {
     @JvmStatic external fun guardCosmetic(frameUrl: String, topUrl: String): String?
     @JvmStatic external fun guardScriptlets(url: String): String?
     @JvmStatic external fun guardGenericCss(frameUrl: String, topUrl: String, message: String): String?
+
+    // Pack « sûreté & défense » (crate nyx-ffi, jni_exports/secu.rs).
+    /** `"tld"` (pays bloqué), `"darkweb"` ou `""` : interdit sans recours. */
+    @JvmStatic external fun guardHardBlock(url: String): String?
+    /** Détails d'une alerte (JSON : host, ascii, unicode, marks, why, country…). */
+    @JvmStatic external fun guardAlertJson(url: String, kind: String): String?
+    /** Message d'une alerte par-dessus la page (français). */
+    @JvmStatic external fun guardAlertText(url: String, kind: String): String?
+    /** Paramètres de la page d'alerte pleine page (`k`, `u`, `i`). */
+    @JvmStatic external fun guardInterstitialQuery(url: String, kind: String): String?
+    /** `https://…` à tenter d'abord, ou `""`. */
+    @JvmStatic external fun guardHttpsUpgrade(url: String): String?
+    /** « Continuer en HTTP » pour cet hôte (session) ; rend `""`. */
+    @JvmStatic external fun guardHttpsAllow(url: String): String?
+    /** `"block"`, alerte JSON (exécutable / script) ou `""`. */
+    @JvmStatic external fun guardDownloadAlert(name: String, mime: String, url: String, page: String, typed: String): String?
+    /** Script anti-empreinte (graine de session, sites autorisés). */
+    @JvmStatic external fun guardFpScript(): String?
+    /** Pays bloqués : un domaine par ligne ; rend `""`. */
+    @JvmStatic external fun guardSetBlockedTlds(text: String): String?
+    @JvmStatic external fun guardDefaultBlockedTlds(): String?
+    /** Coche / décoche un domaine ; rend la liste à enregistrer. */
+    @JvmStatic external fun guardSetBlockedTld(tld: String, on: Boolean): String?
+    /** Régions → pays → domaines cochés (JSON). */
+    @JvmStatic external fun guardCountries(): String?
 
     @JvmStatic external fun resolveInput(text: String): String?
     @JvmStatic external fun isNavigable(url: String): Boolean

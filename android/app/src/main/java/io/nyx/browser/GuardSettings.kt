@@ -1,6 +1,7 @@
 package io.nyx.browser
 
 import android.app.Activity
+import android.content.Intent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
@@ -89,6 +90,16 @@ class GuardSettings(private val activity: Activity, private val pageBlocked: Int
         // Compteurs.
         box.addView(note(activity.getString(R.string.guard_count_page, pageBlocked), R.color.nyx_text))
         box.addView(note(activity.getString(R.string.guard_count_total, NumberFormat.getIntegerInstance().format(NyxGuardAndroid.total()))))
+
+        // Pays bloqués (domaines nationaux) : écran dédié.
+        box.addView(NyxUi.row(activity).apply {
+            addView(
+                NyxUi.twoLines(activity, activity.getString(R.string.countries_entry), activity.getString(R.string.countries_entry_desc)),
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+            )
+            isClickable = true
+            setOnClickListener { activity.startActivity(Intent(activity, BlockedCountriesActivity::class.java)) }
+        })
 
         // Sites autorisés (« ⋮ → Autoriser ce site »).
         val allowed = NyxGuardAndroid.allowedCount()

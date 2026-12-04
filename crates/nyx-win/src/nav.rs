@@ -67,6 +67,15 @@ pub enum Action {
     /// Mises à jour (`nyx://update/check|install|auto?on=0|1`, section
     /// « À propos » des Paramètres). Même règle : émetteur interne.
     Update(crate::update::UpdateOp),
+    /// « Continuer quand même » / « Continuer en HTTP » de la page d'alerte
+    /// NyxGuard (`nyx://nyxguard/proceed?k=…&u=…`), depuis elle seulement.
+    GuardProceed { url: String, http: bool },
+    /// Réglages › Pays bloqués : case d'un domaine national
+    /// (`nyx://guard/tld?t=ru&on=1`). Émetteur interne.
+    BlockedTld(String, bool),
+    /// Réglages › Pays bloqués : retour à la présélection
+    /// (`nyx://guard/tld-reset`). Émetteur interne.
+    BlockedTldsReset,
 }
 
 /// Visualiseurs en lecture seule propres à la coquille Windows.
@@ -76,6 +85,15 @@ const CONSOLE_CLEAR_PATH: &str = "console/clear";
 const UPDATE_PREFIX: &str = "update/";
 /// Réglages › Importer › mots de passe (CSV de Chrome ou Brave).
 const IMPORT_PASSWORDS_PATH: &str = "import/passwords";
+/// Page d'alerte NyxGuard et ses deux liens.
+const BLOCKED_PATH: &str = "nyxguard/blocked";
+const PROCEED_PATH: &str = "nyxguard/proceed";
+const COUNTRIES_PATH: &str = "nyxguard/countries";
+/// Réglages › Pays bloqués.
+const TLD_PATH: &str = "guard/tld";
+const TLD_RESET_PATH: &str = "guard/tld-reset";
+/// Section « Pays bloqués » des Paramètres.
+pub const COUNTRIES_URL: &str = "https://nyx.localhost/settings#pays";
 
 /// Valeur du paramètre `key` d'une query (`a=1&b=2`), sans décodage : les
 /// paramètres attendus ici sont numériques ou des identifiants ASCII.
@@ -115,6 +133,28 @@ fn local_decide(target: &str, current: &str) -> Option<Nav> {
             }
             let filter = Filter::parse(query_param(query, "level").unwrap_or(""));
             Some(tab_param(query).map_or(Nav::Deny, |tab| Nav::Action(Action::ClearConsole(tab, filter))))
+        }
+        BLOCKED_PATH => Some(Nav::Allow),
+        // Liens de la page d'alerte : depuis elle seulement.
+        PROCEED_PATH | COUNTRIES_PATH if !crate::guard::is_blocked_page(current) => {
+            nyx_core::sec_log::emit(nyx_core::sec_log::Level::Block, "nyx://nyxguard/* hors page d'alerte");
+            Some(Nav::Deny)
+        }
+        COUNTRIES_PATH => Some(Nav::Redirect(COUNTRIES_URL)),
+        PROCEED_PATH => {
+            let target = url::form_decode(query_param(query, "u").unwrap_or(""));
+            let http = query_param(query, "k") == Some("http");
+            let web = matches!(url::scheme_of(&target).as_deref(), Some("http" | "https"));
+            Some(if web { Nav::Action(Action::GuardProceed { url: target, http }) } else { Nav::Deny })
+        }
+        TLD_PATH | TLD_RESET_PATH if !is_internal(current) => {
+            nyx_core::sec_log::emit(nyx_core::sec_log::Level::Block, "nyx://guard/tld from remote page");
+            Some(Nav::Deny)
+        }
+        TLD_RESET_PATH => Some(Nav::Action(Action::BlockedTldsReset)),
+        TLD_PATH => {
+            let tld = url::form_decode(query_param(query, "t").unwrap_or(""));
+            Some(Nav::Action(Action::BlockedTld(tld, query_param(query, "on") == Some("1"))))
         }
         IMPORT_PASSWORDS_PATH => {
             if !is_internal(current) {
@@ -477,6 +517,33 @@ mod tests {
         assert_eq!(query_param("tab=1&level=errors", "level"), Some("errors"));
         assert_eq!(query_param("xtab=1", "tab"), None);
         assert_eq!(tab_param("tab=-1"), None);
+    }
+
+    #[test]
+    fn guard_alert_links() {
+        let page = "https://nyx.localhost/nyxguard/blocked?k=lookalike&u=x";
+        let settings = SETTINGS_URL;
+        let remote = "https://evil.example/";
+        assert_eq!(decide(page, remote, &g()), Nav::Allow, "page d'alerte servie");
+        let go = "https://nyx.localhost/nyxguard/proceed?k=lookalike&u=https%3A%2F%2Fpaypa1.com%2Fa%3Fb%3D1";
+        assert_eq!(
+            decide_main(go, page, page, &g()),
+            Nav::Action(Action::GuardProceed { url: "https://paypa1.com/a?b=1".into(), http: false })
+        );
+        let http = "https://nyx.localhost/nyxguard/proceed?k=http&u=http%3A%2F%2Fold.example%2F";
+        assert_eq!(decide_main(http, page, page, &g()), Nav::Action(Action::GuardProceed { url: "http://old.example/".into(), http: true }));
+        // Hors de la page d'alerte, ou vers autre chose que le web : refusé.
+        assert_eq!(decide(go, remote, &g()), Nav::Deny);
+        assert_eq!(decide(go, settings, &g()), Nav::Deny);
+        assert_eq!(decide("https://nyx.localhost/nyxguard/proceed?u=javascript%3Aalert(1)", page, &g()), Nav::Deny);
+        assert_eq!(decide("https://nyx.localhost/nyxguard/countries", page, &g()), Nav::Redirect(COUNTRIES_URL));
+        assert_eq!(decide("https://nyx.localhost/nyxguard/countries", remote, &g()), Nav::Deny);
+        // Pays bloqués : réglage depuis une page interne seulement.
+        assert_eq!(internal_action("nyx://guard/tld?t=xn--p1ai&on=1", settings, &g()), Some(Action::BlockedTld("xn--p1ai".into(), true)));
+        assert_eq!(internal_action("nyx://guard/tld?t=ru&on=0", settings, &g()), Some(Action::BlockedTld("ru".into(), false)));
+        assert_eq!(internal_action("nyx://guard/tld-reset", settings, &g()), Some(Action::BlockedTldsReset));
+        assert_eq!(internal_action("nyx://guard/tld?t=ru&on=0", remote, &g()), None);
+        assert_eq!(decide("https://nyx.localhost/guard/tld?t=ru&on=0", remote, &g()), Nav::Deny);
     }
 
     #[test]

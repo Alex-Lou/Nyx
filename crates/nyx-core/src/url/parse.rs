@@ -115,6 +115,39 @@ pub fn is_loopback_host(host: &str) -> bool {
         || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 
+/// Adresse IP locale ou privée (jamais « publique ») : bouclage, réseaux
+/// privés (10/8, 172.16/12, 192.168/16), lien local, CGNAT / Tailscale
+/// (100.64/10), non spécifiée ; IPv6 : bouclage, ULA `fc00::/7`, lien local
+/// `fe80::/10`, non spécifiée.
+pub fn is_local_ip(ip: &IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            let o = v4.octets();
+            v4.is_loopback() || v4.is_private() || v4.is_link_local() || v4.is_unspecified()
+                || (o[0] == 100 && (64..128).contains(&o[1]))
+        }
+        IpAddr::V6(v6) => {
+            let s = v6.segments()[0];
+            v6.is_loopback() || v6.is_unspecified() || (s & 0xfe00) == 0xfc00 || (s & 0xffc0) == 0xfe80
+                || v6.to_ipv4_mapped().is_some_and(|v4| is_local_ip(&IpAddr::V4(v4)))
+        }
+    }
+}
+
+/// Hôte du réseau local (jamais de HTTPS imposé, jamais d'alerte « IP
+/// publique ») : IP locale / privée, `localhost`, nom sans point (`nas`,
+/// `routeur`), suffixes réservés au réseau local (`.local`, `.lan`,
+/// `.home`, `.home.arpa`, `.internal`, `.localdomain`, `.intranet`, `.box`).
+/// Attend un host normalisé (sortie de [`host_of`]).
+pub fn is_local_host(host: &str) -> bool {
+    let h = host.trim_end_matches('.');
+    if let Ok(ip) = h.trim_start_matches('[').trim_end_matches(']').parse::<IpAddr>() {
+        return is_local_ip(&ip);
+    }
+    const LOCAL: &[&str] = &["local", "lan", "home", "home.arpa", "internal", "localdomain", "intranet", "box"];
+    is_loopback_host(h) || !h.contains('.') || LOCAL.iter().any(|s| host_matches(h, s) && h != *s)
+}
+
 /// `true` si l'URL pointe sur un host de bouclage exact.
 pub fn is_loopback_url(url: &str) -> bool {
     host_of(url).is_some_and(|h| is_loopback_host(&h))
@@ -168,6 +201,25 @@ pub fn filename_of(url: &str) -> Option<String> {
         }
     }
     Some(String::from_utf8_lossy(&out).into_owned())
+}
+
+#[cfg(test)]
+mod local_tests {
+    use super::*;
+
+    #[test]
+    fn local_hosts() {
+        for h in [
+            "localhost", "app.localhost", "127.0.0.1", "10.1.2.3", "172.20.0.1", "192.168.1.20", "169.254.0.9",
+            "100.100.1.1", "0.0.0.0", "::1", "[::1]", "fd12::1", "fe80::1", "nas", "nas.local", "router.lan",
+            "box.home", "printer.home.arpa", "svc.internal", "pc.localdomain",
+        ] {
+            assert!(is_local_host(h), "{h}");
+        }
+        for h in ["example.com", "8.8.8.8", "100.128.0.1", "172.32.0.1", "2a00:1450::1", "lan.example.com", "mylocal.com"] {
+            assert!(!is_local_host(h), "{h}");
+        }
+    }
 }
 
 #[cfg(test)]

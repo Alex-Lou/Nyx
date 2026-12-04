@@ -33,7 +33,13 @@ fn main() {
             if !name.ends_with(".txt") {
                 continue;
             }
-            let kind = if name.starts_with("badware") || name.starts_with("urlhaus") { ListKind::Malware } else { ListKind::Ads };
+            let kind = if name.starts_with("badware") || name.starts_with("urlhaus") {
+                ListKind::Malware
+            } else if name.starts_with("phishing") {
+                ListKind::Phishing
+            } else {
+                ListKind::Ads
+            };
             texts.push((std::fs::read_to_string(e.path()).unwrap_or_default(), kind));
         }
     }

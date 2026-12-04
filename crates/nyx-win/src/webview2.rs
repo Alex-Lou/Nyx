@@ -10,6 +10,11 @@
 //!   (`ScriptDialogOpening`), amorçage des scriptlets ;
 //! • prévention du pistage `Strict` (API Profile) ;
 //! • `DownloadStarting` SANS masquer l'UI native (SmartScreen, MOTW) ;
+//!   exécutables et scripts retenus (report) jusqu'à « Télécharger quand
+//!   même » ; pays bloqués refusés ;
+//! • HTTPS d'abord : `NavigationCompleted` en échec sur la tentative
+//!   https → page « pas de connexion chiffrée » ;
+//! • anti-empreinte (`assets/nyxguard/fp.js`) en début de document ;
 //! • `HistoryChanged` / `SourceChanged`, précédent/suivant/arrêt, titre ;
 //! • raccourcis clavier (`AcceleratorKeyPressed`) ;
 //! • console en lecture seule (événements du protocole DevTools : seuls
@@ -40,7 +45,7 @@ use webview2_com::{
     CallDevToolsProtocolMethodCompletedHandler, DevToolsProtocolEventReceivedEventHandler,
     DownloadStartingEventHandler, FrameChildFrameCreatedEventHandler, FrameCreatedEventHandler,
     FrameDestroyedEventHandler, FrameWebMessageReceivedEventHandler, HistoryChangedEventHandler,
-    NavigationStartingEventHandler, NewWindowRequestedEventHandler, ScriptDialogOpeningEventHandler,
+    NavigationCompletedEventHandler, NavigationStartingEventHandler, NewWindowRequestedEventHandler, ScriptDialogOpeningEventHandler,
     SourceChangedEventHandler, WebMessageReceivedEventHandler, WebResourceRequestedEventHandler,
 };
 use windows::core::{w, IUnknown, Interface, BOOL, HSTRING, PWSTR};
@@ -81,9 +86,21 @@ pub struct TabShared {
     dialog: RefCell<Option<DialogReply>>,
     /// Scriptlets amorcés pour la prochaine page (un seul script à la fois).
     primed: RefCell<Option<Primed>>,
+    /// Anti-empreinte enregistré (réinjecté quand les sites autorisés changent).
+    fp: RefCell<Option<Primed>>,
+    /// Téléchargement retenu en attente de « Télécharger quand même ».
+    download: RefCell<Option<DownloadReply>>,
 }
 
 impl TabShared {
+    /// Répond au téléchargement retenu : `false` = annulé.
+    pub fn answer_download(&self, accept: bool) {
+        let reply = self.download.borrow_mut().take();
+        if let Some(reply) = reply {
+            reply.answer(accept);
+        }
+    }
+
     /// Répond au dialogue JS en attente (`accept`, saisie d'un `prompt()`).
     pub fn answer_dialog(&self, accept: bool, text: Option<&str>) {
         let reply = self.dialog.borrow_mut().take();
@@ -139,6 +156,44 @@ impl Drop for DialogReply {
             // SAFETY : report vivant (possédé), terminé une seule fois.
             let _ = unsafe { d.Complete() };
         }
+    }
+}
+
+/// Téléchargement retenu (report WebView2) ; sans réponse, il est annulé.
+pub struct DownloadReply {
+    args: ICoreWebView2DownloadStartingEventArgs,
+    deferral: Option<ICoreWebView2Deferral>,
+}
+
+impl std::fmt::Debug for DownloadReply {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("DownloadReply")
+    }
+}
+
+impl DownloadReply {
+    fn answer(mut self, accept: bool) {
+        self.finish(accept);
+    }
+
+    fn finish(&mut self, accept: bool) {
+        if let Some(d) = self.deferral.take() {
+            // SAFETY : `args` et `deferral` viennent de l'événement
+            // DownloadStarting de cet onglet, gardés vivants par ce struct ;
+            // thread UI ; report terminé une seule fois.
+            unsafe {
+                if !accept {
+                    let _ = self.args.SetCancel(true);
+                }
+                let _ = d.Complete();
+            }
+        }
+    }
+}
+
+impl Drop for DownloadReply {
+    fn drop(&mut self) {
+        self.finish(false);
     }
 }
 
@@ -311,11 +366,28 @@ fn wire_frame(frame: ICoreWebView2Frame, ctx: &Rc<FrameCtx>) -> windows::core::R
 /// un en cours d'enregistrement). Rien si le site est autorisé, le
 /// bouclier coupé, ou aucun scriptlet ne vise cet hôte.
 fn prime(core: &ICoreWebView2, shared: &Rc<TabShared>, target: &str) {
-    let js = guard::prime_script(target);
-    if shared.primed.borrow().as_ref().map(|p| &p.js) == js.as_ref() {
+    replace_script(core, shared, |s| &s.primed, guard::prime_script(target));
+}
+
+/// Anti-empreinte (`guard_api::fp_script`, sites autorisés à jour) en début
+/// de document, tous les cadres ; remplace le précédent.
+pub fn set_fp_script(view: &WebView, shared: &Rc<TabShared>) {
+    let js = nyx_core::guard_api::fp_script();
+    replace_script(&view.webview(), shared, |s| &s.fp, Some(js));
+}
+
+/// Remplace le script de début de document gardé dans `slot` (au plus un
+/// script, plus un en cours d'enregistrement).
+fn replace_script(
+    core: &ICoreWebView2,
+    shared: &Rc<TabShared>,
+    slot: fn(&TabShared) -> &RefCell<Option<Primed>>,
+    js: Option<String>,
+) {
+    if slot(shared).borrow().as_ref().map(|p| &p.js) == js.as_ref() {
         return;
     }
-    let old = shared.primed.replace(js.clone().map(|js| Primed { js, id: None }));
+    let old = slot(shared).replace(js.clone().map(|js| Primed { js, id: None }));
     // SAFETY : `core` est la WebView vivante de l'onglet (émetteur de
     // l'événement en cours) ; identifiants rendus par WebView2.
     unsafe {
@@ -329,7 +401,7 @@ fn prime(core: &ICoreWebView2, shared: &Rc<TabShared>, target: &str) {
                 return Ok(());
             }
             let current = {
-                let mut primed = state.primed.borrow_mut();
+                let mut primed = slot(&state).borrow_mut();
                 match primed.as_mut() {
                     Some(p) if p.js == mine && p.id.is_none() => {
                         p.id = Some(id.clone());
@@ -379,6 +451,7 @@ pub fn install_content_hooks(
     let core = view.webview();
     let env = view.environment();
     set_strict_tracking_prevention(&core);
+    set_fp_script(view, &shared);
     let mut token = 0i64;
     // Inscrit le retrait d'un gestionnaire posé sur `$obj` (appelé dans le
     // bloc `unsafe` ci-dessous : interface gardée vivante par la fermeture,
@@ -438,6 +511,7 @@ pub fn install_content_hooks(
         // ── Téléchargements : nom assaini, UI native conservée ───────────
         let core4 = core.cast::<ICoreWebView2_4>()?;
         let dl_proxy = proxy.clone();
+        let dl_shared = shared.clone();
         core4.add_DownloadStarting(
             &DownloadStartingEventHandler::create(Box::new(move |_, args| {
                 let Some(args) = args else { return Ok(()) };
@@ -452,6 +526,24 @@ pub fn install_content_hooks(
                     Plan::Save { name, path } => {
                         if let Some(path) = path {
                             args.SetResultFilePath(&HSTRING::from(path.as_os_str()))?;
+                        }
+                        // NyxGuard : pays bloqué → refusé en silence ;
+                        // exécutable / script → retenu jusqu'à la réponse.
+                        let page = dl_shared.current.borrow().clone();
+                        let typed = dl_shared.guard.borrow().typed.clone();
+                        let alert = nyx_core::guard_api::download_alert(&name, &mime, &uri, &page, &typed);
+                        if alert == "block" {
+                            args.SetCancel(true)?;
+                            dl_shared.guard.borrow_mut().count();
+                            return Ok(());
+                        }
+                        if !alert.is_empty() {
+                            let reply = DownloadReply { args: args.clone(), deferral: Some(args.GetDeferral()?) };
+                            // Une alerte précédente sans réponse : annulée.
+                            let previous = dl_shared.download.replace(Some(reply));
+                            drop(previous);
+                            let _ = dl_proxy.send_event(UserEvent::DownloadAsk { tab, alert });
+                            return Ok(());
                         }
                         UserEvent::Download { name, blocked: false }
                     }
@@ -519,26 +611,54 @@ pub fn install_content_hooks(
                 let from = nav_shared.current.borrow().clone();
                 let nav = MainNav { url: &uri, from: &from, gesture: user.as_bool(), id, kind };
                 let verdict = nav_shared.guard.borrow_mut().navigation(nav, Instant::now());
-                match verdict {
-                    NavVerdict::Allow => {
-                        if let Some(core) = sender {
-                            prime(&core, &nav_shared, &uri);
-                        }
+                if verdict == NavVerdict::Allow {
+                    if let Some(core) = sender {
+                        prime(&core, &nav_shared, &uri);
                     }
-                    NavVerdict::Blocked | NavVerdict::Malware => {
-                        args.SetCancel(true)?;
-                        // wry l'avait notée comme document principal en cours.
-                        *nav_shared.pending_main.borrow_mut() = from;
-                        if verdict == NavVerdict::Malware {
-                            let _ = nav_proxy.send_event(UserEvent::Malware { tab, url: uri });
-                        }
-                    }
+                    return Ok(());
+                }
+                args.SetCancel(true)?;
+                // wry l'avait notée comme document principal en cours.
+                *nav_shared.pending_main.borrow_mut() = from;
+                let event = match verdict {
+                    NavVerdict::Alert(kind) => Some(UserEvent::Malware { tab, url: uri, kind }),
+                    NavVerdict::Forbidden(kind) => Some(UserEvent::Forbidden { tab, url: uri, kind }),
+                    NavVerdict::Replace(url) => Some(UserEvent::Replace { tab, url }),
+                    NavVerdict::Allow | NavVerdict::Blocked => None,
+                };
+                if let Some(event) = event {
+                    let _ = nav_proxy.send_event(event);
                 }
                 Ok(())
             })),
             &mut token,
         )?;
         keep!(core, remove_NavigationStarting);
+
+        // ── HTTPS d'abord : échec de la tentative https ──────────────────
+        let done_shared = shared.clone();
+        let done_proxy = proxy.clone();
+        core.add_NavigationCompleted(
+            &NavigationCompletedEventHandler::create(Box::new(move |_, args| {
+                let Some(args) = args else { return Ok(()) };
+                let (mut ok, mut id) = (BOOL::default(), 0u64);
+                args.IsSuccess(&mut ok)?;
+                args.NavigationId(&mut id)?;
+                if ok.as_bool() {
+                    done_shared.guard.borrow_mut().nav_done(id);
+                    return Ok(());
+                }
+                let mut status = COREWEBVIEW2_WEB_ERROR_STATUS::default();
+                args.WebErrorStatus(&mut status)?;
+                let page = done_shared.guard.borrow_mut().https_failed(id, status.0);
+                if let Some(url) = page {
+                    let _ = done_proxy.send_event(UserEvent::Replace { tab, url });
+                }
+                Ok(())
+            })),
+            &mut token,
+        )?;
+        keep!(core, remove_NavigationCompleted);
 
         // ── NyxGuard : nouvelles fenêtres ────────────────────────────────
         // wry refuse toujours la fenêtre native ; la décision (onglet ou

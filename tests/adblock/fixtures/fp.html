@@ -1,0 +1,74 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Banc anti-empreinte</title>
+<body>
+<!--
+  Banc anti-empreinte (tests/adblock/run.mjs) : relectures d'un canevas
+  façon empreinte (FingerprintJS), d'un captcha dessiné, d'une lecture
+  WebGL 1 × 1 (sélection d'objet), matériel déclaré. Résultat dans
+  window.__fp (empreintes FNV des relectures, octets lus).
+-->
+<canvas id="fpc" width="240" height="60"></canvas>
+<canvas id="captcha" width="300" height="100"></canvas>
+<img id="shot" alt="">
+<script>
+(function () {
+  function fnv(s) {
+    var h = 0x811c9dc5;
+    for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193); }
+    return (h >>> 0).toString(16);
+  }
+  function bytes(a) { var s = ''; for (var i = 0; i < a.length; i++) s += String.fromCharCode(a[i]); return s; }
+
+  // Canevas d'empreinte : dégradé opaque, texte, formes.
+  var c = document.getElementById('fpc');
+  var x = c.getContext('2d');
+  var g = x.createLinearGradient(0, 0, 240, 60);
+  g.addColorStop(0, '#f60'); g.addColorStop(1, '#069');
+  x.fillStyle = g; x.fillRect(0, 0, 240, 60);
+  x.textBaseline = 'top'; x.font = '16px Arial';
+  x.fillStyle = 'rgba(102, 204, 0, 0.7)'; x.fillText('Cwm fjordbank glyphs vext quiz 😃', 4, 18);
+  x.beginPath(); x.arc(200, 30, 20, 0, Math.PI * 2); x.fillStyle = '#c0c'; x.fill();
+  var url1 = c.toDataURL();
+  var url2 = c.toDataURL();
+  var data = x.getImageData(0, 0, 240, 60).data;
+
+  // Captcha dessiné : texte tordu + bruit, relu en image.
+  var k = document.getElementById('captcha');
+  var kx = k.getContext('2d');
+  kx.fillStyle = '#fff'; kx.fillRect(0, 0, 300, 100);
+  kx.font = 'bold 42px serif'; kx.fillStyle = '#222';
+  'X7KP2'.split('').forEach(function (ch, i) {
+    kx.save(); kx.translate(30 + i * 52, 60); kx.rotate((i % 2 ? 1 : -1) * 0.25); kx.fillText(ch, 0, 0); kx.restore();
+  });
+  for (var i = 0; i < 12; i++) { kx.beginPath(); kx.moveTo(i * 25, 0); kx.lineTo(300 - i * 20, 100); kx.strokeStyle = '#999'; kx.stroke(); }
+  var dark = 0, kd = kx.getImageData(0, 0, 300, 100).data;
+  for (var j = 0; j < kd.length; j += 4) if (kd[j] < 128) dark++;
+
+  // WebGL : couleur unie, lecture 1 × 1 (sélection) et 64 × 64.
+  var gl = document.createElement('canvas').getContext('webgl', { preserveDrawingBuffer: true });
+  var pick = '', big = '';
+  if (gl) {
+    gl.canvas.width = 64; gl.canvas.height = 64; gl.viewport(0, 0, 64, 64);
+    gl.clearColor(0.2, 0.4, 0.6, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+    var p1 = new Uint8Array(4); gl.readPixels(10, 10, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, p1); pick = Array.from(p1).join(',');
+    var p2 = new Uint8Array(64 * 64 * 4); gl.readPixels(0, 0, 64, 64, gl.RGBA, gl.UNSIGNED_BYTE, p2); big = fnv(bytes(p2));
+  }
+
+  var img = document.getElementById('shot');
+  window.__fp = null;
+  img.onload = function () {
+    window.__fp = {
+      url: fnv(url1), same: url1 === url2, data: fnv(bytes(data)), raw: Array.from(data.slice(0, 240 * 60 * 4)).join(','),
+      captchaDark: dark, captchaImg: img.naturalWidth + 'x' + img.naturalHeight,
+      pick: pick, gl: big,
+      cores: navigator.hardwareConcurrency, mem: navigator.deviceMemory === undefined ? null : navigator.deviceMemory,
+      native: String(HTMLCanvasElement.prototype.toDataURL).indexOf('[native code]') >= 0,
+      fonts: typeof window.queryLocalFonts,
+    };
+  };
+  img.onerror = function () { window.__fp = { error: 'image' }; };
+  img.src = k.toDataURL();
+})();
+</script>
+</body>

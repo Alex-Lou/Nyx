@@ -4,12 +4,23 @@
 <title>NyxGuard</title>
 {{TOKENS}}
 <!--
-  Page NyxGuard « redirection bloquée » — servie par l'app sur son origine
-  interne (https://appassets.androidplatform.net/nyxguard/blocked.html),
-  jamais par le site. Paramètres : k = ads | malware, u = adresse visée.
-  L'adresse n'est insérée qu'en texte (textContent), jamais en HTML.
-  « Continuer quand même » passe par /nyxguard/proceed, que l'app
-  n'accepte que depuis cette page et après un geste de l'utilisateur.
+  Page d'alerte NyxGuard pleine page — servie par l'app sur son origine
+  interne (Android : https://appassets.androidplatform.net/nyxguard/blocked.html ;
+  Windows : https://nyx.localhost/nyxguard/blocked), jamais par le site.
+  Montrée quand l'adresse vient de l'utilisateur (tapée, favori, lien
+  ouvert depuis une autre appli) ; quand c'est la page qui navigue, une
+  fenêtre s'affiche par-dessus la page à la place.
+
+  Paramètres (nyx_core::guard_api::interstitial_query) :
+    k = ads | malware | phishing | lookalike | http | ip | tld | darkweb
+    u = adresse visée
+    i = détails JSON (alert_json : host, ascii, unicode, marks, why,
+        country, flag, tld…)
+  Tout est inséré en texte (textContent), jamais en HTML.
+  « Continuer quand même » / « Continuer en HTTP » passe par
+  /nyxguard/proceed, que l'app n'accepte que depuis cette page et après un
+  geste ; aucun recours pour tld / darkweb (seulement « Modifier les pays
+  bloqués » pour tld, /nyxguard/countries).
 -->
 <style>
   :root { color-scheme: dark; }
@@ -20,15 +31,20 @@
     font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; padding: 24px;
   }
   .card {
-    width: 100%; max-width: 440px; background: var(--nyx-surface, #0f0f22);
+    width: 100%; max-width: 460px; background: var(--nyx-surface, #0f0f22);
     border: 1px solid var(--nyx-border, #1e1e40); border-radius: 18px; padding: 28px 24px;
   }
   .shield { width: 52px; height: 52px; margin-bottom: 14px; color: var(--nyx-aurora, #4af2c8); }
-  .malware .shield { color: var(--nyx-twilight, #ff7eb3); }
+  .danger .shield { color: var(--nyx-twilight, #ff7eb3); }
   h1 { font-size: 19px; line-height: 1.35; margin: 0 0 10px; font-weight: 600; }
   .host { color: var(--nyx-aurora, #4af2c8); word-break: break-all; }
-  .malware .host { color: var(--nyx-twilight, #ff7eb3); }
-  p { color: var(--nyx-dim, #7078a8); font-size: 14px; line-height: 1.5; margin: 0 0 22px; }
+  .danger .host { color: var(--nyx-twilight, #ff7eb3); }
+  p { color: var(--nyx-dim, #7078a8); font-size: 14px; line-height: 1.5; margin: 0 0 18px; }
+  .real { margin: 0 0 18px; padding: 12px 14px; border-radius: 12px; background: var(--nyx-raised, #14142c);
+          border: 1px solid var(--nyx-border, #1e1e40); font-size: 13px; color: var(--nyx-dim, #7078a8); }
+  .real b { display: block; font-family: ui-monospace, monospace; font-size: 15px; font-weight: 600;
+            color: var(--nyx-text, #dde4ff); word-break: break-all; margin-top: 4px; }
+  .real mark { background: var(--nyx-twilight, #ff7eb3); color: var(--nyx-void, #06060f); border-radius: 3px; padding: 0 2px; }
   .url { font-family: ui-monospace, monospace; font-size: 12px; color: var(--nyx-ghost, #3d4466); word-break: break-all; margin-bottom: 22px; }
   .actions { display: flex; flex-direction: column; gap: 10px; }
   button {
@@ -36,6 +52,8 @@
   }
   #back { background: var(--nyx-aurora, #4af2c8); color: var(--nyx-on-accent, #06060f); font-weight: 600; }
   #go { background: transparent; color: var(--nyx-dim, #7078a8); border: 1px solid var(--nyx-border, #1e1e40); }
+  #settings { color: var(--nyx-aurora, #4af2c8); font-size: 14px; text-align: center; margin-top: 4px; }
+  [hidden] { display: none !important; }
 </style>
 </head>
 <body>
@@ -43,38 +61,92 @@
   <svg class="shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
     <path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6l7-3z"/><path d="M9 12l2 2 4-4"/>
   </svg>
-  <h1 id="title">NyxGuard a bloqué une redirection vers <span class="host" id="host"></span></h1>
+  <h1 id="title"><span id="lead">NyxGuard a bloqué une redirection vers </span><span class="host" id="host"></span></h1>
   <p id="why">Ce site a tenté de vous envoyer, sans que vous l'ayez demandé, vers une adresse connue pour ses publicités ou ses fenêtres surgissantes.</p>
+  <div class="real" id="real" hidden><span id="shown-label">Ce que vous voyez :</span><b id="shown"></b>
+    <span>Adresse réelle :</span><b id="ascii"></b></div>
   <div class="url" id="url"></div>
   <div class="actions">
-    <button id="back" type="button">Revenir</button>
+    <button id="back" type="button">Retour</button>
     <button id="go" type="button">Continuer quand même</button>
+    <a id="settings" href="/nyxguard/countries" hidden>Modifier les pays bloqués</a>
   </div>
 </main>
 <script>
   (function () {
     var q = new URLSearchParams(location.search);
     var target = q.get('u') || '';
-    var kind = q.get('k') === 'malware' ? 'malware' : 'ads';
+    var kinds = ['ads', 'malware', 'phishing', 'lookalike', 'http', 'ip', 'tld', 'darkweb'];
+    var kind = kinds.indexOf(q.get('k')) >= 0 ? q.get('k') : 'ads';
+    var info = {};
+    try { info = JSON.parse(q.get('i') || '{}') || {}; } catch (e) { info = {}; }
     var host = '';
     try { host = new URL(target).hostname; } catch (e) { target = ''; }
     if (!/^https?:\/\//i.test(target)) target = '';
-    document.getElementById('host').textContent = host || 'un site inconnu';
-    document.getElementById('url').textContent = target;
-    if (kind === 'malware') {
-      document.getElementById('card').className = 'card malware';
-      document.getElementById('title').firstChild.textContent = 'NyxGuard a bloqué un site dangereux : ';
-      document.getElementById('why').textContent =
-        'Cette adresse figure dans les listes de sites malveillants (hameçonnage, logiciels piégés, arnaques). Y aller peut mettre vos données en danger.';
+    var $ = function (id) { return document.getElementById(id); };
+    var text = function (id, t) { $(id).textContent = t; };
+    text('host', host || 'un site inconnu');
+    text('url', target);
+
+    var copy = {
+      malware: ['NyxGuard a bloqué un site dangereux : ',
+        'Cette adresse figure dans les listes de sites malveillants (logiciels piégés, arnaques). Y aller peut mettre vos données en danger.'],
+      phishing: ['Faux site bloqué : ',
+        'Cette adresse figure dans les listes d\'hameçonnage : elle imite une banque, une administration ou un service connu pour voler identifiants et coordonnées bancaires.'],
+      lookalike: ['Site sosie : ', ''],
+      http: ['Ce site ne propose pas de connexion chiffrée : ',
+        'Nyx a d\'abord essayé la version sécurisée (https), sans succès. En HTTP, ce que vous lisez ou tapez sur ce site peut être vu ou modifié en route. Évitez d\'y saisir un mot de passe ou des coordonnées bancaires.'],
+      ip: ['Adresse IP sans nom de site : ',
+        'Cette adresse ne donne aucun nom de site : impossible de savoir qui est derrière. Les arnaques et logiciels piégés utilisent souvent ce genre de lien.'],
+      tld: ['Site bloqué : ', ''],
+      darkweb: ['Site bloqué : ',
+        'Les réseaux anonymes (Tor, I2P…), leurs passerelles et les racines de domaines non officielles sont toujours bloqués par Nyx.']
+    };
+    var danger = kind !== 'ads' && kind !== 'http';
+    if (danger) $('card').className = 'card danger';
+    if (copy[kind]) {
+      text('lead', copy[kind][0]);
+      if (copy[kind][1]) text('why', copy[kind][1]);
     }
-    document.getElementById('back').onclick = function () {
-      if (history.length > 1) history.back(); else location.replace('/newtab.html');
+    if (kind === 'lookalike') {
+      // Ce que l'œil voit, caractères trompeurs surlignés, puis l'adresse réelle.
+      var shown = String(info.unicode || host);
+      var marks = Array.isArray(info.marks) ? info.marks : [];
+      var box = $('shown');
+      Array.from(shown).forEach(function (c, i) {
+        if (marks.indexOf(i) >= 0) {
+          var m = document.createElement('mark');
+          m.textContent = c;
+          box.appendChild(m);
+        } else {
+          box.appendChild(document.createTextNode(c));
+        }
+      });
+      text('ascii', String(info.ascii || host));
+      $('real').hidden = false;
+      text('host', String(info.ascii || host));
+      text('why', 'Attention : ' + String(info.why || 'ce nom imite celui d\'un site connu') +
+        '. Vérifiez l\'adresse avant de saisir un identifiant ou un paiement.');
+    }
+    if (kind === 'tld') {
+      text('lead', 'Site bloqué : ');
+      text('host', 'domaine ' + String(info.tld || '') + (info.country ? ' (' + info.country + ')' : ''));
+      text('why', (info.flag ? info.flag + ' ' : '') + 'Ce domaine national est bloqué dans vos réglages (Pays bloqués).');
+      $('settings').hidden = false;
+    }
+    if (kind === 'darkweb') text('host', String(info.tld || host));
+    if (kind === 'http') $('go').textContent = 'Continuer en HTTP';
+
+    $('back').onclick = function () {
+      if (history.length > 1) history.back();
+      else location.replace(location.hostname === 'nyx.localhost' ? '/newtab' : '/newtab.html');
     };
-    var go = document.getElementById('go');
-    if (!target) go.remove();
-    go.onclick = function () {
-      location.href = '/nyxguard/proceed?u=' + encodeURIComponent(target);
+    var go = $('go');
+    if (!target || kind === 'tld' || kind === 'darkweb') go.remove();
+    else go.onclick = function () {
+      location.href = '/nyxguard/proceed?k=' + encodeURIComponent(kind) + '&u=' + encodeURIComponent(target);
     };
+    $('back').focus();
   })();
 </script>
 </body></html>

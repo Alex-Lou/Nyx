@@ -5,7 +5,7 @@
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
-use jni::objects::{JBooleanArray, JClass, JObjectArray, JString};
+use jni::objects::{JClass, JIntArray, JObjectArray, JString};
 use jni::sys::{jboolean, jint, jstring, JNI_FALSE, JNI_TRUE};
 use jni::JNIEnv;
 
@@ -16,33 +16,34 @@ fn guarded<T>(fallback: T, f: impl FnOnce() -> T) -> T {
     catch_unwind(AssertUnwindSafe(f)).unwrap_or(fallback)
 }
 
-fn read_bools(env: &mut JNIEnv, array: &JBooleanArray) -> Vec<bool> {
+fn read_ints(env: &mut JNIEnv, array: &JIntArray) -> Vec<i32> {
     if array.is_null() {
         return Vec::new();
     }
     let len = env.get_array_length(array).unwrap_or(0).clamp(0, 256);
-    let mut buf = vec![JNI_FALSE; len as usize];
-    if env.get_boolean_array_region(array, 0, &mut buf).is_err() {
+    let mut buf = vec![0; len as usize];
+    if env.get_int_array_region(array, 0, &mut buf).is_err() {
         return Vec::new();
     }
-    buf.into_iter().map(|b| b == JNI_TRUE).collect()
+    buf
 }
 
-/// `NyxCore.guardBuild(lists: Array<ByteArray>, malware: BooleanArray, cachePath: String): String`
-/// — bloquant (construction du moteur), JSON de statistiques.
+/// `NyxCore.guardBuild(lists: Array<ByteArray>, kinds: IntArray, cachePath: String): String`
+/// — bloquant (construction du moteur), JSON de statistiques. `kinds[i]` :
+/// 0 pubs, 1 malveillance, 2 hameçonnage.
 #[no_mangle]
 pub extern "system" fn Java_io_nyx_browser_NyxCore_guardBuild<'l>(
     mut env: JNIEnv<'l>,
     _c: JClass<'l>,
     lists: JObjectArray<'l>,
-    malware: JBooleanArray<'l>,
+    kinds: JIntArray<'l>,
     cache_path: JString<'l>,
 ) -> jstring {
     let json = guarded(r#"{"ok":false,"error":"panique"}"#.to_string(), || {
         let lists = read_byte_arrays(&mut env, &lists);
-        let malware = read_bools(&mut env, &malware);
+        let kinds: Vec<_> = read_ints(&mut env, &kinds).into_iter().map(guard_api::list_kind).collect();
         let path = read_string(&mut env, &cache_path);
-        guard_api::build(&lists, &malware, &path)
+        guard_api::build_kinds(&lists, &kinds, &path)
     });
     new_string(&mut env, &json)
 }

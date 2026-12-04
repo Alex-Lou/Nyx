@@ -25,14 +25,24 @@ use std::time::Instant;
 use serde_json::json;
 
 use crate::adfilter::{gunzip_list, infer_resource_type_full, AdFilter, Decision, ListKind, ListSource, Verdict};
+use crate::https_first::{self, Exceptions};
 use crate::nyxguard::NyxGuard;
-use crate::url;
+use crate::tld_block::{self, Blocked, Hard};
+use crate::{domain_risk, download_policy, url};
 
 static GUARD: OnceLock<NyxGuard> = OnceLock::new();
 static ENGINE: RwLock<Option<Arc<AdFilter>>> = RwLock::new(None);
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 static ALLOW: RwLock<Option<HashSet<String>>> = RwLock::new(None);
 static COSMETIC: Mutex<Option<Lru>> = Mutex::new(None);
+/// Domaines nationaux bloqués (`None` : présélection).
+static BLOCKED: RwLock<Option<Blocked>> = RwLock::new(None);
+/// « Continuer en HTTP » (session).
+static HTTP_OK: Mutex<Option<Exceptions>> = Mutex::new(None);
+/// Graine anti-empreinte de la session (jamais écrite).
+static FP_SEED: OnceLock<String> = OnceLock::new();
+/// Script anti-empreinte (gabarit).
+const FP_JS: &str = include_str!("../../../assets/nyxguard/fp.js");
 
 /// Hôtes des pages internes (Nouvel onglet, page de blocage, Windows).
 const INTERNAL_HOSTS: &[&str] = &["appassets.androidplatform.net", "nyx.localhost"];
@@ -91,6 +101,24 @@ fn list_text(bytes: &[u8]) -> String {
 /// Renvoie un JSON de statistiques `{ok, ms, lines, cacheBytes}`. Coûteux :
 /// à appeler hors du thread UI.
 pub fn build(lists: &[Vec<u8>], malware: &[bool], cache_path: &str) -> String {
+    let kinds: Vec<ListKind> =
+        (0..lists.len()).map(|i| if malware.get(i).copied().unwrap_or(false) { ListKind::Malware } else { ListKind::Ads }).collect();
+    build_kinds(lists, &kinds, cache_path)
+}
+
+/// Nature d'une liste transmise par Android (`0` pubs, `1` malveillance,
+/// `2` hameçonnage ; inconnu = pubs).
+pub fn list_kind(code: i32) -> ListKind {
+    match code {
+        1 => ListKind::Malware,
+        2 => ListKind::Phishing,
+        _ => ListKind::Ads,
+    }
+}
+
+/// Comme [`build`], chaque liste avec sa nature (pubs, malveillance,
+/// hameçonnage).
+pub fn build_kinds(lists: &[Vec<u8>], kinds: &[ListKind], cache_path: &str) -> String {
     let t = Instant::now();
     let texts: Vec<String> = lists.iter().map(|b| list_text(b)).collect();
     let lines: usize = texts.iter().map(|t| t.lines().count()).sum();
@@ -102,7 +130,7 @@ pub fn build(lists: &[Vec<u8>], malware: &[bool], cache_path: &str) -> String {
         .enumerate()
         .map(|(i, text)| ListSource {
             text,
-            kind: if malware.get(i).copied().unwrap_or(false) { ListKind::Malware } else { ListKind::Ads },
+            kind: kinds.get(i).copied().unwrap_or(ListKind::Ads),
         })
         .collect();
     let filter = AdFilter::from_sources(&sources);
@@ -187,6 +215,10 @@ pub fn block_response(url_: &str, source_url: &str, resource_type: &str, top_url
     if resource_type == "document" || !matches!(url::scheme_of(url_).as_deref(), Some("http" | "https")) {
         return None;
     }
+    // Pays bloqués, dark web : toujours, même sur un site autorisé.
+    if hard(url_).is_some() {
+        return Some(String::new());
+    }
     if !top_url.is_empty() && (allowlisted(top_url) || internal(top_url)) {
         return None;
     }
@@ -205,10 +237,13 @@ pub fn block_response(url_: &str, source_url: &str, resource_type: &str, top_url
 
 /// Nouvelle fenêtre vers `url_` ouverte par `opener` : `true` = refuser.
 pub fn check_popup(url_: &str, opener: &str) -> bool {
-    if !active(opener) {
+    if !matches!(url::scheme_of(url_).as_deref(), Some("http" | "https")) {
         return false;
     }
-    if !matches!(url::scheme_of(url_).as_deref(), Some("http" | "https")) {
+    if hard(url_).is_some() {
+        return true;
+    }
+    if !active(opener) {
         return false;
     }
     guard().should_block(url_) || engine().is_some_and(|f| f.check_popup(url_, opener))
@@ -232,20 +267,45 @@ pub fn popup_allowed(url_: &str, opener: &str, anchor: &str) -> bool {
     url::same_site(url_, opener) || (!anchor.is_empty() && url::same_site(anchor, url_))
 }
 
-/// Navigation principale décidée par la page : `""`, `"ads"` ou `"malware"`.
+/// Navigation principale décidée par la page : `""`, `"ads"`, `"malware"`
+/// ou `"phishing"`.
+///
+/// Ordre : pays bloqués / dark web (`"tld"`, `"darkweb"`, sans recours),
+/// malveillance / hameçonnage (même site autorisé, bouclier coupé), sosie
+/// d'un site connu (`"lookalike"`) et adresse IP publique brute (`"ip"`)
+/// vers un autre site, puis régies. Un site autorisé n'a ni sosie ni IP.
 pub fn check_navigation(url_: &str, from: &str, gesture: bool) -> &'static str {
     if !matches!(url::scheme_of(url_).as_deref(), Some("http" | "https")) || internal(url_) {
         return "";
     }
-    let Some(f) = engine() else { return "" };
-    // La malveillance est bloquée même sur un site autorisé ou bouclier coupé.
-    if f.check_typed(url_) == Verdict::Malware {
-        return Verdict::Malware.as_str();
+    if let Some(h) = hard(url_) {
+        return h.kind();
     }
+    let f = engine();
+    // Malveillance et hameçonnage : bloqués même sur un site autorisé ou
+    // bouclier coupé.
+    let danger = f.as_ref().map_or(Verdict::Allow, |f| f.check_typed(url_));
+    if danger.is_dangerous() {
+        return danger.as_str();
+    }
+    if !allowlisted(url_) && (from.is_empty() || !url::same_site(url_, from)) {
+        if let Some(kind) = identity(url_) {
+            return kind;
+        }
+    }
+    let Some(f) = f else { return "" };
     if !active(from) || allowlisted(url_) {
         return "";
     }
     f.check_navigation(url_, from, gesture).as_str()
+}
+
+/// Sosie d'un site connu, ou adresse IP publique brute.
+fn identity(url_: &str) -> Option<&'static str> {
+    if domain_risk::lookalike_url(url_).is_some() {
+        return Some("lookalike");
+    }
+    tld_block::public_ip(url_).map(|_| "ip")
 }
 
 /// « Tab-under » : sur un même geste, la page ouvre une fenêtre vers ce
@@ -306,6 +366,9 @@ pub fn websocket_blocked(url_: &str, frame_url: &str, top_url: &str) -> bool {
     if !matches!(url::scheme_of(url_).as_deref(), Some("ws" | "wss")) {
         return false;
     }
+    if hard(url_).is_some() {
+        return true;
+    }
     let top = if top_url.is_empty() { frame_url } else { top_url };
     if top.is_empty() || !active(top) || internal(frame_url) {
         return false;
@@ -325,12 +388,209 @@ pub fn worker_response(url_: &str, referer: &str, accept: &str, dest: &str) -> O
     block_response(url_, source, resource_type, source)
 }
 
-/// Adresse tapée / favori : `"malware"` ou `""`.
+/// Adresse tapée / favori : `"malware"`, `"phishing"` ou `""`.
+/// Mêmes familles que [`check_navigation`] : `"tld"`, `"darkweb"`,
+/// `"malware"`, `"phishing"`, `"lookalike"`, `"ip"` ou `""`.
 pub fn check_typed(url_: &str) -> &'static str {
-    if !matches!(url::scheme_of(url_).as_deref(), Some("http" | "https")) {
+    if !matches!(url::scheme_of(url_).as_deref(), Some("http" | "https")) || internal(url_) {
         return "";
     }
-    engine().map_or("", |f| f.check_typed(url_).as_str())
+    if let Some(h) = hard(url_) {
+        return h.kind();
+    }
+    let danger = engine().map_or(Verdict::Allow, |f| f.check_typed(url_));
+    if danger.is_dangerous() {
+        return danger.as_str();
+    }
+    if allowlisted(url_) {
+        return "";
+    }
+    identity(url_).unwrap_or("")
+}
+
+/// Verdict qui admet « Continuer quand même » (tout sauf pays bloqué et
+/// dark web).
+pub fn bypassable(kind: &str) -> bool {
+    !matches!(kind, "tld" | "darkweb" | "")
+}
+
+// ── Pays bloqués, dark web ─────────────────────────────────────────────
+
+/// Domaine interdit (pays bloqué, dark web) pour une URL, quel qu'en soit
+/// le scheme (`https`, `wss`…).
+fn hard(url_: &str) -> Option<Hard> {
+    let host = url::host_of(url_)?;
+    let g = BLOCKED.read().ok()?;
+    match g.as_ref() {
+        Some(b) => tld_block::hard(&host, b),
+        None => {
+            static DEFAULTS: OnceLock<Blocked> = OnceLock::new();
+            tld_block::hard(&host, DEFAULTS.get_or_init(Blocked::defaults))
+        }
+    }
+}
+
+/// `"tld"`, `"darkweb"` ou `""` : interdit sans recours.
+pub fn hard_block(url_: &str) -> &'static str {
+    hard(url_).map_or("", |h| h.kind())
+}
+
+/// Présélection des pays bloqués (une ligne par domaine).
+pub fn default_blocked_tlds() -> String {
+    Blocked::defaults().to_text()
+}
+
+/// Remplace les domaines nationaux bloqués (texte du fichier local / des
+/// préférences : une ligne par domaine).
+pub fn set_blocked_tlds(text: &str) {
+    if let Ok(mut g) = BLOCKED.write() {
+        *g = Some(Blocked::parse(text));
+    }
+}
+
+/// Domaines nationaux bloqués actuels (texte à enregistrer).
+pub fn blocked_tlds() -> String {
+    BLOCKED.read().ok().and_then(|g| g.as_ref().map(Blocked::to_text)).unwrap_or_else(default_blocked_tlds)
+}
+
+/// Coche / décoche un domaine national ; renvoie la liste à enregistrer.
+pub fn set_blocked_tld(tld: &str, on: bool) -> String {
+    let mut b = Blocked::parse(&blocked_tlds());
+    b.set(tld, on);
+    let text = b.to_text();
+    set_blocked_tlds(&text);
+    text
+}
+
+/// Réglages « Pays bloqués » : régions → pays → domaines cochés (JSON).
+pub fn countries_json() -> String {
+    tld_block::countries_json(&Blocked::parse(&blocked_tlds()))
+}
+
+// ── HTTPS d'abord ──────────────────────────────────────────────────────
+
+/// Navigation principale `http://` : `https://…` à tenter d'abord, ou `""`
+/// (réseau local, IP, port non standard, « Continuer en HTTP » choisi).
+pub fn https_upgrade(url_: &str) -> String {
+    if HTTP_OK.lock().ok().is_some_and(|g| g.as_ref().is_some_and(|e| e.allowed(url_))) {
+        return String::new();
+    }
+    https_first::upgrade(url_).unwrap_or_default()
+}
+
+/// « Continuer en HTTP » : plus de tentative https pour cet hôte (session).
+pub fn https_allow(url_: &str) {
+    if let Ok(mut g) = HTTP_OK.lock() {
+        g.get_or_insert_with(Exceptions::default).allow(url_);
+    }
+}
+
+// ── Alertes ────────────────────────────────────────────────────────────
+
+/// Détails d'une alerte pour l'UI (JSON) : `kind`, `host` et, selon le
+/// cas, le verdict du sosie (adresse réelle, caractères trompeurs), le pays
+/// bloqué, l'adresse IP.
+pub fn alert_json(url_: &str, kind: &str) -> String {
+    let host = url::host_of(url_).map(|h| h.into_owned()).unwrap_or_default();
+    let mut v: serde_json::Value = match kind {
+        "lookalike" => domain_risk::lookalike_url(url_).map(|l| l.to_json()),
+        "tld" | "darkweb" => hard(url_).map(|h| h.to_json()),
+        _ => None,
+    }
+    .and_then(|j| serde_json::from_str(&j).ok())
+    .unwrap_or_else(|| json!({}));
+    v["kind"] = json!(kind);
+    v["host"] = json!(host);
+    v.to_string()
+}
+
+/// Paramètres de la page d'alerte pleine page (`blocked.html?…`) : `k`
+/// (famille), `u` (adresse visée), `i` (détails, [`alert_json`]).
+pub fn interstitial_query(url_: &str, kind: &str) -> String {
+    format!(
+        "k={}&u={}&i={}",
+        url::form_encode(kind),
+        url::form_encode(url_),
+        url::form_encode(&alert_json(url_, kind))
+    )
+}
+
+/// Hôte affiché, caractères trompeurs entre crochets (`p[а]ypal.com`).
+fn marked_host(l: &domain_risk::Lookalike) -> String {
+    let mut out = String::new();
+    for (i, c) in l.unicode_host.chars().enumerate() {
+        if l.marks.contains(&i) {
+            out.push('[');
+            out.push(c);
+            out.push(']');
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// Message d'une alerte par-dessus la page (navigation décidée par la page,
+/// annulée sur place), en français.
+pub fn alert_text(url_: &str, kind: &str) -> String {
+    let host = url::host_of(url_).map(|h| h.into_owned()).unwrap_or_default();
+    match kind {
+        "malware" => format!("Site dangereux bloqué : la page voulait vous emmener sur {host}, connu pour diffuser des logiciels malveillants ou des arnaques. Vous êtes resté sur votre page."),
+        "phishing" => format!("Faux site bloqué : la page voulait vous emmener sur {host}, signalé pour hameçonnage (imitation d'une banque, d'une administration, d'un service connu). Vous êtes resté sur votre page."),
+        "lookalike" => match domain_risk::lookalike_url(url_) {
+            Some(l) => format!(
+                "Site sosie : la page voulait vous emmener sur {} — adresse réelle : {}. Attention, {}. Vous êtes resté sur votre page.",
+                marked_host(&l),
+                l.ascii_host,
+                l.explain()
+            ),
+            None => format!("Site sosie : {host}. Vous êtes resté sur votre page."),
+        },
+        "ip" => format!("La page voulait vous emmener sur l'adresse IP {host}, sans nom de site : impossible de savoir qui est derrière. Vous êtes resté sur votre page."),
+        "tld" | "darkweb" => hard(url_).map_or_else(|| format!("Site bloqué : {host}"), |h| format!("{}. Navigation annulée.", h.explain())),
+        "http" => format!("{host} ne propose pas de connexion chiffrée : ce que vous y lisez ou tapez peut être vu ou modifié en route."),
+        _ => String::new(),
+    }
+}
+
+// ── Téléchargements ────────────────────────────────────────────────────
+
+/// Avant un téléchargement : `"block"` (pays bloqué / dark web, sans
+/// recours, en silence), alerte JSON (`download_policy::Alert`) pour un
+/// exécutable ou un script, ou `""`. `typed` : adresse tapée ou favori à
+/// l'origine de l'onglet (`""` sinon).
+pub fn download_alert(name: &str, mime: &str, url_: &str, page: &str, typed: &str) -> String {
+    if hard(url_).is_some() || (!page.is_empty() && hard(page).is_some()) {
+        return "block".to_owned();
+    }
+    download_policy::alert(name, mime, url_, page, typed).map(|a| a.to_json()).unwrap_or_default()
+}
+
+// ── Anti-empreinte ─────────────────────────────────────────────────────
+
+fn fp_seed() -> &'static str {
+    FP_SEED.get_or_init(|| {
+        let mut b = [0u8; 16];
+        if getrandom::getrandom(&mut b).is_err() {
+            // Repli : horloge (la graine reste propre à la session).
+            let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+            b = t.to_le_bytes();
+        }
+        b.iter().map(|x| format!("{x:02x}")).collect()
+    })
+}
+
+/// Script anti-empreinte (`assets/nyxguard/fp.js`) prêt à injecter en début
+/// de document, tous les cadres : graine de la session et sites autorisés
+/// (coupé dessus) en place. À réinjecter quand la liste change.
+pub fn fp_script() -> String {
+    let allow: Vec<String> = ALLOW
+        .read()
+        .ok()
+        .and_then(|g| g.as_ref().map(|s| s.iter().cloned().collect()))
+        .unwrap_or_default();
+    let allow = serde_json::to_string(&allow).unwrap_or_else(|_| "[]".into());
+    FP_JS.replacen("'__NYX_FP_SEED__'", &format!("'{}'", fp_seed()), 1).replacen("__NYX_FP_ALLOW__", &allow, 1)
 }
 
 // ── Cosmétique & scriptlets ────────────────────────────────────────────
@@ -542,10 +802,11 @@ mod tests {
     fn guard_end_to_end() {
         let ads = b"||popads.example^$popup\n||adserver.example^\n||ads.example^\n##.ad-slot\nstream.example##.overlay\nstream.example##+js(nowoif)\n||ads.example/gpt.js$script,redirect=googletagservices_gpt.js\n".to_vec();
         let bad = b"||evil.example^\n".to_vec();
+        let phish = b"||phish.example^\n".to_vec();
         let dir = std::env::temp_dir().join(format!("nyxguard-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let cache = dir.join("engine.dat");
-        let stats = build(&[ads, bad], &[false, true], cache.to_str().unwrap());
+        let stats = build_kinds(&[ads, bad, phish], &[ListKind::Ads, ListKind::Malware, list_kind(2)], cache.to_str().unwrap());
         assert!(stats.contains("\"ok\":true"), "{stats}");
         assert!(cache.exists());
         assert!(load_cache(cache.to_str().unwrap()));
@@ -569,6 +830,10 @@ mod tests {
         assert_eq!(check_navigation("https://adserver.example/r", page, true), "ads");
         assert_eq!(check_typed("https://evil.example/"), "malware");
         assert_eq!(check_typed("https://adserver.example/"), "");
+        assert_eq!(check_typed("https://phish.example/x"), "phishing");
+        assert_eq!(check_navigation("https://phish.example/x", page, true), "phishing");
+        assert_eq!(list_kind(1), ListKind::Malware);
+        assert_eq!(list_kind(9), ListKind::Ads);
 
         // Tab-under : la fenêtre montre ce site, l'onglet part ailleurs que
         // vers le lien touché.
@@ -646,6 +911,62 @@ mod tests {
         assert_eq!(worker_response("https://adserver.example/a.js", page, "*/*", "script"), None);
         set_allowlist("");
         assert!(!allowlisted(page));
+
+        // Pays bloqués (présélection), dark web : partout, sans recours.
+        assert_eq!(hard_block("https://mail.ru/"), "tld");
+        assert_eq!(check_typed("https://yandex.ru/"), "tld");
+        assert_eq!(check_navigation("https://xn--d1abbgf6aiiy.xn--p1ai/", page, true), "tld");
+        assert_eq!(check_navigation("http://abc.onion/", page, true), "darkweb");
+        assert_eq!(block_response("https://cdn.example.ru/a.js", page, "script", page).as_deref(), Some(""));
+        assert_eq!(block_response("https://ads.example.by/f", page, "subdocument", page).as_deref(), Some(""));
+        assert!(websocket_blocked("wss://chat.example.ir/ws", page, page));
+        assert!(check_popup("https://x.onion.ws/", page));
+        assert!(!popup_allowed("https://stream.example.ro/x", page, "https://stream.example.ro/x"));
+        assert_eq!(download_alert("a.pdf", "application/pdf", "https://files.example.su/a.pdf", page, ""), "block");
+        assert!(!bypassable("tld") && !bypassable("darkweb") && bypassable("lookalike") && bypassable("malware"));
+        let t = set_blocked_tld(".fr", true);
+        assert!(t.contains("fr\n"));
+        assert_eq!(check_typed("https://www.example.fr/"), "tld");
+        set_blocked_tlds("cn\n");
+        assert_eq!(check_typed("https://mail.ru/"), "");
+        assert_eq!(check_typed("https://baidu.cn/"), "tld");
+        assert!(countries_json().contains("{\"label\":\".cn\",\"on\":true,\"tld\":\"cn\"}"));
+        set_blocked_tlds(&default_blocked_tlds());
+        assert!(blocked_tlds().contains("xn--p1ai"));
+        let j: serde_json::Value = serde_json::from_str(&alert_json("https://mail.ru/", "tld")).unwrap();
+        assert_eq!((j["country"].as_str(), j["kind"].as_str()), (Some("Russie"), Some("tld")));
+        assert!(alert_text("https://mail.ru/", "tld").contains(".ru (Russie)"));
+
+        // Sosies, IP publiques : vers un autre site seulement, jamais sur un
+        // site autorisé.
+        assert_eq!(check_typed("https://xn--pypal-4ve.com/login"), "lookalike");
+        assert_eq!(check_navigation("https://paypa1.com/", page, true), "lookalike");
+        assert_eq!(check_navigation("https://paypa1.com/b", "https://paypa1.com/a", true), "", "déjà sur ce site");
+        assert_eq!(check_typed("http://95.213.4.5/"), "ip");
+        assert_eq!(check_typed("http://192.168.1.20:8080/"), "");
+        assert_eq!(check_typed("https://paypal.com/"), "");
+        let text = alert_text("https://xn--pypal-4ve.com/", "lookalike");
+        assert!(text.contains("p[а]ypal.com") && text.contains("xn--pypal-4ve.com"), "{text}");
+        let q = interstitial_query("https://xn--pypal-4ve.com/", "lookalike");
+        assert!(q.starts_with("k=lookalike&u=https%3A%2F%2Fxn--pypal-4ve.com%2F&i="), "{q}");
+        set_allowlist("paypa1.com\n");
+        assert_eq!(check_typed("https://paypa1.com/"), "");
+        assert!(fp_script().contains("[\"paypa1.com\"]"));
+        set_allowlist("");
+
+        // HTTPS d'abord, « Continuer en HTTP » pour la session.
+        assert_eq!(https_upgrade("http://plain.example/x"), "https://plain.example/x");
+        assert_eq!(https_upgrade("http://192.168.1.2/"), "");
+        https_allow("http://plain.example/");
+        assert_eq!(https_upgrade("http://plain.example/y"), "");
+
+        // Téléchargements, anti-empreinte.
+        assert!(download_alert("app.apk", "", "https://files.example/app.apk", page, "").contains("\"level\":\"danger\""));
+        assert_eq!(download_alert("a.pdf", "application/pdf", "https://files.example/a.pdf", page, ""), "");
+        let fp = fp_script();
+        assert!(!fp.contains("__NYX_FP_SEED__") && !fp.contains("__NYX_FP_ALLOW__"));
+        assert!(fp.contains("var ALLOW = [];"));
+        assert_eq!(fp, fp_script(), "graine stable pour la session");
 
         // Cache LRU borné.
         for i in 0..(CACHE_HOSTS + 10) {

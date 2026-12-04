@@ -21,6 +21,8 @@ mod guard;
 mod import;
 /// `io.nyx.browser.NyxReader` : mode lecture (nettoyage de l'article).
 mod reader;
+/// Pack « sûreté & défense » : pays bloqués, sosies, HTTPS, téléchargements, empreinte.
+mod secu;
 /// `io.nyx.browser.NyxVault` (coffre SQLCipher).
 mod sync;
 /// `io.nyx.browser.NyxUpdate` : mises à jour intégrées.

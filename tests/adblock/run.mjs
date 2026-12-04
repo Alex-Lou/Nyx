@@ -22,6 +22,13 @@
 // Toutes les décisions viennent du VRAI code Rust (exemple guard_oracle).
 // Les touchers sont de vrais clics de confiance (page.mouse).
 //
+// Pack « sûreté & défense » (runSafety) : verdicts Rust (hameçonnage, sosies,
+// pays bloqués, dark web, IP brute, HTTPS d'abord, téléchargements), page
+// d'alerte assets/nyxguard/blocked.html rendue pour chaque variante, et
+// anti-empreinte assets/nyxguard/fp.js (relecture stable sur un site,
+// différente d'un site à l'autre, captcha dessiné intact, sélection WebGL
+// exacte, coupé sur un site autorisé).
+//
 // Usage (depuis la racine du dépôt) :
 //   NODE_PATH=$(npm root -g) node tests/adblock/run.mjs
 // Variables : CHROME_PATH (défaut /usr/bin/google-chrome), CARGO_TARGET_DIR.
@@ -39,6 +46,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '..', '..');
 const read = (p) => readFileSync(join(here, p), 'utf8');
 const contentJs = readFileSync(join(root, 'assets', 'nyxguard', 'content.js'), 'utf8');
+const blockedHtml = readFileSync(join(root, 'assets', 'nyxguard', 'blocked.html'), 'utf8').replace('{{TOKENS}}', '');
 // Pont Windows, secrets de test (Nyx les tire au hasard par WebView).
 const WIN_IN = 'nyxin0123456789abcdef', WIN_OUT = 'nyxout0123456789abcdef';
 const bridgeJs = readFileSync(join(root, 'crates', 'nyx-win', 'src', 'guard_bridge.js'), 'utf8')
@@ -70,7 +78,7 @@ const fixture = (url) => {
 
 // ── Oracle Rust ──────────────────────────────────────────────────────────
 function startOracle() {
-  const proc = spawn('cargo', ['run', '-q', '-p', 'nyx-ffi', '--example', 'guard_oracle', '--', join(here, 'filters.txt')], {
+  const proc = spawn('cargo', ['run', '-q', '-p', 'nyx-ffi', '--example', 'guard_oracle', '--', join(here, 'filters.txt'), 'phishing=' + join(here, 'phishing.txt')], {
     cwd: root, stdio: ['pipe', 'pipe', 'inherit'],
   });
   const rl = readline.createInterface({ input: proc.stdout });
@@ -334,6 +342,146 @@ async function run(mode, oracle) {
   return { ...m, ...dom, traps: (traps.catcher ? 1 : 0) + (traps.playertrap ? 1 : 0) + (dom.ghost ? 1 : 0) };
 }
 
+// ── Pack « sûreté & défense » ─────────────────────────────────────────────
+async function runSafety(oracle) {
+  const out = { checks: {}, rows: [] };
+  const check = (name, ok) => { out.checks[name] = !!ok; };
+  // Verdicts Rust (adresse tapée = page pleine ; navigation de la page =
+  // fenêtre par-dessus la page, mêmes familles).
+  const typed = [
+    ['https://phish.nyxtest.example/login', 'phishing'],
+    ['https://xn--pypal-4ve.com/', 'lookalike'],
+    ['https://paypa1.com/', 'lookalike'],
+    ['https://impots.gouv.fr.verif-compte.com/', 'lookalike'],
+    ['https://ameli-remboursement.fr/', 'lookalike'],
+    ['https://paypal.com/', ''],
+    ['https://www.impots.gouv.fr/', ''],
+    ['https://xn--socit-esab.fr/', ''],
+    ['https://xn--wgv71a119e.jp/', ''],
+    ['https://mail.ru/', 'tld'],
+    ['https://xn--d1abbgf6aiiy.xn--p1ai/', 'tld'],
+    ['http://abc.onion/', 'darkweb'],
+    ['https://x.onion.ws/', 'darkweb'],
+    ['http://95.213.4.5/', 'ip'],
+    ['http://192.168.1.20:8080/', ''],
+  ];
+  let typedOk = 0;
+  for (const [url, want] of typed) {
+    const got = await oracle.ask({ op: 'typed', url });
+    if (got === want) typedOk++; else console.log(`  verdict inattendu : ${url} → « ${got} » (attendu « ${want} »)`);
+  }
+  out.rows.push(['Verdicts (hameçonnage, sosies, pays, dark web, IP, légitimes)', `${typedOk} / ${typed.length}`]);
+  check('verdicts', typedOk === typed.length);
+  const https = [
+    ['http://plain.nyxtest.example/a', 'https://plain.nyxtest.example/a'],
+    ['http://192.168.1.20:8080/', ''], ['http://nas.local/', ''], ['http://localhost:3000/', ''], ['http://10.0.0.2/', ''],
+  ];
+  let httpsOk = 0;
+  for (const [url, want] of https) if (await oracle.ask({ op: 'https', url }) === want) httpsOk++;
+  out.rows.push(['HTTPS d\'abord (public tenté en https, réseau local jamais)', `${httpsOk} / ${https.length}`]);
+  check('https', httpsOk === https.length);
+  const dl = async (name, mime, url, typedUrl) => {
+    const r = await oracle.ask({ op: 'download', name, mime, url, page: 'https://files.nyxtest.example/', typed: typedUrl });
+    return r === '' || r === 'block' ? r : JSON.parse(r).level;
+  };
+  const dls = [
+    await dl('app.apk', '', 'https://files.nyxtest.example/app.apk', 'https://files.nyxtest.example/'),
+    await dl('app.apk', '', 'https://files.nyxtest.example/app.apk', ''),
+    await dl('setup.exe', 'image/png', 'https://files.nyxtest.example/s', 'https://files.nyxtest.example/'),
+    await dl('doc.pdf', 'application/pdf', 'https://files.nyxtest.example/doc.pdf', ''),
+    await dl('a.zip', 'application/zip', 'https://files.example.ru/a.zip', ''),
+  ];
+  out.rows.push(['Téléchargements (apk tapé / apk inconnu / exe déguisé / pdf / pays bloqué)', dls.map((x) => x || '—').join(' / ')]);
+  check('téléchargements', dls.join(',') === 'warn,danger,danger,,block');
+
+  const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome' });
+  try {
+    // Page d'alerte pleine page : une variante par famille.
+    const context = await browser.newContext();
+    await context.route('**/*', (route) => {
+      const u = route.request().url();
+      if (u.startsWith('https://appassets.androidplatform.net/nyxguard/blocked.html')) {
+        return route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: blockedHtml });
+      }
+      return route.fulfill({ status: 204, body: '' });
+    });
+    const page = await context.newPage();
+    const variants = [
+      ['https://phish.nyxtest.example/login', 'phishing'], ['https://xn--pypal-4ve.com/', 'lookalike'],
+      ['http://plain.nyxtest.example/', 'http'], ['http://95.213.4.5/', 'ip'],
+      ['https://mail.ru/', 'tld'], ['http://abc.onion/', 'darkweb'], ['https://evil.nyxtest.example/', 'malware'],
+    ];
+    const seen = {};
+    for (const [url, kind] of variants) {
+      const q = await oracle.ask({ op: 'query', url, kind });
+      await page.goto('https://appassets.androidplatform.net/nyxguard/blocked.html?' + q);
+      seen[kind] = await page.evaluate(() => ({
+        title: document.getElementById('title').textContent,
+        go: document.getElementById('go') ? document.getElementById('go').textContent : null,
+        back: document.getElementById('back').textContent,
+        marks: Array.from(document.querySelectorAll('#shown mark')).map((m) => m.textContent).join(''),
+        ascii: document.getElementById('ascii').textContent,
+        settings: !document.getElementById('settings').hidden,
+        focus: document.activeElement && document.activeElement.id,
+      }));
+    }
+    const v = seen;
+    const pageOk = v.lookalike.marks === 'а' && v.lookalike.ascii === 'xn--pypal-4ve.com' && v.lookalike.go === 'Continuer quand même'
+      && v.phishing.title.startsWith('Faux site bloqué') && v.http.go === 'Continuer en HTTP'
+      && v.http.title.startsWith('Ce site ne propose pas de connexion chiffrée')
+      && v.tld.go === null && v.tld.settings && v.tld.title.includes('.ru (Russie)')
+      && v.darkweb.go === null && !v.darkweb.settings && v.ip.go !== null && v.malware.go !== null
+      && Object.values(v).every((x) => x.focus === 'back');
+    out.rows.push(['Page d\'alerte : variantes (sosie surligné, http, pays sans recours, dark web…)', pageOk ? '7 / 7' : JSON.stringify(v)]);
+    check('page d\'alerte', pageOk);
+    await context.close();
+
+    // Anti-empreinte : même page sur deux sites, avec et sans protection.
+    const fpPage = read('fixtures/fp.html');
+    const measure = async (host, protect) => {
+      const ctx = await browser.newContext();
+      await ctx.route('**/*', (route) => route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: fpPage }));
+      if (protect) await ctx.addInitScript({ content: await oracle.ask({ op: 'fp' }) });
+      const p = await ctx.newPage();
+      const once = async () => {
+        await p.goto(`https://${host}/fp`);
+        await p.waitForFunction(() => window.__fp !== null, null, { timeout: 5000 });
+        return p.evaluate(() => window.__fp);
+      };
+      const a = await once();
+      const b = await once(); // rechargement : même session, même site
+      await ctx.close();
+      return { a, b };
+    };
+    const raw = await measure('fp.nyxtest-a.example', false);
+    const rawB = await measure('fp.nyxtest-b.example', false);
+    const siteA = await measure('fp.nyxtest-a.example', true);
+    const siteB = await measure('fp.nyxtest-b.example', true);
+    await oracle.ask({ op: 'setallow', hosts: 'nyxtest-a.example' });
+    const allowed = await measure('fp.nyxtest-a.example', true);
+    await oracle.ask({ op: 'setallow', hosts: '' });
+    const diff = (x, y) => { const a = x.split(','), b = y.split(','); let n = 0; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) n++; return n; };
+    const changed = diff(raw.a.raw, siteA.a.raw);
+    const fpOk = {
+      'fp : sans protection, identique partout': raw.a.url === rawB.a.url,
+      'fp : stable sur un site (2 lectures, rechargement)': siteA.a.same && siteA.a.url === siteA.b.url && siteA.a.data === siteA.b.data && siteA.a.gl === siteA.b.gl,
+      'fp : différente d\'un site à l\'autre': siteA.a.url !== siteB.a.url && siteA.a.data !== siteB.a.data && siteA.a.gl !== siteB.a.gl,
+      'fp : différente de la vraie empreinte': siteA.a.url !== raw.a.url,
+      'fp : bruit minuscule (octets changés)': changed > 0 && changed <= 64,
+      'fp : captcha dessiné intact': siteA.a.captchaImg === '300x100' && siteA.a.captchaDark === raw.a.captchaDark,
+      'fp : sélection WebGL 1×1 exacte': siteA.a.pick === raw.a.pick && raw.a.pick !== '',
+      'fp : matériel arrondi, fonctions natives': [2, 4, 8].includes(siteA.a.cores) && siteA.a.native,
+      'fp : coupé sur un site autorisé': allowed.a.url === raw.a.url && allowed.a.data === raw.a.data,
+    };
+    out.rows.push(['Anti-empreinte : canevas site A / site B / sans protection', `${siteA.a.url} / ${siteB.a.url} / ${raw.a.url}`]);
+    out.rows.push(['Anti-empreinte : octets changés / captcha / WebGL 1×1 / cœurs', `${changed} / ${siteA.a.captchaImg} / ${siteA.a.pick} / ${siteA.a.cores} (réel ${raw.a.cores})`]);
+    for (const [k, ok] of Object.entries(fpOk)) check(k, ok);
+  } finally {
+    await browser.close();
+  }
+  return out;
+}
+
 const oracle = startOracle();
 try {
   const before = await run('none', oracle);
@@ -390,9 +538,13 @@ try {
     'légitime : contenu': a.contentKept,
     'URL finale': a.finalUrl.split('#')[0] === MAIN,
   });
+  const safety = await runSafety(oracle);
+  console.log('\n| Sûreté & défense (Android et Windows : mêmes décisions, même page, même script) | Résultat |\n|---|---|');
+  for (const [label, value] of safety.rows) console.log(`| ${label} | ${value} |`);
   const failed = [['Android', after], ['Windows', windows]].flatMap(([name, r]) =>
-    Object.entries(checks(r)).filter(([, ok]) => !ok).map(([k]) => `${name} : ${k}`));
-  console.log(failed.length ? `\nÉCHEC : ${failed.join(', ')}.` : '\nOK : toutes les défenses NyxGuard ont tenu, rien de légitime n\'a cassé.');
+    Object.entries(checks(r)).filter(([, ok]) => !ok).map(([k]) => `${name} : ${k}`))
+    .concat(Object.entries(safety.checks).filter(([, ok]) => !ok).map(([k]) => `sûreté : ${k}`));
+  console.log(failed.length ? `\nÉCHEC : ${failed.join(', ')}.` : '\nOK : toutes les défenses NyxGuard (et le pack sûreté & défense) ont tenu, rien de légitime n\'a cassé.');
   process.exitCode = failed.length ? 1 : 0;
 } finally {
   oracle.stop();

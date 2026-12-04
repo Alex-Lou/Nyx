@@ -82,6 +82,15 @@ input:checked + .chip {
 .inline { display: flex; gap: 8px; align-items: center; }
 .inline .field { flex: 1; }
 .row-desc.warn { color: var(--nyx-twilight); }
+.region { border-top: 1px solid color-mix(in srgb, var(--nyx-border) 40%, transparent); }
+.region summary { cursor: pointer; padding: 11px 2px; font-size: 14px; list-style: none; }
+.region summary::before { content: '▸ '; color: var(--nyx-nebula); }
+.region[open] summary::before { content: '▾ '; }
+.region .count { color: var(--nyx-dim); font-size: 12px; }
+.country { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 2px 6px 18px; font-size: 13px; }
+.country .tlds { display: flex; gap: 12px; flex-wrap: wrap; justify-content: flex-end; }
+.tld { display: inline-flex; align-items: center; gap: 5px; color: var(--nyx-dim); cursor: pointer; font-family: "Cascadia Mono", Consolas, monospace; }
+.tld input { accent-color: var(--nyx-twilight); }
 #saved {
     position: fixed; top: 22px; right: 26px; z-index: 30; padding: 8px 14px; border-radius: 20px; font-size: 12px;
     background: color-mix(in srgb, var(--nyx-aurora) 10%, transparent);
@@ -149,6 +158,18 @@ input:checked + .chip {
         </section>
     </form>
 
+    <!-- Pays bloqués : chaque case émet nyx://guard/tld?t=…&on=0|1 (Nyx
+         revalide l'origine), appliquée tout de suite à tous les onglets. -->
+    <section class="section" id="pays">
+        <div class="section-head">Pays bloqués</div>
+        <div class="divider"></div>
+        <div class="row-text"><div class="row-desc">Les sites dont l'adresse se termine par un domaine coché sont bloqués partout : pages, contenus intégrés, téléchargements, redirections, sans exception. Toujours bloqués : réseaux anonymes et racines non officielles (.onion, .i2p, .loki, .bit…) et leurs passerelles web.</div>
+            <div class="row-desc warn">Limite : seuls les noms sont filtrés. Un site de ces pays hébergé sous .com, ou joint par son adresse IP, n'est pas détecté.</div></div>
+        {{COUNTRIES}}
+        <div class="row"><div class="row-text"></div>
+            <button type="button" class="preset" data-action="nyx://guard/tld-reset">Revenir à la présélection</button></div>
+    </section>
+
     <!-- Mot de passe principal : les boutons n'émettent qu'une action
          nyx://master/… ; la saisie se fait dans le chrome (origine nyxui). -->
     {{MASTER}}
@@ -206,6 +227,10 @@ input:checked + .chip {
     form.querySelectorAll('input').forEach((el) => el.addEventListener('change', save));
     document.querySelectorAll('[data-action]').forEach((btn) =>
         btn.addEventListener('click', () => nyxAction(btn.dataset.action)));
+    // Pays bloqués : une case = un domaine national.
+    document.querySelectorAll('[data-tld]').forEach((el) =>
+        el.addEventListener('change', () =>
+            nyxAction('nyx://guard/tld?t=' + encodeURIComponent(el.dataset.tld) + '&on=' + (el.checked ? '1' : '0'))));
     // Interrupteurs hors formulaire : action + « 1 » / « 0 ».
     document.querySelectorAll('[data-toggle]').forEach((el) =>
         el.addEventListener('change', () => nyxAction(el.dataset.toggle + (el.checked ? '1' : '0'))));

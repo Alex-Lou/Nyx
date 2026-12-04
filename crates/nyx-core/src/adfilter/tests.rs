@@ -36,6 +36,7 @@ firefox.example##.only-firefox
     AdFilter::from_sources(&[
         ListSource { text: ads, kind: ListKind::Ads },
         ListSource { text: malware, kind: ListKind::Malware },
+        ListSource { text: "||phish.example^\n||evil.example^\n", kind: ListKind::Phishing },
     ])
 }
 
@@ -110,6 +111,11 @@ fn navigations() {
     assert_eq!(f.check_navigation("https://evil.example/", page, true), Verdict::Malware);
     assert_eq!(f.check_typed("https://www.evil.example/login"), Verdict::Malware);
     assert_eq!(f.check_typed("https://adserver.example/"), Verdict::Allow);
+    // Hameçonnage : verdict distinct ; la malveillance passe devant.
+    assert_eq!(f.check_typed("https://phish.example/login"), Verdict::Phishing);
+    assert_eq!(f.check_navigation("https://phish.example/", page, false), Verdict::Phishing);
+    assert!(f.check_popup("https://phish.example/", page));
+    assert!(Verdict::Phishing.is_dangerous() && !Verdict::Ads.is_dangerous());
     assert_eq!(f.check_typed("https://docblock.example/"), Verdict::Allow);
     // Les sous-ressources du domaine malveillant sont bloquées aussi.
     assert!(f.should_block("https://evil.example/x.js", page, "script"));
@@ -212,6 +218,7 @@ fn serialize_roundtrip() {
     let g = AdFilter::deserialize(&bytes).expect("relu");
     assert!(g.check_popup("https://popads.example/x", "https://stream.example/"));
     assert_eq!(g.check_typed("https://evil.example/"), Verdict::Malware);
+    assert_eq!(g.check_typed("https://phish.example/"), Verdict::Phishing);
     assert!(g.should_block("https://adserver.example/a.js", "https://news.example/", "script"));
     let c = g.cosmetic("https://stream.example/");
     assert!(c.scriptlets.contains("abortOnPropertyRead(\"popunder\")"));

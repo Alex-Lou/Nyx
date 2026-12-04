@@ -44,6 +44,7 @@ mod history;
 mod import_chrome;
 mod ipc;
 mod keys;
+mod lists;
 mod menu;
 mod migrate;
 mod nav;

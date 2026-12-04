@@ -6,6 +6,9 @@ NyxGuard s'appuie sur le moteur `adblock` de Brave (crate Rust, version
 Rust (`nyx_core::adfilter`, `nyx_core::guard_api`, réexporté par
 `nyx_ffi::guard_api`) ; les coquilles ne font que la plomberie.
 
+Hameçonnage, sites sosies, HTTPS d'abord, alertes de téléchargement,
+anti-empreinte et pays bloqués : [`securite.md`](securite.md).
+
 ## Défenses
 
 | Attaque | Défense | Où |
@@ -14,7 +17,7 @@ Rust (`nyx_core::adfilter`, `nyx_core::guard_api`, réexporté par
 | Script publicitaire attendu par la page | `$redirect=` : réponse neutre (`noop.js`, `1x1.gif`, substituts `adsbygoogle`, `analytics`, `gpt`) | Android, Windows |
 | `window.open` / popunder | fenêtres multiples activées ; `onCreateWindow` refuse sans geste, sinon WebView temporaire (JS coupé, rien chargé) pour lire l'URL, vérifiée comme popup (`$popup`, `$document`, domaine publicitaire, malveillance) ; autorisée seulement vers le même site ou le site du lien réellement touché (`popup_allowed`) → onglet d'arrière-plan ; sinon supprimée sans rien ouvrir | Android, Windows (`NewWindowRequested` : geste = `IsUserInitiated`, lien touché signalé par `content.js` ; onglet au premier plan) |
 | `window.open` dans une iframe | neutralisé par `assets/nyxguard/content.js` | Android, Windows |
-| Redirection sans geste (`location = …`, redirection serveur) vers un autre site | `check_navigation` : règles `$document`/`$popup`, toute règle réseau visant ce document, domaines publicitaires entiers ; navigation **annulée sur place** (la page et la vidéo restent, l'historique ne bouge pas) ; malveillance : fenêtre par-dessus la page « Rester ici / Continuer quand même » | Android, Windows (`NavigationStarting` annulée ; malveillance : barre du chrome) |
+| Redirection sans geste (`location = …`, redirection serveur) vers un autre site | `check_navigation` : règles `$document`/`$popup`, toute règle réseau visant ce document, domaines publicitaires entiers ; navigation **annulée sur place** (la page et la vidéo restent, l'historique ne bouge pas) ; malveillance, hameçonnage, sosie, IP brute : fenêtre par-dessus la page « Rester ici / Continuer quand même » | Android, Windows (`NavigationStarting` annulée ; alerte : barre du chrome) |
 | Lien cliqué (geste) vers un autre site | `$popup`, `$document`, `$all` explicites, domaines publicitaires entiers (toucher détourné par un lecteur piégé) et malveillance ; annulé sur place | Android, Windows |
 | Stickers (bandeau / vignette collés à l'écran, croix cachée) inconnus des listes | `content.js` (cadre principal) : élément `fixed`/`sticky` < ½ écran portant une iframe d'un autre site (ou `srcdoc` / `blob:` / `data:`) au format pub (≤ 420 × 320) ou un lien vers un autre site autour d'une image avec peu de texte → masqué ; jamais le plein écran, les champs de saisie, `header`/`nav`/`footer` | Android, Windows |
 | Tab-under (fenêtre = suite du contenu sur ce site, l'onglet part vers la pub) | `tab_under` : dans les 1,5 s qui suivent une fenêtre ouverte sur un geste, navigation vers un autre site alors que la fenêtre visait ce site-ci et que le lien touché ne mène pas là → annulée sur place ; tant que la cible de la fenêtre n'est pas lue, la navigation est retenue puis rejouée ou annulée. Jamais quand la fenêtre visait un autre site (raccourcisseur, repli de paiement) | Android, Windows (cible de la fenêtre connue tout de suite : rien à retenir) |
@@ -29,7 +32,7 @@ Rust (`nyx_core::adfilter`, `nyx_core::guard_api`, réexporté par
 | Racines d'ombre fermées | `content.js` : feuilles de masquage adoptées dans chaque racine `closed` (300 max) | Android, Windows |
 | Lecteurs vidéo (IMA, VAST) | substituts `$redirect` : SDK IMA qui répond « aucune pub », VAST / VMAP vides, mp4 / mp3 muets — la vidéo démarre au lieu d'un écran noir | Android, Windows |
 | `intent:` / `market:` | jamais vers un autre navigateur : cible web ouverte dans l'onglet après NyxGuard ; sans geste ou depuis une iframe sans geste : supprimé | Android |
-| Adresse tapée, favori, lien externe | jamais bloqué, sauf liste de malveillance (page NyxGuard, « Continuer quand même ») | Android ; Windows : jamais bloqué (comportement inchangé) |
+| Adresse tapée, favori, lien externe | jamais bloqué par les règles publicitaires ; page d'alerte pleine page pour malveillance, hameçonnage, sosie, IP brute (« Continuer quand même »), pays bloqué et dark web (sans recours) ; HTTPS tenté d'abord | Android, Windows |
 | Bannières | filtrage cosmétique : règles du site + génériques complexes livrées d'office, règles génériques par classe/id envoyées au fil de la page (MutationObserver, lots anti-rebond), `$generichide`, filtres procéduraux (`:has-text`, `:upward`, `:matches-css`, `:xpath`…), actions (`:remove()`, `:style()`, `:remove-attr()`, `:remove-class()`) | Android, Windows |
 | Anti-bloqueurs, popunders en ligne | scriptlets (`##+js(…)`) | Android, Windows |
 
@@ -94,7 +97,9 @@ Téléchargées à l'exécution par l'app Android (jamais redistribuées dans le
 dépôt ni l'APK) — HTTPS uniquement, 6 Mio max par fichier (12 Mio avec ses
 `!#include`, résolus dans le même dossier, 24 max), une fois par semaine sur
 réseau non facturé à l'usage (tout réseau si jamais téléchargées), ou via
-« Mettre à jour les listes ». Une liste ajoutée au catalogue par une
+« Mettre à jour les listes ». Listes de sécurité (uBlock badware,
+URLhaus, phishing-filter) : chaque jour en plus (réseau non facturé, tout
+réseau au-delà de 3 jours), vérifié au retour dans l'app. Une liste ajoutée au catalogue par une
 mise à jour de Nyx est récupérée sans attendre la semaine (un essai par
 jour, mêmes conditions de réseau). Analyse sur un fil d'arrière-plan ; en cas
 d'échec, le moteur précédent reste en place. Directives `!#if` évaluées
@@ -110,6 +115,7 @@ pour Chromium mobile.
 | Peter Lowe's Ad and tracking server list (format ABP) | `https://pgl.yoyo.org/adservers/serverlist.php?hostformat=adblockplus&showintro=0&mimetype=plaintext` | conditions de pgl.yoyo.org (usage libre non commercial ; usage commercial sur autorisation de l'auteur) |
 | AdGuard Mobile Ads (variante syntaxe uBO) | `https://filters.adtidy.org/extension/ublock/filters/11.txt` | GPLv3 (dépôt AdguardTeam/AdguardFilters) |
 | AdGuard Popups (popups, popunders, pages de redirection ; variante syntaxe uBO) | `https://filters.adtidy.org/extension/ublock/filters/19.txt` | GPLv3 (dépôt AdguardTeam/AdguardFilters) |
+| Phishing URL Blocklist (malware-filter « phishing-filter », hameçonnage ; variante uBlock Origin, deux mises à jour par jour) | `https://malware-filter.gitlab.io/malware-filter/phishing-filter.txt` (miroirs `malware-filter.gitlab.io/phishing-filter/…`, `curbengh.github.io/phishing-filter/…`, `malware-filter.pages.dev`, `phishing-filter.pages.dev`) | liste CC BY-SA 4.0 ; sources OpenPhish (gratuite, conditions OpenPhish) et IPThreat (CC BY-SA 4.0) ; outils du dépôt CC0 / MIT |
 | Online Malicious URL Blocklist (URLhaus, malveillance) | `https://malware-filter.gitlab.io/urlhaus-filter/urlhaus-filter-online.txt` (`urlhaus-filter.pages.dev`) | données URLhaus (abuse.ch) CC0 ; liste malware-filter MIT/CC0 |
 | *Strict* : Fanboy's Annoyance List (bandeaux cookies, social, désagréments) | `https://secure.fanboy.co.nz/fanboy-annoyance.txt` (`easylist.to/easylist/fanboy-annoyance.txt`) | GPLv3 / CC BY-SA 3.0 (EasyList) |
 | *Strict* : uBlock annoyances — cookies, autres | `…/filters/annoyances-cookies.txt`, `…/filters/annoyances-others.txt` | GPLv3 |
@@ -216,12 +222,15 @@ partout), `webview2.rs` (seul module `unsafe`), `app/guard.rs`.
 - Navigations décidées par la page : `NavigationStarting` (après la
   politique interne de wry) → `check_navigation` puis `tab_under` dans les
   1,5 s qui suivent une fenêtre tentée ; annulée sur place (`Cancel`), la
-  page et la vidéo restent. Malveillance : barre du chrome « Site dangereux
-  bloqué… » avec « Rester ici » / « Continuer quand même » (cet hôte, cet
-  onglet), jamais de page de remplacement. Chargements de l'app (barre
-  d'adresse, favori, Accueil, onglet ouvert par Nyx, redirections
-  comprises), rechargements et historique : jamais bloqués (comportement
-  d'avant).
+  page et la vidéo restent. Malveillance, hameçonnage, sosie, IP brute :
+  barre du chrome (texte de `guard_api::alert_text`) avec « Rester ici » /
+  « Continuer quand même » (cet hôte, cet onglet), jamais de page de
+  remplacement. Chargements de l'app (barre d'adresse, favori, Accueil,
+  onglet ouvert par Nyx) : jamais bloqués par les règles publicitaires,
+  redirections comprises ; page d'alerte pleine page
+  (`nyx://nyxguard/blocked`) pour les sites dangereux, sosies, IP brutes ;
+  pays bloqués et dark web refusés partout, historique et rechargements
+  compris (cf. [`securite.md`](securite.md)).
 - Dialogues : dialogues natifs coupés (`AreDefaultScriptDialogsEnabled`),
   `ScriptDialogOpening` → `dialog_allowed` (fenêtre de 10 s, « Quitter la
   page ? » une fois par document) ; admis : affichés dans la barre du
@@ -260,11 +269,14 @@ partout), `webview2.rs` (seul module `unsafe`), `app/guard.rs`.
 - WebSocket : WebView2 ne les présente pas toujours à
   `WebResourceRequested` ; la défense est celle de `content.js` (messages
   reçus dans les premières millisecondes non couverts).
-- Listes : EasyList + EasyPrivacy intégrées, moteur reconstruit à chaque
-  démarrage (~1 s, thread d'arrière-plan). Le catalogue téléchargé
-  d'Android (uBlock, AdGuard, malveillance) reste à porter : sans liste de
-  malveillance, la barre « Site dangereux » ne s'affiche que pour les
-  règles intégrées.
+- Listes : EasyList + EasyPrivacy intégrées ; listes de sécurité
+  téléchargées comme sur Android (uBlock badware, URLhaus,
+  phishing-filter — catalogue et règles partagés :
+  `nyx_core::filter_lists`, transport `ureq` rustls, HTTPS seulement)
+  dans `%LOCALAPPDATA%\Nyx\lists\`, au démarrage puis chaque jour ;
+  moteur sérialisé (`engine.dat`, clé = version + listes présentes),
+  reconstruit seulement si une liste change. Les listes publicitaires
+  téléchargées d'Android (uBlock filters, AdGuard…) ne sont pas portées.
 
 ## Risques connus
 

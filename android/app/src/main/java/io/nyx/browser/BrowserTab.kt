@@ -93,6 +93,24 @@ class BrowserTab(webView: WebView? = null, val isPrivate: Boolean = false) {
     var primeHandler: ScriptHandler? = null
     var primedOrigin: String? = null
 
+    /** Anti-empreinte (`fp.js`) enregistré sur cette WebView. */
+    var fpHandler: ScriptHandler? = null
+
+    /**
+     * Dernière adresse tapée ou ouverte depuis les favoris / l'historique
+     * dans cet onglet (`""` sinon) : un téléchargement de ce site est « de
+     * confiance » (alerte simple au lieu de l'alerte forte).
+     */
+    var typedUrl: String = ""
+
+    /**
+     * HTTPS d'abord : tentative `https://` en cours ([httpsTarget]) à la
+     * place de [httpsFallback] (`http://`). Échec (connexion, certificat,
+     * délai) → page « Ce site ne propose pas de connexion chiffrée ».
+     */
+    var httpsTarget: String? = null
+    var httpsFallback: String? = null
+
     /**
      * Demandes de la page en attente de réponse (dialogue ou permission
      * Android). Toujours soldées — accord ou refus — puis oubliées, au plus

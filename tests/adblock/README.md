@@ -88,3 +88,41 @@ par les pubs de la page (calque piège, popunders), mesure non pertinente.
 
 Ouverture manuelle (sans les hôtes `*.example`) : `python3 -m http.server`
 dans ce dossier puis `http://<ip>:8000/stream.html` depuis Nyx Android.
+
+## Pack « sûreté & défense »
+
+Après les quatre passes, `runSafety` vérifie (vraies décisions Rust de
+l'oracle, `phishing.txt` chargée comme liste d'hameçonnage) :
+
+- verdicts d'adresse : hameçonnage, sosies (punycode `xn--pypal-4ve.com`,
+  `paypa1.com`, domaine de marque en sous-domaine, marque collée),
+  pays bloqués (`.ru`, `.рф`), dark web (`.onion`, passerelle
+  `*.onion.ws`), IP publique brute — et des noms légitimes qui doivent
+  rester muets (`paypal.com`, `impots.gouv.fr`, `société.fr`,
+  `日本語.jp`, LAN) ;
+- HTTPS d'abord : public tenté en https, réseau local jamais ;
+- alertes de téléchargement : apk d'un site tapé (simple), d'un site
+  inconnu (forte), exe déguisé en image (forte), PDF (rien), pays
+  bloqué (refus) ;
+- `assets/nyxguard/blocked.html` rendue dans Chrome pour chaque variante
+  (sosie : caractère trompeur surligné et adresse réelle ; http :
+  « Continuer en HTTP » ; pays bloqué : pas de « Continuer », lien
+  « Modifier les pays bloqués » ; dark web : aucun recours ; « Retour »
+  a le focus) ;
+- `assets/nyxguard/fp.js` (`fixtures/fp.html` sur deux sites) : relecture
+  du canevas et WebGL 64 × 64 stable sur un site (deux lectures,
+  rechargement), différente d'un site à l'autre et de la vraie
+  empreinte, au plus 64 octets changés, captcha dessiné intact (image
+  300 × 100, mêmes pixels sombres), lecture WebGL 1 × 1 exacte,
+  `hardwareConcurrency` arrondi, fonctions présentées comme natives,
+  rien de changé sur un site autorisé.
+
+Résultat de référence :
+
+| Sûreté & défense | Résultat |
+|---|---|
+| Verdicts (hameçonnage, sosies, pays, dark web, IP, légitimes) | 15 / 15 |
+| HTTPS d'abord (public tenté en https, réseau local jamais) | 5 / 5 |
+| Téléchargements (apk tapé / apk inconnu / exe déguisé / pdf / pays bloqué) | warn / danger / danger / — / block |
+| Page d'alerte : variantes | 7 / 7 |
+| Anti-empreinte : octets changés (canevas 240 × 60) | 14 |

@@ -62,16 +62,44 @@ impl Deref for ContentView {
 
 impl ContentView {
     /// Chargement décidé par l'app (barre d'adresse, Accueil, favori, page
-    /// interne) : jamais bloqué par NyxGuard.
+    /// interne) : jamais bloqué par les règles publicitaires ; HTTPS tenté
+    /// d'abord ; page d'alerte pleine page pour un site dangereux, un sosie,
+    /// une IP brute, un pays bloqué ou le dark web (`TabGuard::user_load`).
     pub fn load(&self, url: &str) {
-        self.shared.guard.borrow_mut().app_load(url);
+        let target = self.shared.guard.borrow_mut().user_load(url);
+        let _ = self.view.load_url(&target);
+    }
+
+    /// Adresse tapée dans la barre : comme [`Self::load`], et le site devient
+    /// « de confiance » pour les téléchargements de cet onglet.
+    pub fn load_typed(&self, url: &str) {
+        self.shared.guard.borrow_mut().typed = url.to_owned();
+        self.load(url);
+    }
+
+    /// URL décidée par NyxGuard à la place d'une navigation annulée
+    /// (tentative `https://`, page « pas de connexion chiffrée ») : déjà
+    /// vérifiée et notée comme chargement de l'app.
+    pub fn load_replacement(&self, url: &str) {
         let _ = self.view.load_url(url);
     }
 
-    /// « Continuer quand même » vers un site malveillant (cet hôte, cet onglet).
+    /// « Continuer quand même » (cet hôte, cet onglet) — jamais pour un
+    /// pays bloqué ni le dark web.
     pub fn proceed(&self, url: &str) {
-        self.shared.guard.borrow_mut().proceed(url);
-        let _ = self.view.load_url(url);
+        if self.shared.guard.borrow_mut().proceed(url) {
+            let _ = self.view.load_url(url);
+        }
+    }
+
+    /// Anti-empreinte réinjecté (liste « Autoriser ce site » changée).
+    pub fn refresh_fp(&self) {
+        webview2::set_fp_script(&self.view, &self.shared);
+    }
+
+    /// Réponse à l'alerte de téléchargement en attente (sinon rien).
+    pub fn answer_download(&self, accept: bool) {
+        self.shared.answer_download(accept);
     }
 
     /// NyxGuard sur la page affichée (menu ⋮).
@@ -97,8 +125,10 @@ pub fn build(
     visible: bool,
 ) -> wry::Result<ContentView> {
     let shared = Rc::new(TabShared::default());
-    // Premier chargement : décidé par l'app (onglet, fenêtre déjà vérifiée).
-    shared.guard.borrow_mut().app_load(url);
+    // Premier chargement : décidé par l'app (onglet, fenêtre déjà vérifiée),
+    // HTTPS d'abord, page d'alerte si besoin.
+    let first = shared.guard.borrow_mut().user_load(url);
+    let url = first.as_str();
     let secrets = Rc::new(Secrets::random());
 
     let nav_shared = shared.clone();

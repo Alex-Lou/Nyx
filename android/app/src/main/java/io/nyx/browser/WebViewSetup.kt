@@ -9,6 +9,8 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.Typeface
+import android.net.http.SslError
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -16,6 +18,10 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Message
 import android.os.SystemClock
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.BackgroundColorSpan
+import android.text.style.StyleSpan
 import android.util.Log
 import android.view.View
 import android.view.ViewGroup
@@ -28,9 +34,11 @@ import android.webkit.JsPromptResult
 import android.webkit.JsResult
 import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
+import android.webkit.SslErrorHandler
 import android.webkit.URLUtil
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
@@ -47,6 +55,8 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewAssetLoader
 import androidx.webkit.WebViewFeature
+import org.json.JSONException
+import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.net.URISyntaxException
 
@@ -138,7 +148,7 @@ class WebViewSetup(
         cookies.setAcceptCookie(true)
         cookies.setAcceptThirdPartyCookies(webView, false)
         webView.setDownloadListener { link, userAgent, contentDisposition, mimeType, _ ->
-            startDownload(link, userAgent, contentDisposition, mimeType, cookiesFor(tab, webView))
+            confirmDownload(tab, link, userAgent, contentDisposition, mimeType, cookiesFor(tab, webView))
         }
         // NyxGuard : cosmétique + scriptlets dans tous les cadres.
         NyxGuardAndroid.attach(webView, tab)
@@ -282,41 +292,114 @@ class WebViewSetup(
 
     /**
      * Navigation principale décidée par la page. `true` = prise en charge
-     * (bloquée → page NyxGuard, ou « Continuer quand même »).
+     * (bloquée, alerte par-dessus la page, HTTPS tenté d'abord, ou
+     * « Continuer quand même » depuis la page d'alerte).
      */
     fun guardNavigation(tab: BrowserTab, view: WebView, request: WebResourceRequest): Boolean {
         val uri = request.url
         val url = uri.toString()
         if (NewTabPage.isAppAssets(uri)) {
-            if (uri.path != NyxGuardAndroid.PROCEED_PATH) return false
-            // Seulement depuis la page NyxGuard, et sur un vrai geste.
-            val target = uri.getQueryParameter("u").orEmpty()
-            val scheme = Uri.parse(target).scheme?.lowercase()
-            if (request.hasGesture() && NyxGuardAndroid.isInterstitial(tab.pageUrl) && (scheme == "https" || scheme == "http")) {
-                tab.guardBypassHost = Uri.parse(target).host
-                NyxGuardAndroid.prime(tab, target)
-                prepareLoad(tab, target)
-                view.loadUrl(target)
+            val fromAlert = request.hasGesture() && NyxGuardAndroid.isInterstitial(tab.pageUrl)
+            when (uri.path) {
+                NyxGuardAndroid.PROCEED_PATH -> if (fromAlert) proceed(tab, view, uri)
+                // « Modifier les pays bloqués » : Réglages › Pays bloqués.
+                NyxGuardAndroid.COUNTRIES_PATH -> if (fromAlert) openCountries()
+                else -> return false
             }
             return true
         }
         if (!NyxCore.loaded) return false
-        val bypass = uri.host != null && uri.host == tab.guardBypassHost
-        val verdict = if (bypass) "" else NyxCore.guardCheckNavigation(url, tab.pageUrl, request.hasGesture()).orEmpty()
+        val raw = NyxCore.guardCheckNavigation(url, tab.pageUrl, request.hasGesture()).orEmpty()
+        // « Continuer quand même » vaut pour cet hôte, jamais pour un pays
+        // bloqué ni le dark web.
+        val bypass = uri.host != null && uri.host == tab.guardBypassHost && raw != "tld" && raw != "darkweb"
+        val verdict = if (bypass) "" else raw
         if (verdict.isEmpty() && !bypass && isTabUnder(tab, url)) {
             if (tab.heldNav == null) NyxGuardAndroid.count(tab)
             return true
         }
         if (verdict.isEmpty()) {
             if (!bypass) tab.guardBypassHost = null
+            if (request.method.equals("GET", ignoreCase = true) && upgradeHttp(tab, view, url)) return true
             NyxGuardAndroid.prime(tab, url)
             return false
         }
         // Navigation annulée : la page en cours (et sa vidéo) reste là,
         // rien n'est chargé à sa place, l'historique ne bouge pas.
         NyxGuardAndroid.count(tab)
-        if (verdict == "malware") confirmDangerous(tab, view, url)
+        when (verdict) {
+            "malware", "phishing", "lookalike", "ip" -> confirmDangerous(tab, view, url, verdict)
+            "tld", "darkweb" -> NyxToast.show(activity, NyxCore.guardAlertText(url, verdict).orEmpty(), long = true)
+        }
         return true
+    }
+
+    /** « Continuer quand même » / « Continuer en HTTP » depuis la page d'alerte. */
+    private fun proceed(tab: BrowserTab, view: WebView, uri: Uri) {
+        val target = uri.getQueryParameter("u").orEmpty()
+        val scheme = Uri.parse(target).scheme?.lowercase()
+        if (scheme != "https" && scheme != "http") return
+        // Jamais de recours pour un pays bloqué ou le dark web.
+        if (NyxCore.guardHardBlock(target).orEmpty().isNotEmpty()) return
+        if (uri.getQueryParameter("k") == "http") NyxCore.guardHttpsAllow(target)
+        tab.guardBypassHost = Uri.parse(target).host
+        tab.httpsTarget = null
+        NyxGuardAndroid.prime(tab, target)
+        prepareLoad(tab, target)
+        view.loadUrl(target)
+    }
+
+    private fun openCountries() {
+        try {
+            activity.startActivity(Intent(activity, BlockedCountriesActivity::class.java))
+        } catch (e: ActivityNotFoundException) {
+            Log.w(TAG, "Pays bloqués indisponibles", e)
+        }
+    }
+
+    /**
+     * HTTPS d'abord pour une navigation `http://` décidée par la page :
+     * `true` = la version `https://` est chargée à la place. Le site
+     * renvoie vers http juste après (pas de version chiffrée) : alerte
+     * « Ce site ne propose pas de connexion chiffrée ».
+     */
+    private fun upgradeHttp(tab: BrowserTab, view: WebView, url: String): Boolean {
+        val upgraded = NyxCore.guardHttpsUpgrade(url).orEmpty()
+        if (upgraded.isEmpty()) return false
+        val pending = tab.httpsTarget
+        if (pending != null && Uri.parse(pending).host == Uri.parse(url).host) {
+            tab.httpsTarget = null
+            view.loadUrl(NyxGuardAndroid.interstitialUrl(url, "http"))
+            return true
+        }
+        tab.httpsTarget = upgraded
+        tab.httpsFallback = url
+        NyxGuardAndroid.prime(tab, upgraded)
+        prepareLoad(tab, upgraded)
+        view.loadUrl(upgraded)
+        return true
+    }
+
+    /**
+     * Échec de la tentative `https://` du cadre principal (connexion,
+     * certificat, délai) : page « Ce site ne propose pas de connexion
+     * chiffrée » avec « Continuer en HTTP » / « Retour ». `true` = pris en
+     * charge.
+     */
+    fun onHttpsFailed(tab: BrowserTab, view: WebView, failedUrl: String): Boolean {
+        val pending = tab.httpsTarget ?: return false
+        val fallback = tab.httpsFallback ?: return false
+        if (Uri.parse(pending).host != Uri.parse(failedUrl).host || !failedUrl.startsWith("https://")) return false
+        tab.httpsTarget = null
+        view.stopLoading()
+        view.loadUrl(NyxGuardAndroid.interstitialUrl(fallback, "http"))
+        return true
+    }
+
+    /** Page chargée : la tentative https a réussi. */
+    fun onPageLoaded(tab: BrowserTab, url: String?) {
+        val pending = tab.httpsTarget ?: return
+        if (url != null && url.startsWith("https://") && Uri.parse(url).host == Uri.parse(pending).host) tab.httpsTarget = null
     }
 
     /**
@@ -381,16 +464,29 @@ class WebViewSetup(
     private var dangerDialog: androidx.appcompat.app.AlertDialog? = null
 
     /**
-     * Site malveillant visé par la page : fenêtre par-dessus la page (jamais
-     * de page de remplacement). « Rester ici » par défaut ; « Continuer quand
-     * même » charge le site pour cet hôte seulement. Une seule à la fois.
+     * Site dangereux visé par la page (malveillance, hameçonnage, sosie, IP
+     * brute) : fenêtre par-dessus la page (jamais de page de remplacement).
+     * « Rester ici » par défaut ; « Continuer quand même » charge le site
+     * pour cet hôte seulement. Une seule à la fois.
      */
-    private fun confirmDangerous(tab: BrowserTab, view: WebView, url: String) {
+    private fun confirmDangerous(tab: BrowserTab, view: WebView, url: String, kind: String) {
         if (dangerDialog?.isShowing == true || activity.isFinishing || activity.isDestroyed) return
         val host = Uri.parse(url).host.orEmpty()
+        val title = when (kind) {
+            "phishing" -> R.string.guard_phishing_title
+            "lookalike" -> R.string.guard_lookalike_title
+            "ip" -> R.string.guard_ip_title
+            else -> R.string.guard_danger_title
+        }
+        val message: CharSequence = when (kind) {
+            "phishing" -> activity.getString(R.string.guard_phishing_message, host)
+            "lookalike" -> lookalikeMessage(url, host)
+            "ip" -> activity.getString(R.string.guard_ip_message, host)
+            else -> activity.getString(R.string.guard_danger_message, host)
+        }
         dangerDialog = NyxTheme.dialog(activity)
-            .setTitle(R.string.guard_danger_title)
-            .setMessage(activity.getString(R.string.guard_danger_message, host))
+            .setTitle(title)
+            .setMessage(message)
             .setPositiveButton(R.string.guard_danger_stay, null)
             .setNegativeButton(R.string.guard_danger_go) { _, _ ->
                 if (!isAlive(tab)) return@setNegativeButton
@@ -404,19 +500,68 @@ class WebViewSetup(
     }
 
     /**
-     * Chargement décidé par l'app (barre d'adresse, favori, lien externe) :
-     * jamais bloqué, sauf site malveillant connu (page NyxGuard avec
-     * « Continuer quand même »). Renvoie l'URL à charger. Amorce aussi les
-     * scriptlets de l'hôte.
+     * Sosie : ce que l'œil voit (caractères trompeurs surlignés), l'adresse
+     * réelle (ASCII / punycode) et la raison, calculés en Rust.
+     */
+    private fun lookalikeMessage(url: String, host: String): CharSequence {
+        val info = try {
+            JSONObject(NyxCore.guardAlertJson(url, "lookalike").orEmpty())
+        } catch (e: JSONException) {
+            JSONObject()
+        }
+        val shown = info.optString("unicode", host)
+        val marks = info.optJSONArray("marks")
+        val marked = (0 until (marks?.length() ?: 0)).map { marks!!.optInt(it, -1) }.toSet()
+        val out = SpannableStringBuilder(activity.getString(R.string.guard_lookalike_lead))
+        val warn = NyxTheme.color(activity, R.color.nyx_error)
+        var i = 0
+        var index = 0
+        while (i < shown.length) {
+            val cp = shown.codePointAt(i)
+            val len = Character.charCount(cp)
+            val start = out.length
+            out.append(shown, i, i + len)
+            if (index in marked) {
+                out.setSpan(BackgroundColorSpan(warn), start, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                out.setSpan(StyleSpan(Typeface.BOLD), start, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+            i += len
+            index++
+        }
+        out.append("\n\n")
+        out.append(activity.getString(R.string.guard_lookalike_real, info.optString("ascii", host)))
+        out.append("\n\n")
+        out.append(activity.getString(R.string.guard_lookalike_why, info.optString("why")))
+        return out
+    }
+
+    /**
+     * Chargement décidé par l'utilisateur (barre d'adresse, favori, lien
+     * venu d'une autre appli) : HTTPS tenté d'abord ; page d'alerte pleine
+     * page pour un pays bloqué, le dark web (sans recours), un site
+     * malveillant ou d'hameçonnage, un sosie, une IP brute (« Continuer
+     * quand même »). Renvoie l'URL à charger. Amorce aussi les scriptlets.
      */
     fun guardLoad(tab: BrowserTab, url: String): String {
         if (!url.startsWith("http://") && !url.startsWith("https://")) return url
-        val host = Uri.parse(url).host
-        if (NyxCore.loaded && host != tab.guardBypassHost && NyxCore.guardCheckTyped(url).orEmpty().isNotEmpty()) {
-            return NyxGuardAndroid.interstitialUrl(url, "malware")
+        if (!NyxCore.loaded) return url
+        var target = url
+        val upgraded = NyxCore.guardHttpsUpgrade(url).orEmpty()
+        if (upgraded.isNotEmpty()) {
+            tab.httpsTarget = upgraded
+            tab.httpsFallback = url
+            target = upgraded
+        } else {
+            tab.httpsTarget = null
         }
-        NyxGuardAndroid.prime(tab, url)
-        return url
+        val kind = NyxCore.guardCheckTyped(target).orEmpty()
+        val hard = kind == "tld" || kind == "darkweb"
+        if (kind.isNotEmpty() && (hard || Uri.parse(target).host != tab.guardBypassHost)) {
+            tab.httpsTarget = null
+            return NyxGuardAndroid.interstitialUrl(target, kind)
+        }
+        NyxGuardAndroid.prime(tab, target)
+        return target
     }
 
     /** Avant un `loadUrl` décidé par l'app (barre d'adresse, favori…). */
@@ -468,6 +613,59 @@ class WebViewSetup(
     }
 
     // ── Téléchargements ────────────────────────────────────────────────────
+
+    /**
+     * Avant un téléchargement : pays bloqué / dark web → refusé en silence
+     * (compté) ; exécutable ou script (`.apk`, `.exe`, `.bat`, `.js`…) →
+     * alerte qui nomme le site, « Télécharger quand même » / « Annuler »
+     * (formulation forte si le site n'a été ni tapé ni mis en favori, ou si
+     * extension et type se contredisent). Décisions : `download_policy`.
+     */
+    private fun confirmDownload(
+        tab: BrowserTab,
+        url: String?,
+        userAgent: String?,
+        contentDisposition: String?,
+        mimeType: String?,
+        cookies: CookieManager,
+    ) {
+        if (url == null || !NyxCore.loaded) {
+            startDownload(url, userAgent, contentDisposition, mimeType, cookies)
+            return
+        }
+        val name = NyxCore.safeSanitizeFilename(URLUtil.guessFileName(url, contentDisposition, mimeType))
+        val verdict = NyxCore.guardDownloadAlert(name, mimeType.orEmpty(), url, tab.pageUrl, tab.typedUrl).orEmpty()
+        if (verdict == "block") {
+            NyxGuardAndroid.count(tab)
+            return
+        }
+        if (verdict.isEmpty()) {
+            startDownload(url, userAgent, contentDisposition, mimeType, cookies)
+            return
+        }
+        val alert = try {
+            JSONObject(verdict)
+        } catch (e: JSONException) {
+            startDownload(url, userAgent, contentDisposition, mimeType, cookies)
+            return
+        }
+        if (activity.isFinishing || activity.isDestroyed) return
+        val danger = alert.optString("level") == "danger"
+        val site = alert.optString("site").ifEmpty { Uri.parse(url).host.orEmpty() }
+        val from = alert.optString("from")
+        val reasons = alert.optJSONArray("reasons")
+        val text = StringBuilder(activity.getString(R.string.download_alert_message, alert.optString("name", name), site))
+        if (from.isNotEmpty()) text.append("\n").append(activity.getString(R.string.download_alert_from, from))
+        for (i in 0 until (reasons?.length() ?: 0)) text.append("\n\n• ").append(reasons!!.optString(i))
+        NyxTheme.dialog(activity)
+            .setTitle(if (danger) R.string.download_alert_title_danger else R.string.download_alert_title)
+            .setMessage(text)
+            .setPositiveButton(R.string.download_alert_cancel, null)
+            .setNegativeButton(R.string.download_alert_go) { _, _ ->
+                if (isAlive(tab)) startDownload(url, userAgent, contentDisposition, mimeType, cookies)
+            }
+            .show()
+    }
 
     /**
      * Confie un téléchargement http(s) au DownloadManager (dossier
@@ -935,6 +1133,12 @@ class WebViewSetup(
             }
             if (request.isForMainFrame) {
                 NyxGuardAndroid.resetPage(tab)
+                // Pays bloqué / dark web : jamais, même par l'historique ou
+                // une session restaurée (aucune entrée, aucune sortie).
+                if (NyxCore.loaded && NyxCore.guardHardBlock(uri.toString()).orEmpty().isNotEmpty()) {
+                    NyxGuardAndroid.count(tab)
+                    return blockedResponse()
+                }
                 return null
             }
             val scheme = uri.scheme?.lowercase()
@@ -947,6 +1151,25 @@ class WebViewSetup(
             val decision = NyxCore.safeBlockResponse(uri.toString(), tab.pageUrl, accept, dest) ?: return null
             NyxGuardAndroid.count(tab)
             return if (decision.isEmpty()) blockedResponse() else NyxGuardAndroid.redirectResponse(decision) ?: blockedResponse()
+        }
+
+        /** Page affichée : une tentative https en cours a réussi. */
+        override fun onPageCommitVisible(view: WebView, url: String?) {
+            setup.onPageLoaded(tab, url)
+        }
+
+        /** HTTPS d'abord : échec de connexion / délai sur la tentative https. */
+        override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+            if (request.isForMainFrame && error.errorCode in HTTPS_FAILURES) {
+                if (setup.onHttpsFailed(tab, view, request.url.toString())) return
+            }
+            super.onReceivedError(view, request, error)
+        }
+
+        /** Certificat invalide : toujours refusé ; sur une tentative https, repli proposé. */
+        override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
+            handler.cancel()
+            setup.onHttpsFailed(tab, view, error.url.orEmpty())
         }
 
         /** Le renderer est mort : la WebView est inutilisable. */
@@ -1047,6 +1270,15 @@ class WebViewSetup(
         private const val DIALOG_PROMPT = "prompt"
         private const val DIALOG_UNLOAD = "beforeunload"
         private const val EXTRA_FALLBACK = "browser_fallback_url"
+
+        /** Erreurs d'une tentative https qui justifient le repli http proposé. */
+        private val HTTPS_FAILURES = setOf(
+            WebViewClient.ERROR_CONNECT,
+            WebViewClient.ERROR_TIMEOUT,
+            WebViewClient.ERROR_FAILED_SSL_HANDSHAKE,
+            WebViewClient.ERROR_IO,
+            WebViewClient.ERROR_UNKNOWN,
+        )
 
         fun blockedResponse(): WebResourceResponse =
             WebResourceResponse(
