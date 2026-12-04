@@ -75,6 +75,10 @@ object UpdateChecker {
     private const val KEY_LAST = "last_check"
     /** Version à reprendre après l'autorisation « sources inconnues ». */
     private const val KEY_RESUME = "resume"
+    /** Version dont l'installation a été lancée (bilan au prochain démarrage). */
+    private const val KEY_INSTALLING = "installing"
+    /** Délai avant de considérer une installation comme abandonnée. */
+    private const val INSTALL_GRACE_MS = 20_000L
     private const val UPDATE_DIR = "update"
 
     const val ACTION_STATUS = "io.nyx.browser.UPDATE_STATUS"
@@ -166,6 +170,7 @@ object UpdateChecker {
     fun onResume(activity: Activity, anchor: View) {
         if (!enabled()) return
         val s = state
+        reportInstall(activity, s)
         if (s is State.Idle || s is State.Available) cleanDownloads(activity)
 
         // Retour des réglages « Installer des applis inconnues ».
@@ -190,6 +195,41 @@ object UpdateChecker {
             showBanner(activity, anchor, s.release)
         }
     }
+
+    /**
+     * Bilan d'une installation lancée avant (Android remplace l'app puis la
+     * relance, ou l'utilisateur a fermé la fenêtre d'Android / de Play
+     * Protect sans valider) : « Nyx est à jour » ou « pas installée ».
+     * Tant que l'installateur est ouvert (état Installing), rien.
+     */
+    private fun reportInstall(activity: Activity, s: State) {
+        if (s is State.Installing) {
+            // Retour dans Nyx alors que l'installation n'a rien donné : la
+            // fenêtre d'Android (ou de Play Protect) a été fermée sans
+            // valider. Si l'installation est en cours, Android remplace Nyx
+            // avant la fin du délai ; sinon on repasse en « Réessayer ».
+            val release = s.release
+            val app = activity.applicationContext
+            main.postDelayed({
+                if ((state as? State.Installing)?.release == release) {
+                    prefs(app).edit().remove(KEY_INSTALLING).apply()
+                    setState(State.Failed(release, app.getString(R.string.update_cancelled)))
+                }
+            }, INSTALL_GRACE_MS)
+            return
+        }
+        if (s is State.Downloading) return
+        val wanted = prefs(activity).getString(KEY_INSTALLING, null) ?: return
+        prefs(activity).edit().remove(KEY_INSTALLING).apply()
+        val now = currentVersion(activity)
+        if (normalize(now) == normalize(wanted)) {
+            NyxToast.show(activity, activity.getString(R.string.update_done, now))
+        } else {
+            NyxToast.show(activity, activity.getString(R.string.update_not_installed, wanted), long = true)
+        }
+    }
+
+    private fun normalize(v: String): String = v.trim().removePrefix("v").removePrefix("V")
 
     // ── Vérification ─────────────────────────────────────────────────────
 
@@ -346,6 +386,7 @@ object UpdateChecker {
             val error = try {
                 val apk = download(app, release)
                 verifyApk(app, apk, release)
+                prefs(app).edit().putString(KEY_INSTALLING, release.version).apply()
                 main.post { setState(State.Installing(release)) }
                 install(app, apk, release)
                 null
@@ -571,6 +612,7 @@ object UpdateChecker {
             if (success) {
                 setState(State.Idle)
             } else if (release != null) {
+                prefs(context).edit().remove(KEY_INSTALLING).apply()
                 setState(State.Failed(release, message))
                 toast(context, context.getString(R.string.update_failed, message))
             }

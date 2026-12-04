@@ -98,11 +98,18 @@ class SettingsActivity : AppCompatActivity() {
     private fun build() {
         val pad = NyxUi.dp(this, 16)
 
-        // Mise à jour disponible : carte tout en haut, visible sans défiler.
+        // Mises à jour : toujours la première section, visible sans défiler.
+        // Carte « Mettre à jour » quand une version attend, puis version,
+        // vérification automatique et « Vérifier maintenant ».
+        content.addView(NyxUi.section(this, getString(R.string.settings_updates)))
         content.addView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             tag = UPDATE_TOP_TAG
             visibility = View.GONE
+        })
+        content.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            tag = ABOUT_TAG
         })
 
         content.addView(NyxUi.section(this, getString(R.string.settings_search)))
@@ -237,12 +244,6 @@ class SettingsActivity : AppCompatActivity() {
                 ),
                 LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
             )
-        })
-
-        content.addView(NyxUi.section(this, getString(R.string.settings_about)))
-        content.addView(LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            tag = ABOUT_TAG
         })
     }
 
@@ -379,7 +380,7 @@ class SettingsActivity : AppCompatActivity() {
         box.addView(
             card,
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                setMargins(pad, NyxUi.dp(this@SettingsActivity, 12), pad, NyxUi.dp(this@SettingsActivity, 4))
+                setMargins(pad, NyxUi.dp(this@SettingsActivity, 4), pad, NyxUi.dp(this@SettingsActivity, 4))
             },
         )
     }
@@ -439,8 +440,8 @@ class SettingsActivity : AppCompatActivity() {
         }
         box.addView(note(status))
         val action = when (UpdateChecker.state) {
-            is UpdateChecker.State.Available, is UpdateChecker.State.Failed ->
-                NyxUi.textButton(this, getString(R.string.update_install)) { UpdateChecker.startUpdate(this) }
+            // « Mettre à jour » : dans la carte juste au-dessus.
+            is UpdateChecker.State.Available, is UpdateChecker.State.Failed -> null
             is UpdateChecker.State.Idle ->
                 NyxUi.textButton(this, getString(R.string.settings_update_now)) {
                     UpdateChecker.checkNow(this, manual = true)

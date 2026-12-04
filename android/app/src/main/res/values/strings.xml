@@ -232,7 +232,10 @@
     <string name="update_permission_open">Ouvrir les réglages</string>
     <string name="update_via_wuos">Via WuOS</string>
     <string name="update_wuos_missing">WuOS ne peut pas mettre Nyx à jour.</string>
-    <string name="settings_about">À propos</string>
+    <string name="settings_updates">Mises à jour</string>
+    <string name="update_cancelled">installation annulée</string>
+    <string name="update_done">Nyx est à jour : %1$s</string>
+    <string name="update_not_installed">La mise à jour vers %1$s n\'a pas été installée. Touchez la pastille « ! » du menu ⋮ pour réessayer.</string>
     <string name="settings_version">Version</string>
     <string name="settings_update_auto">Vérifier les mises à jour</string>
     <string name="settings_update_auto_desc">Une fois par jour au plus. Seules les versions signées par la clé de Nyx sont acceptées.</string>
