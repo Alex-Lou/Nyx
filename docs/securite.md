@@ -25,6 +25,63 @@ que la plomberie.
 | **Téléchargements** d'exécutables et de scripts | `download_policy::alert` : `.apk`, `.exe`, `.msi`, `.msix`, `.bat`, `.cmd`, `.com`, `.scr`, `.ps1`, `.vbs`, `.vbe`, `.js`, `.jse`, `.wsf`, `.hta`, `.cpl`, `.reg`, `.lnk`, `.jar`, `.sh`, `.py`, `.deb`, `.rpm`, `.dmg`, `.pkg`, `.ipa`… (ou type MIME exécutable) → alerte nommant le site, « Télécharger quand même » / « Annuler ». Formulation **forte** si le site n'a été ni tapé ni ouvert depuis les favoris / l'historique, si le type annoncé contredit l'extension, double extension, http, nom d'hôte inhabituel | — | — | « tapé » = même site que la dernière adresse tapée ou choisie dans une page interne de l'onglet ; le contenu du fichier n'est pas inspecté (WebView2 garde SmartScreen et la marque « Web ») |
 | **Anti-empreinte** léger | `fp.js`, tous les cadres, début de document : bruit de relecture des canevas 2D (`toDataURL`, `toBlob`, `getImageData`) et de `readPixels` WebGL (≥ 64 × 64), 4 à 64 pixels opaques, bit de poids faible d'une couleur ; graine = session (128 bits jamais écrits) + site de la page + site du cadre → stable sur un site pendant la session, différente d'un site à l'autre ; `hardwareConcurrency` / `deviceMemory` arrondis à 2, 4 ou 8 ; `queryLocalFonts()` refusé ; fonctions présentées comme natives ; **coupé sur les sites autorisés** (« Autoriser ce site ») | — | — | canevas < 16 ou > 640 × 480 pixels, lectures WebGL plus petites (sélection d'objets), `toDataURL` d'un canevas WebGL, workers, OffscreenCanvas, mesure de largeur de texte : non modifiés ; agent utilisateur, écran, fuseau, audio et paramètres WebGL inchangés (banques, captchas, lecteurs vidéo) |
 
+## Domaines bloqués par famille
+
+`nyx_core::tld_block`, appliqué par `guard_api` **partout**, sur Android et
+Windows : navigation principale (adresse tapée, lien, redirection serveur
+ou script, historique, rechargement, session restaurée), sous-ressources,
+iframes, XHR / fetch, WebSocket, requêtes des service workers, fenêtres,
+téléchargements. **Aucune entrée ni sortie**, aucun « Continuer quand
+même », même sur un site autorisé ou NyxGuard coupé. Jamais les pages
+internes de Nyx.
+
+| Famille | Règle | Comportement |
+|---|---|---|
+| Racines alternatives et dark web | dernier label `.onion`, `.i2p`, `.loki`, `.exit`, `.bit`, `.zkey`, `.oz`, `.gnu`, `.tor`, `.bazar`, `.coin`, `.lib`, `.emc`, `.null`, `.free` ; passerelles web connues (`onion.ws`, `onion.ly`, `onion.pet`, `onion.to`, `onion.cab`, `onion.city`, `onion.direct`, `onion.link`, `onion.nu`, `onion.sh`, `onion.dog`, `onion.rip`, `onion.lu`, `onion.si`, `onion.top`, `onion.re`, `onion.moe`, `onion.casa`, `onion.guide`, `onion.lt`, `onion.in.net`, `onion.live`, `onion.plus`, `onion.foundation`, `onion.glass`, `onion.press`, `onion.run`, `onion.nz`, `onion.ink`, `onion.gq`, `onion.cx`, `onion.ms`, `darknet.to`, `tor2web.org/.io/.fi/.xyz/.link`, `torlink.co`, `i2p.rocks`, `i2p.xyz`, `i2p.link`, `i2p.mk`, `i2p.net.ua`) et leurs sous-domaines ; tout label `tor2web*` ; adresse onion (16 ou 56 caractères base32) suivie de `.onion.<domaine>` ; `<…>.b32.i2p.<domaine>` | toujours bloqué, non réglable |
+| Pays bloqués | dernier label (domaine national, ccTLD) dans la liste de l'utilisateur, formes IDN et punycode comprises (`.рф` = `xn--p1ai`, `.бел` = `xn--90ais`…) ; `example.ru.com` ou `ru.example.com` ne sont **pas** `.ru` | réglable |
+
+Présélection (choix du propriétaire) : Russie (`.ru`, `.su`, `.рф`),
+Biélorussie (`.by`, `.бел`), Corée du Nord (`.kp`), Cuba (`.cu`), Iran
+(`.ir`), Syrie (`.sy`), Lettonie (`.lv`), Estonie (`.ee`), Roumanie
+(`.ro`). Les IDN des autres pays présélectionnés (`.ایران`, `.سورية`)
+restent à cocher.
+
+Réglages : Android, Réglages › Protection contre les pubs › **Pays
+bloqués** (`BlockedCountriesActivity`, préférence locale
+`nyxguard/blocked_tlds`) ; Windows, Paramètres › **Pays bloqués**
+(`nyx://settings#pays`, fichier local
+`%LOCALAPPDATA%\Nyx\nyxguard-tlds.txt`). Liste ISO 3166 complète des
+domaines nationaux délégués (≈ 250 pays et territoires) rangée par région
+(Europe, Moyen-Orient, Asie, Afrique, Amériques, Océanie et Antarctique),
+repliable, un drapeau par pays et une case par domaine ; « Revenir à la
+présélection ». Jamais synchronisé.
+
+Alertes : adresse tapée → page pleine « Site bloqué : domaine .ru
+(Russie) bloqué dans vos réglages », bouton « Retour » et lien « Modifier
+les pays bloqués », **pas** de « Continuer quand même » ; dark web : « Site
+bloqué », « Retour » seulement. Navigation décidée par la page : annulée
+sur place, message bref (toast Android, bandeau Windows). Sous-ressources,
+fenêtres, WebSocket, téléchargements : refusés en silence, comptés dans le
+compteur NyxGuard.
+
+**Adresse IP publique brute** (tapée ou demandée par la page) :
+avertissement avant d'y aller (« Adresse IP sans nom de site », « Continuer
+quand même »), jamais pour les plages privées et locales (10/8,
+172.16/12, 192.168/16, 169.254/16, 100.64/10, bouclage, IPv6 ULA et lien
+local).
+
+### Limites (honnêtes)
+
+- Seuls les **noms de domaine** sont filtrés. Un site d'un de ces pays
+  hébergé sous `.com` (ou tout autre domaine non coché), ou joint par son
+  adresse IP, n'est **pas** détecté.
+- La WebView ne donne ni la résolution DNS ni l'adresse IP du serveur :
+  aucune géolocalisation par IP n'est possible sans proxy ni VPN, et Nyx
+  n'en tente aucune.
+- Une adresse IP brute n'est qu'un avertissement, pas un blocage.
+- Les passerelles du dark web sont une liste connue : une nouvelle
+  passerelle sous un nom ordinaire passe jusqu'à son ajout.
+
 ## Alertes
 
 | Situation | Forme | Choix |
