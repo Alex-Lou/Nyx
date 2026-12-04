@@ -1,6 +1,6 @@
 // Banc NyxGuard : charge tests/adblock/stream.html dans Chrome (Playwright)
-// trois fois — sans protection, réseau seul (NyxGuard ≤ 0.5), puis avec
-// NyxGuard renforcé simulé comme sur Android :
+// quatre fois — sans protection, réseau seul (NyxGuard ≤ 0.5), NyxGuard
+// renforcé simulé comme sur Android, puis comme sous Windows (WebView2) :
 //   • réseau      : chaque requête passe par blockResponse (shouldInterceptRequest),
 //                   réponse neutre servie pour les $redirect
 //   • navigation  : navigation principale → check_navigation (geste = toucher
@@ -14,6 +14,11 @@
 //   • amorçage    : scriptlets du cadre principal injectés avant la page
 //                   (addDocumentStartJavaScript par hôte)
 //   • WebSocket   : serveur simulé (routeWebSocket) qui pousse une « pub »
+// Windows : même chose, mais `nyxguard` vient du VRAI pont
+// crates/nyx-win/src/guard_bridge.js au-dessus d'un `chrome.webview` simulé
+// (messages préfixés d'un secret, réponses adressées à l'origine du cadre,
+// décisions par `page_message`), et le lien touché vient des messages `tap`
+// de content.js au lieu du HitTest d'Android.
 // Toutes les décisions viennent du VRAI code Rust (exemple guard_oracle).
 // Les touchers sont de vrais clics de confiance (page.mouse).
 //
@@ -34,6 +39,10 @@ const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '..', '..');
 const read = (p) => readFileSync(join(here, p), 'utf8');
 const contentJs = readFileSync(join(root, 'assets', 'nyxguard', 'content.js'), 'utf8');
+// Pont Windows, secrets de test (Nyx les tire au hasard par WebView).
+const WIN_IN = 'nyxin0123456789abcdef', WIN_OUT = 'nyxout0123456789abcdef';
+const bridgeJs = readFileSync(join(root, 'crates', 'nyx-win', 'src', 'guard_bridge.js'), 'utf8')
+  .replace("'__NYX_IN__'", `'${WIN_IN}'`).replace("'__NYX_OUT__'", `'${WIN_OUT}'`);
 
 const MAIN = 'https://stream.nyxtest.example/';
 const HTML = (body) => ['text/html', `<!doctype html><meta charset="utf-8"><body>${body}</body>`];
@@ -77,7 +86,8 @@ function startOracle() {
 }
 
 async function run(mode, oracle) {
-  const guarded = mode === 'full';
+  const win = mode === 'windows';
+  const guarded = mode === 'full' || win;
   const network = mode !== 'none';
   const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome' });
   const context = await browser.newContext();
@@ -100,7 +110,7 @@ async function run(mode, oracle) {
   await context.routeWebSocket(/^wss:\/\//, (ws) => {
     setTimeout(() => { try { ws.send('PUB'); } catch (e) { /* fermé */ } }, 400);
   });
-  await page.addInitScript(() => {
+  if (!win) await page.addInitScript(() => {
     if (window.top !== window) return;
     const post = window.fetch.bind(window);
     addEventListener('pointerdown', (e) => {
@@ -125,6 +135,18 @@ async function run(mode, oracle) {
     if (msg.t === 'pop') m.framePopups++;
     return '';
   };
+  // Pont Windows : message préfixé du secret (sinon ignoré, comme Nyx), cadre
+  // = origine donnée par la WebView, réponse adressée à cette origine.
+  const winBridge = async (raw, frameUrl) => {
+    if (!raw.startsWith(WIN_IN)) return '';
+    let origin = 'null';
+    try { origin = new URL(frameUrl).origin; } catch (e) { /* about:blank */ }
+    if (!/^https?:/.test(origin)) return '';
+    const r = await oracle.ask({ op: 'page', frame: origin + '/', top: page.mainFrame().url(), msg: raw.slice(WIN_IN.length) });
+    if (r.tap !== null) { st.anchor = r.tap; st.tapAt = Date.now(); }
+    if (JSON.parse(raw.slice(WIN_IN.length)).t === 'pop') m.framePopups++;
+    return r.reply ? `${WIN_OUT}${origin}\n${r.reply}` : '';
+  };
 
   await context.route('**/*', async (route) => {
     const req = route.request();
@@ -139,7 +161,10 @@ async function run(mode, oracle) {
       const body = req.postData() || '';
       let reply = '';
       if (h0 === 'harness.nyx.invalid') { st.anchor = body; st.tapAt = Date.now(); }
-      else reply = (await bridge(body, new URL(url).searchParams.get('f') || '')) || '';
+      else {
+        const f = new URL(url).searchParams.get('f') || '';
+        reply = (await (win ? winBridge(body, f) : bridge(body, f))) || '';
+      }
       await route.fulfill({ status: 200, contentType: 'text/plain', headers: { 'Access-Control-Allow-Origin': '*' }, body: reply });
       return;
     }
@@ -198,7 +223,24 @@ async function run(mode, oracle) {
     await d.accept().catch(() => { });
   });
 
-  if (guarded) {
+  if (win) {
+    // `chrome.webview` simulé : postMessage → Nyx (WebMessageReceived, cadre
+    // émetteur connu), réponses rejouées en évènement « message ».
+    await page.addInitScript(() => {
+      const listeners = [];
+      const post = window.fetch.bind(window);
+      const to = 'https://bridge.nyx.invalid/?f=' + encodeURIComponent(location.href);
+      window.chrome = window.chrome || {};
+      window.chrome.webview = {
+        postMessage(s) {
+          post(to, { method: 'POST', body: String(s) }).then((r) => r.text())
+            .then((t) => { if (t) listeners.forEach((f) => f({ data: t })); }, () => { });
+        },
+        addEventListener(t, f) { if (t === 'message') listeners.push(f); },
+      };
+    });
+    await page.addInitScript({ content: bridgeJs });
+  } else if (guarded) {
     // Objet `nyxguard` du cadre (messages en attente tant que le canal
     // n'est pas ouvert ; WebSocket natif, pris avant content.js).
     await page.addInitScript(() => {
@@ -213,7 +255,10 @@ async function run(mode, oracle) {
         addEventListener(t, f) { if (t === 'message') listeners.push(f); },
       };
     });
-    // Amorçage synchrone du cadre principal (scriptlets avant la page).
+  }
+  if (guarded) {
+    // Amorçage synchrone du cadre principal (scriptlets avant la page ;
+    // Windows : script de début de document posé à NavigationStarting).
     const prime = await oracle.ask({ op: 'scriptlets', url: MAIN });
     if (prime) {
       await page.addInitScript({ content: `if (location.hostname === 'stream.nyxtest.example') {\n${prime}\n}` });
@@ -294,6 +339,7 @@ try {
   const before = await run('none', oracle);
   const legacy = await run('network', oracle);
   const after = await run('full', oracle);
+  const windows = await run('windows', oracle);
   const rows = [
     ['Requêtes publicitaires chargées', 'adRequests'],
     ['Requêtes bloquées / substituées (réseau)', 'blockedRequests'],
@@ -320,10 +366,9 @@ try {
     ['URL finale', 'finalUrl'],
   ];
   const cell = (r, k) => String(typeof k === 'function' ? k(r) : r[k]);
-  console.log('| Mesure | Sans protection | NyxGuard 0.5 (réseau seul) | NyxGuard renforcé |\n|---|---|---|---|');
-  for (const [label, k] of rows) console.log(`| ${label} | ${cell(before, k)} | ${cell(legacy, k)} | ${cell(after, k)} |`);
-  const a = after;
-  const checks = {
+  console.log('| Mesure | Sans protection | NyxGuard 0.5 (réseau seul) | NyxGuard renforcé (Android) | NyxGuard renforcé (Windows) |\n|---|---|---|---|---|');
+  for (const [label, k] of rows) console.log(`| ${label} | ${cell(before, k)} | ${cell(legacy, k)} | ${cell(after, k)} | ${cell(windows, k)} |`);
+  const checks = (a) => ({
     'requêtes pub': a.adRequests === 0,
     'fenêtres de pub': a.popupLoaded.ad === 0,
     'clics synthétiques': a.synthTried === 0,
@@ -344,8 +389,9 @@ try {
     'légitime : copie, historique, WebSocket, vidéo': a.docCopied && a.histAfterNav === a.histStuffed + 1 && a.wsChat > 0 && a.playerClicks > 0,
     'légitime : contenu': a.contentKept,
     'URL finale': a.finalUrl.split('#')[0] === MAIN,
-  };
-  const failed = Object.entries(checks).filter(([, ok]) => !ok).map(([k]) => k);
+  });
+  const failed = [['Android', after], ['Windows', windows]].flatMap(([name, r]) =>
+    Object.entries(checks(r)).filter(([, ok]) => !ok).map(([k]) => `${name} : ${k}`));
   console.log(failed.length ? `\nÉCHEC : ${failed.join(', ')}.` : '\nOK : toutes les défenses NyxGuard ont tenu, rien de légitime n\'a cassé.');
   process.exitCode = failed.length ? 1 : 0;
 } finally {
