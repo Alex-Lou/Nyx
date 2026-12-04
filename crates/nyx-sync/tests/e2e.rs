@@ -483,3 +483,44 @@ fn adresses_synchronisees_entre_appareils_appaires() {
     assert!(v.address(&uuid).unwrap().is_none());
     assert_converged(&v, &phone.vault());
 }
+
+#[test]
+fn onglet_envoye_livre_au_seul_appareil_appaire() {
+    let (pc, phone, tiers) = (Tmp::new("tab_pc"), Tmp::new("tab_phone"), Tmp::new("tab_tiers"));
+    pair(&pc, &phone, "Pixel");
+    let phone_id = phone.vault().device_id().to_string();
+    let tiers_id = tiers.vault().device_id().to_string();
+    {
+        let v = pc.vault();
+        let e = engine(&v);
+        // Jamais vers un appareil non appairé, ni vers soi-même, ni hors http(s).
+        assert_eq!(sync_err(&e.send_tab(&tiers_id, "https://a.org", "A").unwrap_err()), Some(SyncError::UnknownPeer));
+        assert!(e.send_tab(v.device_id(), "https://a.org", "A").is_err());
+        assert!(e.send_tab(&phone_id, "javascript:alert(1)", "x").is_err());
+        assert!(v.tab_outbox_len().unwrap() == 0);
+        e.send_tab(&phone_id, "https://rust-lang.org/learn", "Apprendre Rust").unwrap();
+        e.send_tab(&phone_id, "https://docs.rs/", "Docs").unwrap();
+        assert_eq!(v.tab_outbox_len().unwrap(), 2, "en attente tant que le téléphone est injoignable");
+    }
+    // Le téléphone se synchronise avec le PC : livraison.
+    let (s, c) = sync(&pc, &phone);
+    assert_eq!((s.tabs_sent, c.tabs_received), (2, 2), "{s:?} {c:?}");
+    assert_eq!(pc.vault().tab_outbox_len().unwrap(), 0, "retirés une fois livrés");
+    let p = phone.vault();
+    let got = p.tab_inbox_take_unseen().unwrap();
+    assert_eq!(got.len(), 2);
+    assert!(got.iter().all(|t| t.from_name == "Nyx" || !t.from_name.is_empty()));
+    assert!(got.iter().any(|t| t.url == "https://rust-lang.org/learn" && t.title == "Apprendre Rust"));
+    drop(p);
+    // Rien de plus à la session suivante.
+    let (s, c) = sync(&pc, &phone);
+    assert_eq!((s.tabs_sent, c.tabs_received), (0, 0));
+
+    // Retrait de l'appareil : ce qui attendait pour lui est oublié.
+    let v = pc.vault();
+    let e = engine(&v);
+    e.send_tab(&phone_id, "https://later.org", "").unwrap();
+    e.revoke(&phone_id).unwrap();
+    assert_eq!(v.tab_outbox_len().unwrap(), 0);
+    assert!(e.send_tab(&phone_id, "https://later.org", "").is_err());
+}

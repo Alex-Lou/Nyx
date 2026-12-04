@@ -237,6 +237,22 @@ impl<'v> SyncEngine<'v> {
         p.save(self.vault)
     }
 
+    /// « Envoyer à un appareil » : met `url` (http(s) seulement) en attente
+    /// pour l'appareil `device_id`, qui doit être un AUTRE appareil actif du
+    /// profil (jamais un inconnu ni un appareil retiré). L'onglet part à la
+    /// prochaine session avec lui (immédiate si la coquille en lance une),
+    /// et expire après 7 jours. Rend l'identifiant de l'envoi.
+    pub fn send_tab(&self, device_id: &str, url: &str, title: &str) -> Result<String> {
+        if device_id == self.device_id() {
+            return Err(anyhow!("impossible de s'envoyer un onglet à soi-même"));
+        }
+        let p = self.profile()?;
+        if p.active().all(|d| d.device_id != device_id) {
+            return Err(SyncError::UnknownPeer.into());
+        }
+        self.vault.tab_enqueue(device_id, url, title)
+    }
+
     /// Révoque un appareil : marqué révoqué (plus aucune session acceptée)
     /// et rotation du secret de profil (nouvelle étiquette de découverte ;
     /// en phase B, nouvelle clé des blobs). Les autres appareils l'apprennent
@@ -251,6 +267,8 @@ impl<'v> SyncEngine<'v> {
             return Err(SyncError::UnknownPeer.into());
         }
         p.save(self.vault)?;
+        // Rien de ce qui attendait ne lui sera plus envoyé.
+        self.vault.tab_outbox_forget(device_id)?;
         self.vault.sync_forget_peer(device_id)
     }
 

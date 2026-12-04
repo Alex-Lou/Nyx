@@ -10,9 +10,16 @@
 //! ```text
 //! I → R  Hello { appareil, profil, filigranes que I a pour R }
 //! R → I  Hello { … }
-//! I → R  Batch { table, enregistrements, upto }*  Done
-//! R → I  Batch*  Done
+//! I → R  Batch { table, enregistrements, upto }*  [Tabs]  Done
+//! R → I  Batch*  [Tabs]  Done
 //! ```
+//!
+//! `Tabs` (« Envoyer à un appareil ») porte les onglets en attente pour CE
+//! pair, authentifié par le handshake KK : un onglet ne part jamais vers un
+//! appareil qui n'est pas appairé et actif. Ils sont retirés de la file
+//! d'envoi une fois la session terminée sans erreur ; le récepteur
+//! dédoublonne par identifiant (une relivraison après coupure est sans
+//! effet).
 //!
 //! Chaque `Batch` est appliqué dans une transaction qui avance aussi le
 //! filigrane (`upto` = `local_hlc` de l'émetteur) : une session coupée
@@ -29,7 +36,7 @@ use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::net::{SocketAddr, TcpListener, TcpStream};
-use vault::{ApplyStats, Change, Record, Table};
+use vault::{ApplyStats, Change, QueuedTab, Record, Table};
 
 use crate::profile::{Device, Profile};
 use crate::wire::{self, hs_read_frame, hs_write, noise, read_frame, Channel};
@@ -45,8 +52,11 @@ pub const BATCH_BYTES: usize = 512 * 1024;
 /// Capacité « table des adresses » (schéma v4 du coffre).
 pub const FEATURE_ADDRESSES: &str = "addresses";
 
+/// Capacité « onglets envoyés » (message `Tabs`).
+pub const FEATURE_TABS: &str = "tabs";
+
 /// Capacités annoncées par cette version.
-const FEATURES: &[&str] = &[FEATURE_ADDRESSES];
+const FEATURES: &[&str] = &[FEATURE_ADDRESSES, FEATURE_TABS];
 
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "m", rename_all = "snake_case")]
@@ -65,6 +75,8 @@ enum Msg {
         ext_watermarks: BTreeMap<String, u64>,
     },
     Batch { table: Table, records: Vec<Record>, upto: u64 },
+    /// Onglets envoyés à ce pair (seulement s'il a annoncé [`FEATURE_TABS`]).
+    Tabs { items: Vec<QueuedTab> },
     Done,
 }
 
@@ -76,6 +88,10 @@ pub struct SyncReport {
     pub sent: usize,
     /// Bilan de l'application des enregistrements reçus.
     pub received: ApplyStats,
+    /// Onglets livrés à ce pair (retirés de la file d'envoi).
+    pub tabs_sent: usize,
+    /// Nouveaux onglets reçus de ce pair (rangés dans la file de réception).
+    pub tabs_received: usize,
 }
 
 /// Bilan d'une synchronisation avec tous les appareils trouvés
@@ -96,6 +112,11 @@ impl SyncSummary {
     /// Des données ont été reçues (l'UI doit relire ses listes).
     pub fn changed(&self) -> bool {
         self.reports.iter().any(|r| r.received.applied > 0)
+    }
+
+    /// Nouveaux onglets reçus, tous appareils (la coquille les signale).
+    pub fn tabs_received(&self) -> usize {
+        self.reports.iter().map(|r| r.tabs_received).sum()
     }
 
     /// Au moins une session a réussi.
@@ -249,14 +270,26 @@ fn run(engine: &SyncEngine, mut ch: Channel, peer: Device, initiator: bool) -> R
         }
     }
     let tables = shared_tables(&features);
-    let (sent, received) = if initiator {
-        let s = send_changes(engine, &mut ch, &watermarks, &tables)?;
-        (s, recv_changes(engine, &mut ch, &peer)?)
+    // Onglets en attente pour ce pair, seulement s'il sait les recevoir.
+    let tabs = if features.iter().any(|f| f == FEATURE_TABS) {
+        vault.tab_outbox_for(&peer.device_id)?
     } else {
-        let r = recv_changes(engine, &mut ch, &peer)?;
-        (send_changes(engine, &mut ch, &watermarks, &tables)?, r)
+        Vec::new()
     };
-    Ok(SyncReport { peer, sent, received })
+    let ((sent, received), tabs_received) = if initiator {
+        let s = send_changes(engine, &mut ch, &watermarks, &tables, &tabs)?;
+        let (r, t) = recv_changes(engine, &mut ch, &peer)?;
+        ((s, r), t)
+    } else {
+        let (r, t) = recv_changes(engine, &mut ch, &peer)?;
+        ((send_changes(engine, &mut ch, &watermarks, &tables, &tabs)?, r), t)
+    };
+    // Session complète : les onglets envoyés sont livrés.
+    if !tabs.is_empty() {
+        let ids: Vec<String> = tabs.iter().map(|t| t.id.clone()).collect();
+        vault.tab_outbox_remove(&ids)?;
+    }
+    Ok(SyncReport { peer, sent, received, tabs_sent: tabs.len(), tabs_received })
 }
 
 /// Découpe `changes` en lots ≤ [`BATCH_BYTES`]. Le `upto` d'un lot ne
@@ -301,6 +334,7 @@ fn send_changes(
     ch: &mut Channel,
     their_wm: &BTreeMap<Table, u64>,
     tables: &[Table],
+    tabs: &[QueuedTab],
 ) -> Result<usize> {
     let mut sent = 0;
     for &t in tables {
@@ -315,12 +349,18 @@ fn send_changes(
             after = next;
         }
     }
+    if !tabs.is_empty() {
+        ch.send_json(&Msg::Tabs { items: tabs.to_vec() })?;
+    }
     ch.send_json(&Msg::Done)?;
     Ok(sent)
 }
 
-fn recv_changes(engine: &SyncEngine, ch: &mut Channel, peer: &Device) -> Result<ApplyStats> {
+/// Reçoit les lots du pair jusqu'à `Done` ; rend le bilan et le nombre de
+/// nouveaux onglets reçus.
+fn recv_changes(engine: &SyncEngine, ch: &mut Channel, peer: &Device) -> Result<(ApplyStats, usize)> {
     let mut total = ApplyStats::default();
+    let mut tabs = 0;
     loop {
         match ch.recv_json::<Msg>()? {
             Msg::Batch { table, records, upto } => {
@@ -330,7 +370,13 @@ fn recv_changes(engine: &SyncEngine, ch: &mut Channel, peer: &Device) -> Result<
                 total.skipped += s.skipped;
                 total.rejected += s.rejected + bad.len();
             }
-            Msg::Done => return Ok(total),
+            Msg::Tabs { items } => {
+                if items.len() > vault::tab_queue::MAX_QUEUED {
+                    bail!(SyncError::Protocol("trop d'onglets envoyés"));
+                }
+                tabs += engine.vault().tab_inbox_add(&peer.device_id, &peer.name, &items)?;
+            }
+            Msg::Done => return Ok((total, tabs)),
             Msg::Hello { .. } => bail!(SyncError::Protocol("Hello inattendu")),
         }
     }
@@ -359,6 +405,8 @@ mod tests {
             peer: Device { device_id: name.into(), name: name.into(), public_key: [1; 32], added_at: 0, revoked: false },
             sent,
             received: ApplyStats { applied, ..ApplyStats::default() },
+            tabs_sent: 0,
+            tabs_received: 0,
         }
     }
 
