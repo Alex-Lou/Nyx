@@ -71,6 +71,10 @@
         if (on === open) return;
         open = on;
         if (on) {
+            // Ambiance posée depuis l'app après le chargement (accueil de
+            // première ouverture) : c'est elle la référence d'« Annuler ».
+            const s = NT.saved();
+            if (s && NT.themes().some(t => t.id === s)) saved = s;
             if (!built) build();
             if (!painted) paint();
             sync(NT.current());

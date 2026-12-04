@@ -37,6 +37,7 @@ scripts!(
     "theme-meduses.js",
     "theme-solaire.js",
     "picker.js",
+    "shortcuts.js",
 );
 
 /// Type MIME des scripts.

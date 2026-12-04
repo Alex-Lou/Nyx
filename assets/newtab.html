@@ -186,6 +186,57 @@ main * { pointer-events: auto; }
 .picker-scrim[hidden] { display: none; }
 @media (max-width: 600px) { .fx-hint { bottom: calc(env(safe-area-inset-bottom, 0px) + 88px); font-size: 11.5px; } }
 @media (prefers-reduced-motion: reduce) { .picker, .picker-tile, .picker-actions, .picker-bubble, .picker-bubble .dot { transition: none; } }
+/* ── Raccourcis (assets/newtab/shortcuts.js) : bloc isolé ──────────────
+   Sous la recherche, en position absolue (le titre et la recherche ne
+   bougent jamais). Verre dépoli, jamais de pavé opaque ; transitions
+   d'opacité seulement. Absent tant que l'app n'a rien envoyé (desktop). */
+.sc { position: absolute; left: 0; right: 0; top: calc(100% + 14px); z-index: 11; pointer-events: none; }
+.sc[hidden] { display: none; }
+.sc * { pointer-events: auto; }
+.sc-strip, .sc-panel {
+    background: var(--nyx-sc-glass, color-mix(in srgb, var(--nyx-bg, #05070b) 34%, transparent));
+    backdrop-filter: blur(18px) saturate(160%); -webkit-backdrop-filter: blur(18px) saturate(160%);
+    border: 1px solid var(--nyx-glass-edge, rgba(120,130,200,.14));
+    box-shadow: inset 0 1px 0 var(--nyx-glass-sheen, rgba(255,255,255,.05));
+}
+.sc-strip {
+    position: absolute; left: 50%; top: 0; transform: translateX(-50%);
+    display: flex; gap: 10px; padding: 7px 10px; border-radius: 26px; opacity: .78;
+    transition: opacity .6s ease;
+}
+.sc-strip[hidden] { display: none; }
+.sc.dim .sc-strip { opacity: .18; transition: opacity .25s ease; }
+.sc.open .sc-strip { opacity: 0; visibility: hidden; transition: opacity .2s, visibility 0s linear .2s; }
+.sc-strip .sc-tile { padding: 0; }
+.sc-strip .sc-ico { width: 34px; height: 34px; font-size: 13px; }
+.sc-panel {
+    position: absolute; left: 0; right: 0; top: 0; padding: 14px 10px 12px; border-radius: 20px;
+    opacity: 0; visibility: hidden; transform: translateY(-4px);
+    transition: opacity .22s ease, transform .22s ease, visibility 0s linear .22s;
+}
+.sc.open .sc-panel { opacity: 1; visibility: visible; transform: none; transition-delay: 0s; }
+.sc-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px 6px; }
+.sc-tile {
+    display: flex; flex-direction: column; align-items: center; gap: 5px; min-width: 0;
+    background: none; border: 0; padding: 2px; color: var(--nyx-text, #dde4ff); font: inherit; cursor: pointer;
+    -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none; user-select: none;
+}
+.sc-ico {
+    width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; overflow: hidden; flex: none;
+    color: var(--c, #c8d6ff); font-weight: 600; font-size: 16px;
+    background: var(--nyx-kbd-bg, rgba(255,255,255,.05)); border: 1px solid var(--nyx-glass-edge, rgba(120,130,200,.16));
+}
+.sc-ico img { width: 60%; height: 60%; object-fit: contain; }
+.sc-add .sc-ico { border-style: dashed; color: var(--nyx-dim, #7078a8); font-weight: 400; font-size: 20px; }
+.sc-name { max-width: 100%; font-size: 11px; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: .85; }
+.sc-tile:focus-visible, .sc-site:focus-visible { outline: 2px solid var(--nyx-aurora, #4af2c8); outline-offset: 2px; border-radius: 12px; }
+.sc-recent { display: flex; align-items: center; gap: 6px; margin-top: 12px; padding-top: 10px; overflow: hidden;
+    border-top: 1px solid var(--nyx-glass-edge, rgba(120,130,200,.12)); }
+.sc-recent-h { flex: none; font-size: 10px; letter-spacing: .12em; text-transform: uppercase; color: var(--nyx-dim, #7078a8); margin-right: 2px; }
+.sc-site { min-width: 0; max-width: 34%; flex: 0 1 auto; padding: 5px 10px; border-radius: 12px; font-size: 11.5px; font-family: inherit;
+    color: var(--nyx-text, #dde4ff); background: var(--nyx-kbd-bg, rgba(255,255,255,.04)); border: 1px solid var(--nyx-glass-edge, rgba(120,130,200,.14));
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+@media (prefers-reduced-motion: reduce) { .sc-strip, .sc.dim .sc-strip, .sc.open .sc-strip, .sc-panel, .sc.open .sc-panel { transition: none; transform: none; } }
 </style>
 </head>
 <body>
@@ -207,6 +258,11 @@ main * { pointer-events: auto; }
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
         <input name="q" placeholder="Rechercher…" spellcheck="false">
     </form>
+    <!-- Raccourcis : remplis par shortcuts.js (app Android seulement). -->
+    <div class="sc" id="sc" hidden>
+        <div class="sc-strip" id="sc-strip" aria-label="Raccourcis"></div>
+        <div class="sc-panel" id="sc-panel" role="group" aria-label="Raccourcis" aria-hidden="true"></div>
+    </div>
 </main>
 
 <p class="fx-hint" id="fx-hint"></p>
@@ -225,7 +281,7 @@ main * { pointer-events: auto; }
 <button type="button" class="picker-bubble" id="picker-bubble" aria-label="Changer d'ambiance" aria-expanded="false" aria-controls="picker"><span class="dot"></span></button>
 
 <!-- Fonds animés : scripts du dossier newtab/ (liste blanche côté coquilles :
-     nyx_core::newtab_assets). Ordre : noyau, outils GL, scène 3D, thèmes, sélecteur. -->
+     nyx_core::newtab_assets). Ordre : noyau, outils GL, scène 3D, thèmes, sélecteur, raccourcis. -->
 <script defer src="/newtab/core.js"></script>
 <script defer src="/newtab/gl-util.js"></script>
 <script defer src="/newtab/stage3d.js"></script>
@@ -242,5 +298,6 @@ main * { pointer-events: auto; }
 <script defer src="/newtab/theme-meduses.js"></script>
 <script defer src="/newtab/theme-solaire.js"></script>
 <script defer src="/newtab/picker.js"></script>
+<script defer src="/newtab/shortcuts.js"></script>
 </body>
 </html>
