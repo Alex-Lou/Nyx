@@ -73,6 +73,8 @@ class LibraryActivity : AppCompatActivity() {
             MODE_BOOKMARKS to R.string.bookmarks_title,
             MODE_HISTORY to R.string.history_title,
             MODE_PASSWORDS to R.string.passwords_title,
+            // Adresses (cf. AddressesPanel).
+            MODE_ADDRESSES to R.string.addresses_title,
         )) {
             tabsBar.addView(
                 NyxUi.textButton(this, getString(label)) { switchMode(key) }.apply { tag = key },
@@ -156,6 +158,7 @@ class LibraryActivity : AppCompatActivity() {
         when (mode) {
             MODE_HISTORY -> renderHistory()
             MODE_PASSWORDS -> renderPasswords()
+            MODE_ADDRESSES -> AddressesPanel.render(this, list) { render() }
             else -> renderBookmarks()
         }
     }
@@ -273,6 +276,7 @@ class LibraryActivity : AppCompatActivity() {
         const val MODE_BOOKMARKS = "bookmarks"
         const val MODE_HISTORY = "history"
         const val MODE_PASSWORDS = "passwords"
+        const val MODE_ADDRESSES = "addresses"
         private const val KEY_MODE = "mode"
         private const val MASK = "••••••••"
 

@@ -73,6 +73,9 @@ class MainActivity : AppCompatActivity() {
     /** Coffre : capture + pré-remplissage des mots de passe (cf. [PasswordCapture]). */
     private lateinit var capture: PasswordCapture
 
+    /** Coffre : remplissage des adresses sur appui (cf. [AddressAutofill]). */
+    private val addresses by lazy { AddressAutofill(this) }
+
     /** Miniature automatique des vidéos (cf. [VideoPip]). */
     private lateinit var pip: VideoPip
 
@@ -161,6 +164,8 @@ class MainActivity : AppCompatActivity() {
         // suggestions distantes depuis un onglet privé.
         suggestions = Suggestions(this, address, container, { current?.isPrivate == true }) { go(it) }
         bindChrome()
+        // Onglets reçus d'un autre appareil (cf. TabInbox).
+        TabInbox.attach(this)
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() = onBack()
@@ -392,6 +397,8 @@ class MainActivity : AppCompatActivity() {
             .enabled(canPrivate)
             .summary(if (canPrivate) null else getString(R.string.private_unavailable))
         menu.add(MENU_FIND, R.string.find_in_page, GROUP_PAGE)
+        // Envoyer à un appareil lié (cf. SendTab).
+        menu.add(MENU_SEND_TAB, R.string.send_tab_menu, GROUP_PAGE).enabled(canStar && tab?.isPrivate != true)
         menu.add(MENU_DESKTOP, R.string.menu_desktop, GROUP_PAGE)
             .checkable(tab?.desktop == true)
             .enabled(tab != null)
@@ -422,6 +429,7 @@ class MainActivity : AppCompatActivity() {
                 MENU_NEW_TAB -> openTab(null)
                 MENU_PRIVATE_TAB -> openTab(null, isPrivate = true)
                 MENU_FIND -> openFindBar()
+                MENU_SEND_TAB -> tab?.let { SendTab.show(this, it.pageUrl, it.title) }
                 MENU_DESKTOP -> toggleDesktop()
                 MENU_READER -> tab?.let { ReaderMode.open(this, it) }
                 MENU_NO_DARKEN -> tab?.let { SiteDarkening.toggleSite(this, it.webView, it.pageUrl, it.isPrivate) }
@@ -798,6 +806,7 @@ class MainActivity : AppCompatActivity() {
         }
         // Onglet privé : aucune capture ni pré-remplissage de mot de passe.
         if (!tab.isPrivate) capture.attach(webView)
+        if (!tab.isPrivate) addresses.attach(webView)
         pip.attach(webView)
         return webView
     }
@@ -1140,6 +1149,8 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         UpdateChecker.removeListener(onUpdateState)
         capture.release()
+        addresses.release()
+        TabInbox.detach(this)
         suggestions.release()
         session.release()
         val hadPrivate = tabs.any { it.isPrivate }
@@ -1173,6 +1184,7 @@ class MainActivity : AppCompatActivity() {
         override fun onPageFinished(view: WebView, url: String?) {
             if (url != null) tab.pageUrl = url
             if (!tab.isPrivate) capture.onPageFinished(view, url)
+            if (!tab.isPrivate) addresses.onPageFinished(view, url)
             if (tab === current) {
                 refreshAddress()
                 refreshNav()
@@ -1230,6 +1242,7 @@ class MainActivity : AppCompatActivity() {
         const val MENU_PRIVATE_TAB = 14
         const val MENU_READER = 15
         const val MENU_NO_DARKEN = 16
+        const val MENU_SEND_TAB = 41
 
         // Groupes du menu principal (séparateur entre deux groupes).
         const val GROUP_UPDATE = 0

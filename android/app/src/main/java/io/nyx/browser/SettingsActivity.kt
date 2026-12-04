@@ -260,6 +260,24 @@ class SettingsActivity : AppCompatActivity() {
             )
         })
 
+        // Sauvegarde du coffre (cf. BackupActivity).
+        content.addView(NyxUi.section(this, getString(R.string.backup_title)))
+        content.addView(NyxUi.row(this).apply {
+            isClickable = true
+            isFocusable = true
+            setOnClickListener {
+                startActivity(Intent(this@SettingsActivity, BackupActivity::class.java))
+            }
+            addView(
+                NyxUi.twoLines(
+                    this@SettingsActivity,
+                    getString(R.string.backup_export),
+                    getString(R.string.backup_settings_desc),
+                ),
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+            )
+        })
+
         content.addView(NyxUi.section(this, getString(R.string.settings_sync)))
         content.addView(NyxUi.row(this).apply {
             isClickable = true

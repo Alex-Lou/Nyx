@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Adresses, sauvegarde du coffre, envoi d'onglets (NyxCoffre). -->
+<resources>
+    <!-- Adresses : écran de la bibliothèque -->
+    <string name="addresses_title">Adresses</string>
+    <string name="addresses_empty">Aucune adresse enregistrée.\nAjoutez-en une, ou laissez Nyx vous proposer d\'enregistrer celle que vous saisissez sur un site.</string>
+    <string name="address_add">Ajouter une adresse</string>
+    <string name="address_edit">Modifier</string>
+    <string name="address_edit_title">Adresse</string>
+    <string name="address_new_title">Nouvelle adresse</string>
+    <string name="address_label_hint">Étiquette (Maison, Travail…)</string>
+    <string name="address_name_hint">Nom complet</string>
+    <string name="address_street_hint">Rue (une ligne par ligne d\'adresse)</string>
+    <string name="address_postal_hint">Code postal</string>
+    <string name="address_city_hint">Ville</string>
+    <string name="address_country_hint">Pays</string>
+    <string name="address_phone_hint">Téléphone</string>
+    <string name="address_email_hint">E-mail</string>
+    <string name="address_save">Enregistrer</string>
+    <string name="address_saved">Adresse enregistrée</string>
+    <string name="address_save_failed">Enregistrement impossible : %1$s</string>
+    <string name="address_delete_confirm">Supprimer l\'adresse « %1$s » ? Elle sera aussi retirée de vos appareils liés.</string>
+    <string name="address_offer_switch">Proposer d\'enregistrer les adresses saisies</string>
+    <string name="address_offer_desc">Après l\'envoi d\'un formulaire d\'adresse, Nyx demande avant d\'enregistrer. Jamais en navigation privée.</string>
+
+    <!-- Adresses : remplissage et proposition d'enregistrement -->
+    <string name="address_fill_with">Remplir avec : %1$s</string>
+    <string name="address_fill_ignore">Ne pas remplir</string>
+    <string name="address_offer_title">Adresse</string>
+    <string name="address_offer_saved">Adresse enregistrée dans le coffre</string>
+
+    <!-- Sauvegarde du coffre -->
+    <string name="backup_title">Sauvegarde du coffre</string>
+    <string name="backup_settings_desc">Exporter une sauvegarde chiffrée, ou en restaurer une</string>
+    <string name="backup_intro">Un seul fichier chiffré contient vos mots de passe, favoris, adresses et réglages, et l\'historique si vous le cochez. Gardez-le où vous voulez : il est illisible sans la phrase de passe choisie ici.</string>
+    <string name="backup_warning">Sans la phrase de passe, la sauvegarde est illisible : personne ne peut la récupérer.</string>
+    <string name="backup_export_section">Exporter</string>
+    <string name="backup_export">Exporter une sauvegarde chiffrée</string>
+    <string name="backup_include_history">Inclure l\'historique</string>
+    <string name="backup_passphrase_hint">Phrase de passe (12 caractères au moins)</string>
+    <string name="backup_confirm_hint">Confirmer la phrase de passe</string>
+    <string name="backup_exporting">Chiffrement en cours…</string>
+    <string name="backup_exported">Sauvegarde enregistrée : %1$s</string>
+    <string name="backup_export_failed">Exportation impossible</string>
+    <string name="backup_write_failed">Écriture du fichier impossible</string>
+    <string name="backup_restore_section">Restaurer</string>
+    <string name="backup_restore">Restaurer une sauvegarde</string>
+    <string name="backup_restore_desc">Les données de la sauvegarde sont fusionnées avec celles du coffre : ce qui est plus récent ici est conservé.</string>
+    <string name="backup_restore_title">Phrase de passe de la sauvegarde</string>
+    <string name="backup_restoring">Déchiffrement en cours…</string>
+    <string name="backup_read_failed">Lecture du fichier impossible</string>
+    <string name="backup_too_large">Fichier trop volumineux pour une sauvegarde Nyx</string>
+    <string name="backup_result_title">Restauration</string>
+    <string name="backup_lost">L\'écran a été recréé pendant l\'opération : recommencez.</string>
+
+    <!-- Envoyer à un appareil -->
+    <string name="send_tab_menu">Envoyer à…</string>
+    <string name="send_tab_title">Envoyer à un appareil</string>
+    <string name="send_tab_none">Aucun appareil lié. Associez un appareil dans Réglages › Appareils liés.</string>
+    <string name="send_tab_queued">Envoi à %1$s : l\'onglet partira à la prochaine synchronisation</string>
+    <string name="send_tab_delivered">Onglet envoyé à %1$s</string>
+    <string name="send_tab_failed">Envoi impossible : %1$s</string>
+    <string name="send_tab_not_web">Seules les pages web peuvent être envoyées</string>
+    <string name="tab_received_channel">Onglets reçus</string>
+    <string name="tab_received_channel_desc">Pages envoyées depuis vos autres appareils Nyx</string>
+    <string name="tab_received">Onglet reçu de %1$s : %2$s</string>
+    <string name="tab_received_open">Ouvrir</string>
+    <string name="tab_received_dismiss">Ignorer</string>
+</resources>
