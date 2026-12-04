@@ -9,17 +9,18 @@
 //! * la boucle `serve_stream` (connexions entrantes des autres appareils) ;
 //! * une synchronisation sortante (`discovery::sync_all`) au démarrage,
 //!   toutes les 5 minutes et à la demande ;
-//! * l'appairage côté PC (`pairing::host_until`) : l'offre (QR), puis le
-//!   code à 6 chiffres, sont envoyés à l'UI par [`Event`] ; la réponse de
-//!   l'utilisateur revient par [`Cmd::PairAnswer`]. Le thread UI n'attend
-//!   jamais.
+//! * l'appairage côté PC (`pairing::host_until`) : l'offre (QR + code à
+//!   saisir + adresse), puis, pour la saisie du code seulement, le code de
+//!   vérification, sont envoyés à l'UI par [`Event`] ; c'est le téléphone
+//!   qui confirme, le PC n'a qu'« Annuler » ([`Cmd::PairCancel`]). Annonce
+//!   mDNS `_nyx-pair._tcp` pendant l'offre. Le thread UI n'attend jamais.
 //!
 //! Arrêt : drapeau vérifié toutes les 200 ms (et pendant l'attente du
 //! téléphone) ; [`Service::stop`] attend la fin au plus le délai donné puis
 //! détache le thread (une session en cours est bornée par ses délais d'E/S).
 
 use std::io::ErrorKind;
-use std::net::{IpAddr, Ipv4Addr, TcpListener, TcpStream};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -27,22 +28,25 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use nyx_sync::discovery::{self, Advertiser};
-use nyx_sync::{hlc, pairing, SyncEngine, SyncSummary};
+use nyx_sync::discovery::{self, Advertiser, PairAdvertiser};
+use nyx_sync::pairing::HostStep;
+use nyx_sync::{hlc, pairing, SyncEngine, SyncError, SyncSummary};
 use serde::{Deserialize, Serialize};
 use vault::{Key, Vault};
 
-use crate::qr;
+use crate::{firewall, qr};
 
 /// Synchronisation sortante périodique.
 pub const PERIOD: Duration = Duration::from_secs(5 * 60);
 /// Durée de la recherche mDNS d'une synchronisation sortante.
 pub const BROWSE: Duration = Duration::from_secs(3);
-/// Délai d'E/S pendant l'appairage : l'humain compare les codes.
+/// Délai d'E/S pendant l'appairage (un téléphone d'une version précédente
+/// fait encore comparer un code à son utilisateur avant de répondre).
 pub const PAIR_IO_TIMEOUT: Duration = Duration::from_secs(120);
-/// Attente de la réponse de l'utilisateur (< délai d'E/S du téléphone).
-const CONFIRM_TIMEOUT: Duration = Duration::from_secs(110);
 const TICK: Duration = Duration::from_millis(200);
+/// Ajouté au message d'échec quand aucun téléphone n'a pu joindre le PC.
+pub const NOBODY_CAME: &str = "Aucun téléphone n'a pu joindre ce PC : le pare-feu Windows ou un réseau en \
+profil « Public » bloque probablement Nyx. Voir Paramètres › Appareils liés › « Autoriser Nyx dans le pare-feu ».";
 /// Dernière synchronisation (réglage local : ne quitte jamais l'appareil).
 pub const LAST_SYNC_KEY: &str = "local.sync.last";
 
@@ -79,10 +83,8 @@ impl Config {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Cmd {
     SyncNow,
-    /// Afficher une offre d'appairage (QR) et attendre le téléphone.
+    /// Afficher une offre d'appairage (QR + code) et attendre le téléphone.
     Pair,
-    /// Réponse à « Les codes correspondent ? ».
-    PairAnswer(bool),
     PairCancel,
     Rename(String),
     Revoke(String),
@@ -114,12 +116,19 @@ pub enum Event {
     Devices(Vec<DeviceRow>),
     /// Dernière synchronisation connue au démarrage.
     LastSync(LastSync),
-    /// Offre à afficher : QR (SVG), chaîne à saisir, expiration (ms epoch).
-    PairOffer { offer: String, qr_svg: String, expires_at_ms: u64 },
-    /// Un téléphone est connecté : code à comparer + son nom.
-    PairCode { code: String, device: String },
-    /// Fin de l'appairage : nom de l'appareil ajouté, ou message d'erreur.
-    PairDone(Result<String, String>),
+    /// Réseau actif en profil « Public » (`None` : inconnu).
+    Network { public: Option<bool> },
+    /// Offre à afficher : QR (SVG) et sa chaîne, code à saisir sur le
+    /// téléphone sans caméra, adresses `ip:port` du PC, expiration (ms epoch).
+    PairOffer { offer: String, qr_svg: String, code: String, addrs: Vec<String>, expires_at_ms: u64 },
+    /// Saisie du code : téléphone connecté (handshake fait), afficher le
+    /// code de vérification ; c'est le téléphone qui confirme.
+    PairVerify { code: String, device: String },
+    /// Retour à l'attente (code erroné, téléphone parti).
+    PairWaiting,
+    /// Fin de l'appairage : nom de l'appareil ajouté, ou message d'erreur ;
+    /// `nobody_came` : expiré sans qu'aucun téléphone n'ait pu se connecter.
+    PairDone { result: Result<String, String>, nobody_came: bool },
     /// Synchronisation terminée ; `changed` = données reçues → relire l'état.
     Synced { last: LastSync, changed: bool },
     /// Message ponctuel (renommage, révocation…).
@@ -273,9 +282,13 @@ impl<E: Fn(Event)> Worker<E> {
             }
             Err(e) => (self.emit)(Event::Listening {
                 port: None,
-                error: Some(format!("Aucun port libre entre 47420 et 47429 ({e})")),
+                error: Some(format!(
+                    "Nyx ne peut pas écouter sur le réseau local : aucun port libre entre 47420 et 47429 ({e}). \
+                     Fermez une autre instance de Nyx ou le logiciel qui occupe ces ports, puis relancez Nyx."
+                )),
             }),
         }
+        (self.emit)(Event::Network { public: firewall::public_network() });
 
         let mut next = Instant::now();
         while !self.stopped() {
@@ -355,8 +368,8 @@ impl<E: Fn(Event)> Worker<E> {
         match cmd {
             Cmd::SyncNow => self.sync_round(st, true),
             Cmd::Pair => {
-                let result = self.pair(st);
-                (self.emit)(Event::PairDone(result));
+                let (result, nobody_came) = self.pair(st);
+                (self.emit)(Event::PairDone { result, nobody_came });
                 (self.emit)(Event::Devices(rows(&st.engine)));
             }
             Cmd::Rename(name) => {
@@ -379,25 +392,42 @@ impl<E: Fn(Event)> Worker<E> {
                 (self.emit)(Event::Devices(rows(&st.engine)));
                 (self.emit)(Event::Notice(msg));
             }
-            Cmd::PairAnswer(_) | Cmd::PairCancel => {}
+            Cmd::PairCancel => {}
         }
     }
 
-    fn pair(&self, st: &mut State) -> Result<String, String> {
+    /// Appairage côté PC : (résultat, personne n'a pu se connecter).
+    fn pair(&self, st: &mut State) -> (Result<String, String>, bool) {
+        (self.emit)(Event::Network { public: firewall::public_network() });
         let Some(listener) = st.listener.as_ref() else {
-            return Err("Service de synchronisation indisponible (aucun port réseau libre)".into());
+            return (
+                Err("Service de synchronisation indisponible : Nyx n'a pu ouvrir aucun port réseau (47420 à 47429)".into()),
+                false,
+            );
         };
         let addrs: Vec<IpAddr> = match &self.cfg.offer_addrs {
             Some(a) => a.clone(),
             None => pairing::lan_addrs().into_iter().filter(|ip| ip.is_ipv4() == self.cfg.bind.is_ipv4()).collect(),
         };
         if addrs.is_empty() {
-            return Err("Aucune adresse sur le réseau local : connectez ce PC au Wi-Fi ou au réseau filaire".into());
+            return (Err("Aucune adresse sur le réseau local : connectez ce PC au Wi-Fi ou au réseau filaire".into()), false);
         }
-        let mut offer = pairing::Offer::new(&st.engine, addrs, st.port).map_err(|e| nyx_sync::user_message(&e))?;
+        let mut offer = match pairing::Offer::new(&st.engine, addrs, st.port) {
+            Ok(o) => o,
+            Err(e) => return (Err(nyx_sync::user_message(&e)), false),
+        };
         let encoded = offer.encode();
-        let qr_svg = qr::svg(&encoded).ok_or("QR code impossible à générer")?;
-        (self.emit)(Event::PairOffer { offer: encoded, qr_svg, expires_at_ms: offer.info().expires_at * 1000 });
+        let Some(qr_svg) = qr::svg(&encoded) else { return (Err("QR code impossible à générer".into()), false) };
+        let port = st.port;
+        (self.emit)(Event::PairOffer {
+            offer: encoded,
+            qr_svg,
+            code: offer.manual_code().to_string(),
+            addrs: offer.info().addrs.iter().map(|ip| SocketAddr::new(*ip, port).to_string()).collect(),
+            expires_at_ms: offer.info().expires_at * 1000,
+        });
+        // Le téléphone qui saisit le code trouve ce PC sans taper d'adresse.
+        let _announce = if self.cfg.mdns { PairAdvertiser::start(port).ok() } else { None };
 
         st.engine.set_io_timeout(PAIR_IO_TIMEOUT);
         let result = pairing::host_until(
@@ -405,26 +435,30 @@ impl<E: Fn(Event)> Worker<E> {
             listener,
             &mut offer,
             || self.stopped() || self.pair_cancel.load(Ordering::SeqCst),
-            |code, dev| self.confirm(code, &dev.name),
+            |step| match step {
+                HostStep::Verify { sas, device } => {
+                    (self.emit)(Event::PairVerify { code: sas.to_string(), device: device.name.clone() })
+                }
+                HostStep::Waiting => (self.emit)(Event::PairWaiting),
+            },
         );
         let _ = listener.set_nonblocking(true);
         st.engine.set_io_timeout(nyx_sync::DEFAULT_IO_TIMEOUT);
-        result.map(|d| d.name).map_err(|e| nyx_sync::user_message(&e))
-    }
-
-    /// Code affiché, attente de la réponse de l'utilisateur (sur ce thread).
-    fn confirm(&self, code: &str, device: &str) -> bool {
-        (self.emit)(Event::PairCode { code: code.to_string(), device: device.to_string() });
-        let deadline = Instant::now() + CONFIRM_TIMEOUT;
-        loop {
-            if self.stopped() || self.pair_cancel.load(Ordering::SeqCst) {
-                return false;
-            }
-            let Some(left) = deadline.checked_duration_since(Instant::now()) else { return false };
-            match self.rx.recv_timeout(left.min(TICK)) {
-                Ok(Cmd::PairAnswer(yes)) => return yes,
-                Ok(Cmd::PairCancel) | Err(RecvTimeoutError::Disconnected) => return false,
-                Ok(_) | Err(RecvTimeoutError::Timeout) => {}
+        match result {
+            Ok(d) => (Ok(d.name), false),
+            Err(e) => {
+                let expired = e.downcast_ref::<SyncError>() == Some(&SyncError::OfferExpired);
+                let nobody_came = expired && offer.connections() == 0;
+                let mut msg = if expired {
+                    "Délai de 2 minutes dépassé : l'appairage a été annulé. « Ajouter un téléphone » pour recommencer."
+                        .to_string()
+                } else {
+                    nyx_sync::user_message(&e)
+                };
+                if nobody_came {
+                    msg = format!("{msg} {NOBODY_CAME}");
+                }
+                (Err(msg), nobody_came)
             }
         }
     }
@@ -501,41 +535,35 @@ mod tests {
         let (svc, rx) = start(&pc);
         let port = port(&rx);
         svc.send(Cmd::Pair);
-        let (offer, svg) = wait_for(&rx, |e| match e {
-            Event::PairOffer { offer, qr_svg, expires_at_ms } => {
+        let (offer, svg, code, addrs) = wait_for(&rx, |e| match e {
+            Event::PairOffer { offer, qr_svg, code, addrs, expires_at_ms } => {
                 assert!(expires_at_ms > now_ms());
-                Some((offer, qr_svg))
+                assert!(expires_at_ms <= now_ms() + 120_000, "2 minutes");
+                Some((offer, qr_svg, code, addrs))
             }
             _ => None,
         });
         assert!(offer.starts_with("nyxpair:v1:") && svg.starts_with("<?xml"));
+        assert_eq!(code.len(), 6);
+        assert_eq!(addrs, vec![format!("127.0.0.1:{port}")], "adresse affichée à côté du QR");
 
+        // QR : aucun code à comparer, ni sur le PC ni sur le téléphone.
         let phone_path = phone.0.clone();
         let guest = std::thread::spawn(move || {
             let v = Vault::open(&phone_path, "pw").unwrap();
             let e = SyncEngine::open(&v).unwrap();
-            let mut seen = String::new();
-            let pc = pairing::accept(&offer, &e, "Pixel", |code, _| {
-                seen = code.to_string();
-                true
-            })
-            .map(|d| d.name);
-            (pc, seen)
+            pairing::accept(&offer, &e, "Pixel").map(|d| d.name)
         });
-        let (code, device) = wait_for(&rx, |e| match e {
-            Event::PairCode { code, device } => Some((code, device)),
-            _ => None,
-        });
-        assert_eq!(device, "Pixel");
-        svc.send(Cmd::PairAnswer(true));
         let done = wait_for(&rx, |e| match e {
-            Event::PairDone(r) => Some(r),
+            Event::PairVerify { .. } => panic!("QR : rien à vérifier"),
+            Event::PairDone { result, nobody_came } => {
+                assert!(!nobody_came);
+                Some(result)
+            }
             _ => None,
         });
         assert_eq!(done, Ok("Pixel".to_string()));
-        let (pc_name, guest_code) = guest.join().unwrap();
-        assert_eq!(pc_name.expect("accept"), "Nyx");
-        assert_eq!(guest_code, code, "mêmes codes des deux côtés");
+        assert_eq!(guest.join().unwrap().expect("accept"), "Nyx");
         let devices = wait_for(&rx, |e| match e {
             Event::Devices(d) if d.len() == 2 => Some(d),
             _ => None,
@@ -562,40 +590,83 @@ mod tests {
         assert_eq!(read_last(&v).map(|l| l.ok), Some(true), "dernière synchro persistée");
     }
 
+    fn pair_offer(rx: &Receiver<Event>) -> (String, String) {
+        wait_for(rx, |e| match e {
+            Event::PairOffer { code, addrs, .. } => Some((code, addrs[0].clone())),
+            _ => None,
+        })
+    }
+
+    fn pair_done(rx: &Receiver<Event>) -> Result<String, String> {
+        wait_for(rx, |e| match e {
+            Event::PairDone { result, .. } => Some(result),
+            _ => None,
+        })
+    }
+
     #[test]
-    fn appairage_refuse_ou_annule() {
-        let (pc, phone) = (Tmp::new("refuse_pc"), Tmp::new("refuse_phone"));
+    fn saisie_du_code_verifiee_sur_le_telephone() {
+        let (pc, phone) = (Tmp::new("manual_pc"), Tmp::new("manual_phone"));
         let (svc, rx) = start(&pc);
         port(&rx);
         svc.send(Cmd::Pair);
-        let offer = wait_for(&rx, |e| match e {
-            Event::PairOffer { offer, .. } => Some(offer),
-            _ => None,
-        });
+        let (code, addr) = pair_offer(&rx);
         let phone_path = phone.0.clone();
         let guest = std::thread::spawn(move || {
             let v = Vault::open(&phone_path, "pw").unwrap();
             let e = SyncEngine::open(&v).unwrap();
-            pairing::accept(&offer, &e, "Intrus", |_, _| true).is_err()
+            let seen = std::cell::RefCell::new(String::new());
+            let r = pairing::accept_manual(&code, &[addr.parse().unwrap()], &e, "Pixel", |sas| {
+                *seen.borrow_mut() = sas.to_string();
+                true
+            });
+            (r.map(|d| d.name), seen.into_inner())
         });
-        wait_for(&rx, |e| matches!(e, Event::PairCode { .. }).then_some(()));
-        svc.send(Cmd::PairAnswer(false));
-        let done = wait_for(&rx, |e| match e {
-            Event::PairDone(r) => Some(r),
+        let (pc_code, device) = wait_for(&rx, |e| match e {
+            Event::PairVerify { code, device } => Some((code, device)),
             _ => None,
         });
-        assert_eq!(done, Err("Appairage annulé".to_string()));
-        assert!(guest.join().unwrap(), "le téléphone voit le refus");
+        assert_eq!(device, "Pixel");
+        assert_eq!(pair_done(&rx), Ok("Pixel".to_string()), "validé par le téléphone, sans clic sur le PC");
+        let (r, phone_code) = guest.join().unwrap();
+        assert_eq!(r.expect("accept_manual"), "Nyx");
+        assert_eq!(phone_code, pc_code, "même code sur les deux écrans");
+        assert!(svc.stop(Duration::from_secs(5)));
+    }
+
+    #[test]
+    fn appairage_annule_sur_le_pc() {
+        let (pc, phone) = (Tmp::new("refuse_pc"), Tmp::new("refuse_phone"));
+        let (svc, rx) = start(&pc);
+        port(&rx);
+        svc.send(Cmd::Pair);
+        let (code, addr) = pair_offer(&rx);
+        // « Annuler » sur le PC pendant que le téléphone affiche la question.
+        let (asked_tx, asked_rx) = mpsc::channel::<()>();
+        let (go_tx, go_rx) = mpsc::channel::<()>();
+        let phone_path = phone.0.clone();
+        let guest = std::thread::spawn(move || {
+            let v = Vault::open(&phone_path, "pw").unwrap();
+            let e = SyncEngine::open(&v).unwrap();
+            pairing::accept_manual(&code, &[addr.parse().unwrap()], &e, "Intrus", |_| {
+                let _ = asked_tx.send(());
+                let _ = go_rx.recv_timeout(Duration::from_secs(10));
+                true
+            })
+            .is_err()
+        });
+        wait_for(&rx, |e| matches!(e, Event::PairVerify { .. }).then_some(()));
+        asked_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        svc.send(Cmd::PairCancel);
+        assert_eq!(pair_done(&rx), Err("Appairage annulé".to_string()));
+        let _ = go_tx.send(());
+        assert!(guest.join().unwrap(), "le téléphone voit l'échec");
 
         // Annulation pendant l'attente du téléphone.
         svc.send(Cmd::Pair);
         wait_for(&rx, |e| matches!(e, Event::PairOffer { .. }).then_some(()));
         svc.send(Cmd::PairCancel);
-        let done = wait_for(&rx, |e| match e {
-            Event::PairDone(r) => Some(r),
-            _ => None,
-        });
-        assert!(done.is_err());
+        assert!(pair_done(&rx).is_err());
         let devices = wait_for(&rx, |e| match e {
             Event::Devices(d) => Some(d),
             _ => None,

@@ -264,6 +264,54 @@ check(await page.locator('#snack').isHidden(), 'annonce retirée après 5 s');
 await page.click('#grid-btn');
 check((await sent()).some((m) => m.cmd === 'tabGrid'), 'bouton de la barre d’onglets : tabGrid');
 
+// ── 8. Appareils liés : ajouter un téléphone (une étape par écran) ──────
+const QR_SVG = '<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 29 29">' +
+  '<rect width="29" height="29" fill="#fff"/><path d="M1 1h7v7H1zM21 1h7v7h-7zM1 21h7v7H1zM12 12h5v5h-5z"/></svg>';
+const PAIR = {
+  kind: 'pairing', stage: 'waiting', qr: QR_SVG, manualCode: '482193', addrs: ['192.168.1.20:47420'],
+  expiresAt: Date.now() + 120_000, code: '', device: '', error: '', nobodyCame: false,
+};
+await update({ ...BASE, overlay: PAIR });
+check(await page.locator('#pair').isVisible(), 'panneau d’appairage visible');
+check(await page.locator('#pair-qr').isVisible(), 'attente : QR visible');
+check(await page.locator('#pair-manual-code').textContent() === '482 193', 'attente : code à saisir « 482 193 »');
+check((await page.locator('#pair-addr').textContent()).includes('192.168.1.20:47420'), 'attente : adresse IP et port du PC');
+check(/Expire dans [12]:\d\d/.test(await page.locator('#pair-timer').textContent()), 'attente : compte à rebours de 2 min');
+check(await page.locator('#pair-code').isHidden(), 'attente : aucun code à comparer');
+check(await page.locator('#pair-ok').isHidden() && await page.locator('#pair-cancel').isVisible(), 'attente : Annuler seul');
+await shot('8-appairage-qr.png');
+
+await update({ ...BASE, overlay: { ...PAIR, stage: 'confirm', code: '123456', device: 'Pixel 8' } });
+check(await page.locator('#pair-title').textContent() === 'Vérifiez le code', 'saisie : « Vérifiez le code »');
+check(await page.locator('#pair-sub').textContent() === 'Vérifiez que le téléphone affiche :', 'saisie : consigne');
+check(await page.locator('#pair-code').textContent() === '123 456', 'saisie : code de vérification « 123 456 »');
+check(await page.locator('#pair-qr').isHidden() && await page.locator('#pair-manual').isHidden(), 'saisie : QR et code à saisir masqués');
+check(await page.locator('#pair-ok').isHidden(), 'saisie : rien à valider sur le PC (le téléphone confirme)');
+check(await page.locator('#pair-cancel').textContent() === 'Annuler', 'saisie : Annuler disponible');
+await shot('9-appairage-verification.png');
+await sent();
+await page.click('#pair-cancel');
+msgs = await sent();
+check(msgs.some((m) => m.cmd === 'closeOverlay') && !msgs.some((m) => m.cmd === 'pairAnswer'), 'Annuler : closeOverlay (pas de pairAnswer)');
+
+await update({ ...BASE, overlay: { ...PAIR, stage: 'done', qr: '', manualCode: '', device: 'Pixel 8' } });
+check(await page.locator('#pair-title').textContent() === 'Associé ✓', 'fin : « Associé ✓ »');
+check((await page.locator('#pair-sub').textContent()).includes('Pixel 8'), 'fin : nom du téléphone');
+check(await page.locator('#pair-ok').textContent() === 'Fermer' && await page.locator('#pair-cancel').isHidden(), 'fin : Fermer');
+check(await page.locator('#pair-timer').isHidden(), 'fin : plus de compte à rebours');
+await shot('10-appairage-associe.png');
+
+await update({ ...BASE, overlay: { ...PAIR, stage: 'done', qr: '', manualCode: '', nobodyCame: true,
+  error: 'Délai de 2 minutes dépassé : l’appairage a été annulé.' } });
+check(await page.locator('#pair-title').textContent() === 'Appairage non terminé', 'expiré : titre');
+check((await page.locator('#pair-hint').textContent()).includes('Autoriser Nyx dans le pare-feu'), 'expiré sans visiteur : piste pare-feu');
+check((await page.locator('#pair-hint').textContent()).includes('Type de profil réseau'), 'expiré sans visiteur : profil « Privé »');
+await shot('11-appairage-pare-feu.png');
+await page.keyboard.press('Escape');
+check((await sent()).some((m) => m.cmd === 'closeOverlay'), 'Échap ferme le panneau');
+await update(BASE);
+check(await page.locator('#pair').isHidden(), 'panneau fermé');
+
 check(errors.length === 0, `0 erreur de console${errors.length ? ' : ' + errors.join(' | ') : ''}`);
 await browser.close();
 console.log(failures ? `\n${failures} échec(s)` : '\nTout est vert.');

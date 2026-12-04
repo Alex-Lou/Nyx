@@ -614,7 +614,6 @@ impl App {
                     self.close_devices_overlay();
                 }
             }
-            ChromeMsg::PairAnswer { yes } => self.on_pair_answer(yes),
             ChromeMsg::ConfirmRevoke { id } => self.on_confirm_revoke(id),
             ChromeMsg::Quit => return self.vault.is_some(),
             ChromeMsg::Menu { open } => self.set_menu(open),

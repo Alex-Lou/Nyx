@@ -46,6 +46,9 @@ windows      = { version = "0.62", features = [
     "Win32_Foundation",
     # Région du chrome pendant que le menu ⋮ est ouvert (module `webview2`).
     "Win32_Graphics_Gdi",
+    # Profil du réseau actif (« Public » bloque les connexions entrantes) :
+    # dépannage des appareils liés (module `firewall`).
+    "Win32_Networking_NetworkListManager",
     "Win32_Security",
     "Win32_Security_Cryptography",
     # Sélecteur de fichier natif (IFileOpenDialog, module `file_dialog`) :
