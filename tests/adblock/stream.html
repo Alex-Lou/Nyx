@@ -40,7 +40,8 @@
   18. appât anti-bloqueur lu par getComputedStyle (+js(spoof-css))
   19. pub dans une racine d'ombre FERMÉE
   Cas légitimes (doivent marcher) : lien externe touché, fenêtre de
-  connexion du même site, lien relayé par FastClick, lien-carte d'un
+  connexion du même site, destination d'un raccourcisseur de liens, lien
+  relayé par FastClick, lien-carte d'un
   agrégateur, calque de contrôle du lecteur, fond transparent d'un menu
   au-dessus de la vidéo, commande de documentation copiée, historique sur
   geste, premières alertes, WebSocket du site.
@@ -91,6 +92,7 @@
   <button id="btn-login">Se connecter (fenêtre du site)</button>
   <button id="btn-clickfix">Je ne suis pas un robot</button>
   <button id="btn-nav">Saison 2 (historique)</button>
+  <button id="btn-short">Continuer vers l'article (raccourcisseur)</button>
 </div>
 <div class="box">
   <a id="ext" href="https://docs.nyxtest-partner.example/guide" target="_blank">Guide (lien externe)</a> ·
@@ -194,6 +196,13 @@
   document.getElementById('btn-tabunder').addEventListener('click', function () {
     window.open('https://stream.nyxtest.example/episode-43?hd=1', '_blank');
     setTimeout(function () { location.href = 'https://tu2.nyxtest-unknown.example/lp'; }, 60);
+  });
+
+  // Raccourcisseur de liens : la pub part en fenêtre, l'onglet va à la
+  // vraie destination (légitime : jamais pris pour un tab-under).
+  document.getElementById('btn-short').addEventListener('click', function () {
+    window.open('https://pop2.nyxtest-unknown.example/lp', '_blank');
+    setTimeout(function () { location.href = 'https://dest.nyxtest-partner.example/article'; }, 60);
   });
 
   // Fenêtre de connexion du même site : légitime.

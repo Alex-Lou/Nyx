@@ -236,13 +236,16 @@ pub fn check_navigation(url_: &str, from: &str, gesture: bool) -> &'static str {
     f.check_navigation(url_, from, gesture).as_str()
 }
 
-/// « Tab-under » : la page vient de tenter d'ouvrir une fenêtre (geste
-/// détourné) et, dans la foulée, emmène l'onglet lui-même vers un autre
-/// site — la vraie destination part en arrière-plan, la pub prend la place
-/// de la page. `anchor` = lien réellement touché (`""` sinon), `popup` =
-/// cible de la fenêtre tentée (`""` si inconnue). `true` = annuler cette
-/// navigation (sur place). À n'appeler que dans la courte fenêtre qui suit
-/// une tentative de popup (décidée par l'appelant).
+/// « Tab-under » : sur un même geste, la page ouvre une fenêtre vers ce
+/// site-ci (la suite de la vidéo « en HD »…) et emmène l'onglet lui-même
+/// vers un autre site — la pub prend la place de la page. `anchor` = lien
+/// réellement touché (`""` sinon), `popup` = cible de la fenêtre tentée.
+/// `true` = annuler cette navigation (sur place). À n'appeler que dans la
+/// courte fenêtre qui suit une tentative de popup (décidée par l'appelant).
+///
+/// Jamais quand la fenêtre visait un autre site (raccourcisseur de liens :
+/// la fenêtre est la pub, l'onglet la vraie destination ; paiement ou
+/// connexion qui se replie dans l'onglet), ni quand elle est inconnue.
 pub fn tab_under(url_: &str, from: &str, anchor: &str, popup: &str) -> bool {
     if !matches!(url::scheme_of(url_).as_deref(), Some("http" | "https")) || internal(url_) {
         return false;
@@ -254,10 +257,7 @@ pub fn tab_under(url_: &str, from: &str, anchor: &str, popup: &str) -> bool {
     if !anchor.is_empty() && url::same_site(anchor, url_) {
         return false;
     }
-    // Repli d'une fenêtre refusée vers sa propre cible (paiement, connexion
-    // tierce : « la fenêtre n'a pas pu s'ouvrir, on y va dans l'onglet »),
-    // sauf si cette cible est elle-même une pub connue.
-    !(!popup.is_empty() && url::same_site(popup, url_) && !check_popup(popup, from))
+    !popup.is_empty() && url::same_site(popup, from)
 }
 
 /// Dialogues JS rapprochés tolérés avant de les taire.
@@ -496,16 +496,19 @@ mod tests {
         assert_eq!(check_typed("https://evil.example/"), "malware");
         assert_eq!(check_typed("https://adserver.example/"), "");
 
-        // Tab-under : juste après une tentative de popup, l'onglet part
-        // ailleurs que vers le lien touché.
-        assert!(tab_under("https://unknown-ads.example/lp", page, "", ""));
-        assert!(tab_under("https://unknown-ads.example/lp", page, "https://stream.example/ep2", "https://stream.example/ep2"));
-        assert!(!tab_under("https://docs.example/x", page, "https://docs.example/x", ""));
-        assert!(!tab_under("https://cdn.stream.example/ep2", page, "", ""));
-        assert!(!tab_under("intent://x#Intent;end", page, "", ""));
-        // Repli d'une fenêtre refusée vers sa propre cible : permis, sauf pub.
+        // Tab-under : la fenêtre montre ce site, l'onglet part ailleurs que
+        // vers le lien touché.
+        let ep = "https://stream.example/ep2?hd=1";
+        assert!(tab_under("https://unknown-ads.example/lp", page, "", ep));
+        assert!(tab_under("https://unknown-ads.example/lp", page, "https://stream.example/ep2", ep));
+        assert!(!tab_under("https://docs.example/x", page, "https://docs.example/x", ep));
+        assert!(!tab_under("https://cdn.stream.example/ep2", page, "", ep));
+        assert!(!tab_under("intent://x#Intent;end", page, "", ep));
+        // Fenêtre inconnue ou vers un autre site (raccourcisseur : la pub en
+        // fenêtre, la destination dans l'onglet ; repli d'un paiement) : permis.
+        assert!(!tab_under("https://unknown-ads.example/lp", page, "", ""));
+        assert!(!tab_under("https://dest.example/article", page, "", "https://popads.example/x"));
         assert!(!tab_under("https://pay.example/checkout", page, "", "https://www.pay.example/popup"));
-        assert!(tab_under("https://popads.example/lp", page, "", "https://popads.example/x"));
 
         // Dialogues : cadre tiers jamais, boucles taries, « Quitter ? » une fois.
         assert!(dialog_allowed("alert", page, page, 0));
@@ -543,7 +546,7 @@ mod tests {
         assert!(popup_allowed("https://unknown-ads.example/pu", page, ""));
         assert_eq!(cosmetic_json(page, page), OFF);
         assert_eq!(check_navigation("https://evil.example/", page, true), "malware");
-        assert!(!tab_under("https://unknown-ads.example/lp", page, "", ""));
+        assert!(!tab_under("https://unknown-ads.example/lp", page, "", "https://stream.example/ep2"));
         assert!(dialog_allowed("alert", "https://adserver.example/f", page, 9));
         assert!(!websocket_blocked("wss://adserver.example/feed", page, page));
         assert_eq!(worker_response("https://adserver.example/a.js", page, "*/*", "script"), None);

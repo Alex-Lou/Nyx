@@ -182,14 +182,16 @@ class WebViewSetup(
      * comme popup (`$popup`, domaines publicitaires, malveillance).
      */
     private fun onCreateWindow(tab: BrowserTab, isUserGesture: Boolean, resultMsg: Message): Boolean {
-        // Toute tentative ouvre la fenêtre « tab-under » (cf. guardNavigation).
-        tab.lastPopupAt = SystemClock.uptimeMillis()
-        tab.lastPopupTarget = ""
         if (!isUserGesture) {
             NyxGuardAndroid.count(tab)
             return false
         }
         val transport = resultMsg.obj as? WebView.WebViewTransport ?: return false
+        // Fenêtre « tab-under » ouverte (cf. guardNavigation) ; sa cible est
+        // lue ci-dessous, une navigation de l'onglet attend jusque-là.
+        tab.lastPopupAt = SystemClock.uptimeMillis()
+        tab.lastPopupTarget = ""
+        tab.popupPending = true
         // Lien réellement touché (vide si le doigt n'était pas sur un lien :
         // clic détourné par un script de pub → pop-under).
         val hit = tab.webView.hitTestResult
@@ -202,7 +204,9 @@ class WebViewSetup(
             done = true
             // Jamais détruite depuis l'un de ses propres rappels.
             mainHandler.post { destroyWebView(temp) }
+            tab.popupPending = false
             if (target != null && isAlive(tab)) onPopupTarget(tab, target, anchor)
+            releaseHeldNav(tab, target)
         }
         temp.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
@@ -289,7 +293,7 @@ class WebViewSetup(
         val bypass = uri.host != null && uri.host == tab.guardBypassHost
         val verdict = if (bypass) "" else NyxCore.guardCheckNavigation(url, tab.pageUrl, request.hasGesture()).orEmpty()
         if (verdict.isEmpty() && !bypass && isTabUnder(tab, url)) {
-            NyxGuardAndroid.count(tab)
+            if (tab.heldNav == null) NyxGuardAndroid.count(tab)
             return true
         }
         if (verdict.isEmpty()) {
@@ -313,7 +317,28 @@ class WebViewSetup(
         if (SystemClock.uptimeMillis() - tab.lastPopupAt > TAB_UNDER_MS) return false
         val hit = tab.webView.hitTestResult
         val anchor = if (hit.type == WebView.HitTestResult.SRC_ANCHOR_TYPE) hit.extra.orEmpty() else ""
-        return NyxCore.guardTabUnder(url, tab.pageUrl, anchor, tab.lastPopupTarget)
+        if (!tab.popupPending) return NyxCore.guardTabUnder(url, tab.pageUrl, anchor, tab.lastPopupTarget)
+        // Cible de la fenêtre pas encore lue (quelques millisecondes) : si
+        // ce serait un tab-under pour une fenêtre de ce site-ci, la
+        // navigation est retenue puis décidée à la lecture (releaseHeldNav).
+        if (!NyxCore.guardTabUnder(url, tab.pageUrl, anchor, tab.pageUrl)) return false
+        tab.heldNav = url
+        tab.heldAnchor = anchor
+        return true
+    }
+
+    /** Fenêtre lue (`target`, `null` = jamais naviguée) : navigation retenue rejouée ou annulée. */
+    private fun releaseHeldNav(tab: BrowserTab, target: String?) {
+        val nav = tab.heldNav ?: return
+        tab.heldNav = null
+        if (!isAlive(tab)) return
+        if (target != null && NyxCore.guardTabUnder(nav, tab.pageUrl, tab.heldAnchor, target)) {
+            NyxGuardAndroid.count(tab)
+            return
+        }
+        NyxGuardAndroid.prime(tab, nav)
+        prepareLoad(tab, nav)
+        tab.webView.loadUrl(nav)
     }
 
     /**

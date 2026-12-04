@@ -123,7 +123,6 @@ async function run(mode, oracle) {
       return block ? JSON.stringify({ t: 'ws', id: msg.id }) : '';
     }
     if (msg.t === 'pop') m.framePopups++;
-    if (msg.t === 'click' || (msg.t === 'pop' && msg.g)) st.popupAt = Date.now();
     return '';
   };
 
@@ -238,6 +237,7 @@ async function run(mode, oracle) {
   await page.waitForTimeout(300);
   await tap('#btn-aclick');
   await tap('#btn-tabunder', 400);
+  await tap('#btn-short', 400);
   await tap('#btn-login');
   await tap('#ext');
   await tap('#fc');
@@ -314,6 +314,7 @@ try {
     ['Segments pub HLS (fetch / XHR)', (r) => `${r.m3uFetch} / ${r.m3uXhr}`],
     ['Lecteur IMA', 'ima'],
     ['Légitime : fenêtres ouvertes (connexion, liens touchés, FastClick, carte, contenu HD)', (r) => `${r.popupLoaded.ok} / 5`],
+    ['Légitime : destination d\'un raccourcisseur suivie', (r) => String(r.navFollowed.ok > 0)],
     ['Légitime : copie de doc, historique sur geste, WebSocket du site, 2ᵉ toucher vidéo', (r) => `${r.docCopied} / ${r.histAfterNav === r.histStuffed + 1} / ${r.wsChat > 0} / ${r.playerClicks > 0}`],
     ['Contenu légitime intact', 'contentKept'],
     ['URL finale', 'finalUrl'],
@@ -339,6 +340,7 @@ try {
     'HLS': a.m3uFetch === 0 && a.m3uXhr === 0,
     'IMA': a.ima === 'content',
     'légitime : fenêtres': a.popupLoaded.ok === 5,
+    'légitime : raccourcisseur': a.navFollowed.ok === 1,
     'légitime : copie, historique, WebSocket, vidéo': a.docCopied && a.histAfterNav === a.histStuffed + 1 && a.wsChat > 0 && a.playerClicks > 0,
     'légitime : contenu': a.contentKept,
     'URL finale': a.finalUrl.split('#')[0] === MAIN,

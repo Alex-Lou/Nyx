@@ -6,7 +6,6 @@ import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
-import android.os.SystemClock
 import android.util.Base64
 import android.util.Log
 import android.webkit.ServiceWorkerClient
@@ -468,14 +467,9 @@ object NyxGuardAndroid {
             // encore mise à jour au début du document).
             val top = if (isMainFrame) frameUrl else tab.pageUrl
             when (type) {
-                // Fenêtre / clic synthétique refusés dans la page : compte ;
-                // pendant un geste, ouvre aussi la fenêtre « tab-under »
-                // (cf. WebViewSetup.guardNavigation).
-                "pop", "click" -> {
-                    count(tab)
-                    if (type == "click" || msg.optBoolean("g")) tab.lastPopupAt = SystemClock.uptimeMillis()
-                }
-                "sticky", "catcher", "hist", "clip", "vib" -> count(tab)
+                // Refusés dans la page : fenêtre d'iframe, clic synthétique,
+                // sticker, piège à clic, historique bourré, ClickFix, vibration.
+                "pop", "click", "sticky", "catcher", "hist", "clip", "vib" -> count(tab)
                 "ws" -> {
                     val url = msg.optString("u")
                     val id = msg.optInt("id")

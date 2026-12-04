@@ -41,14 +41,24 @@ class BrowserTab(val webView: WebView) {
     val unloadDialogs = AtomicInteger()
 
     /**
-     * NyxGuard : dernière tentative d'ouverture de fenêtre (horloge
-     * `SystemClock.uptimeMillis`, thread UI). Une navigation vers un autre
-     * site juste après = « tab-under » probable.
+     * NyxGuard : dernière fenêtre ouverte sur un geste (horloge
+     * `SystemClock.uptimeMillis`, thread UI). Fenêtre vers ce site-ci et
+     * onglet qui part ailleurs juste après = « tab-under ».
      */
     var lastPopupAt: Long = 0L
 
-    /** Cible de cette fenêtre, une fois lue (`""` tant qu'elle est inconnue). */
+    /** Cible de cette fenêtre, une fois lue (`""` sinon). */
     var lastPopupTarget: String = ""
+
+    /** Cible encore en cours de lecture (WebView temporaire). */
+    var popupPending: Boolean = false
+
+    /**
+     * Navigation retenue le temps de lire cette cible : rejouée, ou
+     * annulée si c'est un tab-under. Avec le lien touché à cet instant.
+     */
+    var heldNav: String? = null
+    var heldAnchor: String = ""
 
     /** NyxGuard : hôte accepté via « Continuer quand même » (thread UI). */
     var guardBypassHost: String? = null
