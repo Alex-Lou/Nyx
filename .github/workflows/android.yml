@@ -157,7 +157,7 @@ jobs:
             adb shell pidof io.nyx.browser || adb shell monkey -p io.nyx.browser -c android.intent.category.LAUNCHER 1
             sleep 15
             adb logcat -d > "${{ runner.temp }}/logcat.txt"
-            if grep -E "Fatal signal|FATAL EXCEPTION|Process: io\.nyx\.browser|ANR in io\.nyx\.browser" "${{ runner.temp }}/logcat.txt"; then echo "Nyx plante"; grep -E -A30 "Fatal signal|FATAL EXCEPTION|\*\*\* \*\*\* \*\*\*" "${{ runner.temp }}/logcat.txt" | head -120; exit 1; fi
+            if grep -E "Fatal signal|FATAL EXCEPTION|Process: io\.nyx\.browser|ANR in io\.nyx\.browser" "${{ runner.temp }}/logcat.txt"; then echo "Nyx plante"; adb logcat -d -b all -v threadtime > "${{ runner.temp }}/all.txt"; grep -E "Fatal signal|FATAL EXCEPTION| F DEBUG |Check failed|FATAL:|AndroidRuntime" "${{ runner.temp }}/all.txt" | head -200; grep -B5 -A60 "FATAL EXCEPTION" "${{ runner.temp }}/all.txt" | head -120; exit 1; fi
             adb shell pidof io.nyx.browser || { echo "Nyx ne tourne plus"; adb logcat -d -b all -v threadtime > "${{ runner.temp }}/all.txt"; grep -iE "lowmemory|lmkd|kill|died|Fatal|signal|abort|panic|nyx|rust|OutOfMemory|tombstone|DEBUG" "${{ runner.temp }}/all.txt" | grep -vE "chromium|cr_" | tail -150; adb shell dumpsys meminfo | head -40; exit 1; }
             echo "Démarrage OK"
 
