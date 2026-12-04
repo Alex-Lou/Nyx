@@ -59,11 +59,12 @@ class ToolbarLayout(
     }
 
     /** Remplace [child] par [frame] (mêmes paramètres de mise en page), [child] dedans. */
-    private fun wrap(child: View, frame: FrameLayout) {
+    private fun wrap(child: View, frame: ViewGroup) {
         val index = root.indexOfChild(child)
         val lp = child.layoutParams
         root.removeView(child)
-        frame.addView(child, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, frameChildHeight(lp)))
+        // ViewGroup : le cadre peut être un FrameLayout ou un SwipeRefreshLayout.
+        frame.addView(child, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, frameChildHeight(lp)))
         root.addView(frame, index, lp)
     }
 
