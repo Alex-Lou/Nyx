@@ -147,27 +147,6 @@ pub fn navigation_failed_text(tab: u32, status: i32, url: &str, private: bool) -
 
 // ── Synchronisation ─────────────────────────────────────────────────────
 
-/// Identifiant court d'un appareil (8 premiers caractères) : jamais son
-/// nom (choisi par l'utilisateur) ni son identifiant complet.
-pub fn short_id(id: &str) -> String {
-    id.chars().filter(char::is_ascii_alphanumeric).take(8).collect()
-}
-
-/// Ligne d'une session de synchronisation réussie (comptes seulement).
-pub fn sync_report_text(r: &nyx_sync::SyncReport, incoming: bool) -> String {
-    format!(
-        "Session {} avec l'appareil {} : {} envoyés, {} appliqués, {} déjà connus, {} refusés, onglets {} envoyés / {} reçus",
-        if incoming { "entrante" } else { "sortante" },
-        short_id(&r.peer.device_id),
-        r.sent,
-        r.received.applied,
-        r.received.skipped,
-        r.received.rejected,
-        r.tabs_sent,
-        r.tabs_received
-    )
-}
-
 /// Événements du service « Appareils liés » utiles au journal (écoute,
 /// panne, appairage — jamais le nom d'un appareil).
 pub fn sync_event_line(event: &crate::sync_service::Event) -> Option<(Level, String)> {
@@ -184,16 +163,12 @@ pub fn sync_event_line(event: &crate::sync_service::Event) -> Option<(Level, Str
     }
 }
 
-/// Journal d'une synchronisation sortante : sessions, échecs (raison
-/// seulement, sans le nom de l'appareil).
+/// Journal d'une synchronisation sortante (`nyx_sync` : identifiants
+/// courts et comptes, jamais un nom d'appareil).
 pub fn log_sync_summary(s: &nyx_sync::SyncSummary) {
-    use crate::journal::{avert, info};
-    info(area::SYNCHRO, format!("Synchronisation : {} appareil(s) lié(s), {} trouvé(s)", s.known, s.found));
-    for r in &s.reports {
-        info(area::SYNCHRO, sync_report_text(r, false));
-    }
-    for (_, reason) in &s.failures {
-        avert(area::SYNCHRO, format!("Session en échec : {reason}"));
+    for (i, line) in s.journal_lines().into_iter().enumerate() {
+        let failed = i > s.reports.len();
+        crate::journal::log(if failed { Level::Avertissement } else { Level::Info }, area::SYNCHRO, line);
     }
 }
 

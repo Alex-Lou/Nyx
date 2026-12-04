@@ -108,7 +108,39 @@ pub struct SyncSummary {
     pub failures: Vec<(String, String)>,
 }
 
+/// Identifiant court d'un appareil pour le journal de diagnostic (8
+/// premiers caractères) : jamais son nom ni son identifiant complet.
+pub fn short_id(id: &str) -> String {
+    id.chars().filter(char::is_ascii_alphanumeric).take(8).collect()
+}
+
+impl SyncReport {
+    /// Ligne du journal de diagnostic : sens, identifiant court, comptes.
+    pub fn journal_line(&self, incoming: bool) -> String {
+        format!(
+            "Session {} avec l'appareil {} : {} envoyés, {} appliqués, {} déjà connus, {} refusés, onglets {} envoyés / {} reçus",
+            if incoming { "entrante" } else { "sortante" },
+            short_id(&self.peer.device_id),
+            self.sent,
+            self.received.applied,
+            self.received.skipped,
+            self.received.rejected,
+            self.tabs_sent,
+            self.tabs_received
+        )
+    }
+}
+
 impl SyncSummary {
+    /// Lignes du journal de diagnostic d'une synchronisation sortante :
+    /// bilan, sessions, échecs (raison seule, jamais le nom de l'appareil).
+    pub fn journal_lines(&self) -> Vec<String> {
+        let mut out = vec![format!("Synchronisation : {} appareil(s) lié(s), {} trouvé(s)", self.known, self.found)];
+        out.extend(self.reports.iter().map(|r| r.journal_line(false)));
+        out.extend(self.failures.iter().map(|(_, why)| format!("Session en échec : {why}")));
+        out
+    }
+
     /// Des données ont été reçues (l'UI doit relire ses listes).
     pub fn changed(&self) -> bool {
         self.reports.iter().any(|r| r.received.applied > 0)
@@ -425,6 +457,17 @@ mod tests {
         assert_eq!(s.message(), "Synchronisé avec PC (0 reçus, 4 envoyés) · échec avec Tél : délai dépassé");
         s.reports.push(report("Pixel", 3, 0));
         assert!(s.changed());
+        // Journal de diagnostic : identifiant court et comptes, jamais un nom.
+        let lines = s.journal_lines();
+        assert_eq!(lines[0], "Synchronisation : 2 appareil(s) lié(s), 2 trouvé(s)");
+        assert!(lines[2].starts_with("Session sortante avec l'appareil Pixel : 0 envoyés, 3 appliqués"));
+        assert_eq!(lines[3], "Session en échec : délai dépassé");
+        assert!(!lines.iter().any(|l| l.contains("Tél")));
+        let mut long = report("Pixel", 1, 1);
+        long.peer.device_id = "3f9a2c1b-77aa-4e00-9a1b-0123456789ab".into();
+        long.peer.name = "Téléphone de Lou".into();
+        let line = long.journal_line(true);
+        assert!(line.starts_with("Session entrante avec l'appareil 3f9a2c1b :") && !line.contains("Lou"), "{line}");
     }
 
     /// Forme du `Hello` des versions d'avant les capacités.

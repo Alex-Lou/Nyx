@@ -663,6 +663,37 @@ pub fn tail_lines(text: &str, n: usize) -> Vec<&str> {
     lines
 }
 
+/// Lignes d'une trace système (Android : rapport d'ANR ou tombstone),
+/// `max` au plus, 300 caractères chacune. Texte → ses lignes non vides ;
+/// binaire (tombstone protobuf, Android 12+) → ses suites de caractères
+/// imprimables (≥ 6), où se lisent les fonctions et bibliothèques de la
+/// pile. À masquer ensuite comme tout message ([`Record::new`]).
+pub fn trace_lines(bytes: &[u8], max: usize) -> Vec<String> {
+    let clip = |s: &str| s.trim_end().chars().take(300).collect::<String>();
+    if let Ok(text) = std::str::from_utf8(bytes) {
+        let control = text.chars().filter(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t')).count();
+        if control * 50 <= text.chars().count() {
+            return text.lines().filter(|l| !l.trim().is_empty()).take(max).map(clip).collect();
+        }
+    }
+    let mut out = Vec::new();
+    let mut run = String::new();
+    for &b in bytes.iter().chain(std::iter::once(&0u8)) {
+        if (0x20..0x7f).contains(&b) {
+            run.push(b as char);
+            continue;
+        }
+        if run.trim().len() >= 6 {
+            out.push(clip(run.trim()));
+            if out.len() == max {
+                break;
+            }
+        }
+        run.clear();
+    }
+    out
+}
+
 // ── Verbosité ───────────────────────────────────────────────────────────
 
 /// Réglage « Journal de diagnostic » : Normal (erreur, avertissement,
@@ -947,6 +978,22 @@ mod tests {
         ring.clear();
         assert!(ring.is_empty());
         assert_eq!(tail_lines("a\n\nb\nc\n", 2), ["b", "c"]);
+    }
+
+    #[test]
+    fn traces_text_and_binary() {
+        let text = b"*** *** ***\nBuild fingerprint: 'x'\n\nbacktrace:\n  #00 pc 0001 libnyx_ffi.so (boom+12)\n";
+        assert_eq!(trace_lines(text, 3), ["*** *** ***", "Build fingerprint: 'x'", "backtrace:"]);
+        let mut proto = vec![0x0a, 0x12];
+        proto.extend_from_slice(b"libnyx_ffi.so");
+        proto.extend_from_slice(&[0x10, 0x01, 0x1a, 0x05]);
+        proto.extend_from_slice(b"ab");
+        proto.extend_from_slice(&[0x22, 0x0c]);
+        proto.extend_from_slice(b"nyx_ffi::boom");
+        assert_eq!(trace_lines(&proto, 10), ["libnyx_ffi.so", "nyx_ffi::boom"]);
+        assert_eq!(trace_lines(&proto, 1).len(), 1);
+        assert!(trace_lines(&[], 5).is_empty());
+        assert_eq!(trace_lines("x".repeat(400).as_bytes(), 5)[0].len(), 300);
     }
 
     #[test]

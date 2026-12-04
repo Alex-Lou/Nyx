@@ -4,7 +4,7 @@
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
-use jni::objects::{JClass, JString};
+use jni::objects::{JByteArray, JClass, JString};
 use jni::sys::{jboolean, jint, jlong, jstring, JNI_TRUE};
 use jni::JNIEnv;
 
@@ -83,6 +83,22 @@ pub extern "system" fn Java_io_nyx_browser_NyxLog_nativeFilter<'l>(
         let area = read_string(&mut env, &area);
         let query = read_string(&mut env, &query);
         journal_api::filter(&lines, &level, &area, &query)
+    }))
+    .unwrap_or_default();
+    new_string(&mut env, &out)
+}
+
+/// `NyxLog.nativeTraceLines(trace: ByteArray, max: Int): String`
+#[no_mangle]
+pub extern "system" fn Java_io_nyx_browser_NyxLog_nativeTraceLines<'l>(
+    mut env: JNIEnv<'l>,
+    _class: JClass<'l>,
+    trace: JByteArray<'l>,
+    max: jint,
+) -> jstring {
+    let out = catch_unwind(AssertUnwindSafe(|| {
+        let bytes = if trace.is_null() { Vec::new() } else { env.convert_byte_array(&trace).unwrap_or_default() };
+        journal_api::trace(&bytes, max)
     }))
     .unwrap_or_default();
     new_string(&mut env, &out)

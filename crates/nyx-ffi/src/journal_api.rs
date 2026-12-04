@@ -27,9 +27,20 @@ pub fn export(version: &str, when: &str, lines: &str) -> String {
     journal::export_text("Android", version, when, lines.lines().filter(|l| !l.trim().is_empty()))
 }
 
+/// Lignes lisibles d'une trace système (ANR, tombstone), séparées par `\n`.
+pub fn trace(bytes: &[u8], max: i32) -> String {
+    journal::trace_lines(bytes, max.clamp(0, 1000) as usize).join("\n")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn trace_is_bounded() {
+        assert_eq!(trace(b"a\nb\nc\n", 2), "a\nb");
+        assert_eq!(trace(b"a\n", -3), "");
+    }
 
     #[test]
     fn line_is_redacted_like_on_pc() {
