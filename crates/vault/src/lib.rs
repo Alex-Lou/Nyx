@@ -1,4 +1,5 @@
 pub mod addresses;
+pub mod backup;
 mod bookmarks;
 mod chrome;
 mod db;

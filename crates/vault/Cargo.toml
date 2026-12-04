@@ -13,6 +13,16 @@ getrandom  = "0.2"
 # Uuids déterministes de l'historique et des réglages (schéma v3, sync).
 # Déjà utilisé par nyx-core (même version, aucun crate en plus).
 sha2       = "0.10"
+# Sauvegarde chiffrée (`backup.rs`) — RustCrypto, purs Rust :
+# • Argon2id (RFC 9106) pour dériver la clé de la phrase de passe ;
+#   `zeroize` efface les blocs mémoire de travail. Même famille que
+#   blake2 0.10 déjà présent dans l'arbre.
+# • XChaCha20-Poly1305 : déjà dans l'arbre via snow (nyx-sync), même
+#   version ; nonce de 192 bits tiré au hasard sans risque de collision.
+# • zeroize : clé et texte clair effacés à la destruction.
+argon2           = { version = "=0.5.3", default-features = false, features = ["alloc", "zeroize"] }
+chacha20poly1305 = { version = "0.10.1", default-features = false, features = ["alloc"] }
+zeroize          = "1"
 
 # SQLCipher (AES-256) — deux montages selon la plateforme, même API :
 # • Linux/macOS : `sqlcipher`, lié à la libsqlcipher du système
