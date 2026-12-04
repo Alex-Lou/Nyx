@@ -21,6 +21,7 @@
 
 mod capture;
 mod data;
+mod suggest;
 
 use std::path::Path;
 
@@ -31,6 +32,7 @@ use vault::{Key, Passphrase, RawKey, Vault, RAW_KEY_LEN};
 
 pub use capture::{capture_offer, capture_save, CaptureOffer};
 pub use data::*;
+pub use suggest::{rank as rank_suggestions, Candidate, Kind as SuggestionKind, Suggestion, MAX_SUGGESTIONS};
 
 /// Clé du coffre où sont persistés les réglages (format `to_query`, partagé
 /// avec Windows et le desktop).

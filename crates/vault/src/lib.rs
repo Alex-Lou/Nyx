@@ -15,6 +15,7 @@ mod sync_tests;
 
 pub use chrome::read_chrome_history;
 pub use key::{Key, Passphrase, RawKey, RAW_KEY_LEN};
+pub use history::VisitedUrl;
 pub use models::{Bookmark, HistoryEntry, Password};
 pub use passwords::ImportOutcome;
 pub use sync::{ApplyStats, Change, Record, RecordData, Table};
@@ -83,6 +84,11 @@ impl Vault {
         bookmarks::search(&self.conn, query)
     }
 
+    /// Favoris contenant `query` (URL ou titre), au plus `limit`.
+    pub fn search_bookmarks_limited(&self, query: &str, limit: usize) -> Result<Vec<Bookmark>> {
+        bookmarks::search_limited(&self.conn, query, limit)
+    }
+
     pub fn delete_bookmark(&self, id: i64) -> Result<()> {
         bookmarks::delete(&self.conn, &self.device, id)
     }
@@ -142,6 +148,11 @@ impl Vault {
 
     pub fn search_history(&self, query: &str) -> Result<Vec<HistoryEntry>> {
         history::search(&self.conn, query)
+    }
+
+    /// URL visitées contenant `query` (une ligne par URL), au plus `limit`.
+    pub fn search_history_grouped(&self, query: &str, limit: usize) -> Result<Vec<VisitedUrl>> {
+        history::search_grouped(&self.conn, query, limit)
     }
 
     pub fn clear_history(&self) -> Result<()> {
@@ -256,6 +267,37 @@ mod tests {
 
         vault.delete_bookmark(id)?;
         assert!(vault.list_bookmarks()?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn bounded_searches_group_and_limit() -> Result<()> {
+        let tmp = TempVault::new("bounded");
+        let vault = tmp.open("secret")?;
+        let e = |u: &str, t: &str, secs: i64| (u.to_string(), t.to_string(), secs);
+        vault.import_history(&[
+            e("https://rust-lang.org/", "Vieux titre", 1_700_000_000),
+            e("https://rust-lang.org/", "Rust", 1_700_000_100),
+            e("https://docs.rs/", "Docs.rs", 1_700_000_050),
+            e("https://other.org/", "Autre", 1_700_000_200),
+        ])?;
+        let found = vault.search_history_grouped(".org", 10)?;
+        assert_eq!(found.len(), 2, "{found:?}");
+        assert_eq!(found[0].url, "https://other.org/", "la plus récente d'abord");
+        assert_eq!(found[1].url, "https://rust-lang.org/");
+        assert_eq!(found[1].title, "Rust", "titre de la visite la plus récente");
+        assert_eq!(found[1].visits, 2);
+        assert_eq!(found[0].visits, 1);
+        assert_eq!(vault.search_history_grouped("docs", 10)?.len(), 1);
+        assert_eq!(vault.search_history_grouped(".org", 1)?.len(), 1, "borné");
+        assert!(vault.search_history_grouped("100%", 10)?.is_empty(), "jokers échappés");
+
+        for i in 0..5 {
+            vault.add_bookmark(&Bookmark::new(format!("https://site{i}.org/"), format!("Site {i}")))?;
+        }
+        assert_eq!(vault.search_bookmarks_limited("site", 3)?.len(), 3);
+        assert_eq!(vault.search_bookmarks_limited("Site 4", 3)?.len(), 1);
+        assert!(vault.search_bookmarks_limited("absent", 3)?.is_empty());
         Ok(())
     }
 

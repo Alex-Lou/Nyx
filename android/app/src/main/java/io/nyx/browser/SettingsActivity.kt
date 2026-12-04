@@ -38,6 +38,7 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var home: EditText
     private lateinit var adblock: SwitchCompat
     private lateinit var savePasswords: SwitchCompat
+    private lateinit var suggestRemote: SwitchCompat
     private lateinit var restoreTabs: SwitchCompat
     private lateinit var desktopDefault: SwitchCompat
     private lateinit var videoPip: SwitchCompat
@@ -156,6 +157,19 @@ class SettingsActivity : AppCompatActivity() {
         content.addView(NyxUi.section(this, getString(R.string.settings_privacy)))
         adblock = addSwitch(getString(R.string.settings_adblock))
         savePasswords = addSwitch(getString(R.string.settings_save_passwords))
+        // Suggestions DuckDuckGo (préférence locale, coupée par défaut).
+        suggestRemote = SwitchCompat(this).apply {
+            text = getString(R.string.settings_suggest_remote)
+            textSize = 15f
+            setTextColor(NyxUi.color(this@SettingsActivity, R.color.nyx_text))
+            setPadding(pad, pad / 2, pad, 0)
+            NyxTheme.tint(this, NyxTheme.of(this@SettingsActivity))
+            setOnCheckedChangeListener { _, checked ->
+                if (!applying) Suggestions.setRemoteEnabled(this@SettingsActivity, checked)
+            }
+        }
+        content.addView(suggestRemote, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        content.addView(noteView(getString(R.string.settings_suggest_remote_desc)))
 
         // NyxGuard : niveau, listes, compteurs, sites autorisés.
         guard = GuardSettings(this, intent.getIntExtra(GuardSettings.EXTRA_PAGE_BLOCKED, 0))
@@ -340,6 +354,7 @@ class SettingsActivity : AppCompatActivity() {
         savePasswords.isChecked = s.savePasswords
         savePasswords.isEnabled = open
         restoreTabs.isChecked = TabSession.enabled(this)
+        suggestRemote.isChecked = Suggestions.remoteEnabled(this)
         desktopDefault.isChecked = DesktopMode.defaultOn(this)
         videoPip.isChecked = VideoPip.enabled(this)
         applying = false

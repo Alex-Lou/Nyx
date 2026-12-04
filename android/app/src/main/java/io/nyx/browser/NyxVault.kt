@@ -61,6 +61,9 @@ object NyxVault {
     @JvmStatic external fun historySearchJson(query: String): String?
     @JvmStatic external fun historyClear(): Boolean
 
+    // Suggestions de la barre d'adresse : `[{url, title, kind}]`, bornées en Rust.
+    @JvmStatic external fun suggestJson(query: String, limit: Int): String?
+
     // Réglages
     @JvmStatic external fun settingGet(key: String): String?
     @JvmStatic external fun settingSet(key: String, value: String): Boolean

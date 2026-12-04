@@ -37,6 +37,19 @@ pub fn search(conn: &Connection, query_str: &str) -> Result<Vec<Bookmark>> {
     )
 }
 
+/// Recherche bornée (suggestions de la barre d'adresse) : sous-chaîne de
+/// l'URL ou du titre, au plus `limit` favoris, les plus récents d'abord.
+pub fn search_limited(conn: &Connection, query_str: &str, limit: usize) -> Result<Vec<Bookmark>> {
+    let pattern = crate::db::like_pattern(query_str);
+    query(
+        conn,
+        "SELECT id, url, title, folder, tags, created_at FROM bookmarks
+         WHERE deleted = 0 AND (url LIKE ?1 ESCAPE '\\' OR title LIKE ?1 ESCAPE '\\')
+         ORDER BY created_at DESC LIMIT ?2",
+        params![pattern, limit as i64],
+    )
+}
+
 /// Suppression = pierre tombale (contenu effacé, uuid conservé) pour que
 /// les autres appareils l'apprennent à la prochaine synchronisation.
 pub fn delete(conn: &Connection, device: &str, id: i64) -> Result<()> {

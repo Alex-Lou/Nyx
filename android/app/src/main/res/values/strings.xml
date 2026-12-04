@@ -96,6 +96,8 @@
     <string name="settings_privacy">Confidentialité</string>
     <string name="settings_adblock">Bloquer les publicités et traqueurs</string>
     <string name="settings_save_passwords">Proposer d\'enregistrer les mots de passe</string>
+    <string name="settings_suggest_remote">Suggestions de recherche DuckDuckGo</string>
+    <string name="settings_suggest_remote_desc">Désactivé par défaut. Activé, ce que vous tapez dans la barre d\'adresse part chez DuckDuckGo (sans cookie ni identifiant) pour proposer des recherches — jamais en navigation privée, ni pour une adresse ou un texte qui ressemble à un mot de passe. Les suggestions tirées de vos favoris et de votre historique restent sur ce téléphone.</string>
     <string name="settings_master">Mot de passe principal</string>
     <string name="settings_master_off">Protection : appareil — le coffre s\'ouvre sans rien demander (clé du Keystore Android). Optionnel.</string>
     <string name="settings_master_on">Actif : demandé à chaque lancement de Nyx. Irrécupérable s\'il est oublié.</string>
@@ -161,6 +163,11 @@
     <string name="private_tabs_title">Navigation privée</string>
     <string name="private_address_hint">Recherche privée</string>
     <string name="cd_private_tab">Onglet privé</string>
+
+    <!-- Suggestions de la barre d'adresse -->
+    <string name="cd_suggestions">Suggestions</string>
+    <string name="suggest_fill">Compléter avec « %1$s »</string>
+    <string name="suggest_remote_source">Recherche suggérée par DuckDuckGo</string>
     <string name="private_tabs_note">Ni historique ni mots de passe ; cookies et données des sites effacés à la fermeture du dernier onglet privé.</string>
 
     <!-- Applis web installées -->

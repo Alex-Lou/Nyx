@@ -109,6 +109,34 @@ pub fn search(conn: &Connection, query_str: &str) -> Result<Vec<HistoryEntry>> {
     )
 }
 
+/// Page visitée, regroupée par URL (suggestions de la barre d'adresse).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VisitedUrl {
+    pub url: String,
+    /// Titre de la visite la plus récente.
+    pub title: String,
+    /// Nombre de visites vivantes de cette URL.
+    pub visits: i64,
+}
+
+/// Recherche bornée pour les suggestions : sous-chaîne de l'URL ou du
+/// titre, une ligne par URL (titre de la visite la plus récente, nombre de
+/// visites), les plus récentes d'abord, au plus `limit` lignes.
+pub fn search_grouped(conn: &Connection, query_str: &str, limit: usize) -> Result<Vec<VisitedUrl>> {
+    let pattern = crate::db::like_pattern(query_str);
+    // SQLite : avec un seul agrégat max(), les colonnes nues (title)
+    // viennent de la ligne qui porte ce maximum.
+    let mut stmt = conn.prepare(
+        "SELECT url, title, max(visited_at), count(*) FROM history
+         WHERE deleted = 0 AND (url LIKE ?1 ESCAPE '\\' OR title LIKE ?1 ESCAPE '\\')
+         GROUP BY url ORDER BY max(visited_at) DESC LIMIT ?2",
+    )?;
+    let rows = stmt.query_map(params![pattern, limit as i64], |r| {
+        Ok(VisitedUrl { url: r.get(0)?, title: r.get(1)?, visits: r.get(3)? })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
 /// Efface tout l'historique : chaque visite devient une pierre tombale (url,
 /// titre et date effacés) pour que l'effacement se propage aux autres
 /// appareils.

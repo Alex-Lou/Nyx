@@ -527,6 +527,21 @@ pub extern "system" fn Java_io_nyx_browser_NyxVault_historySearchJson<'l>(
     ret_string(&mut env, json)
 }
 
+/// `NyxVault.suggestJson(query: String, limit: Int): String` —
+/// `[{url, title, kind}]`, suggestions locales de la barre d'adresse.
+#[no_mangle]
+pub extern "system" fn Java_io_nyx_browser_NyxVault_suggestJson<'l>(
+    mut env: JNIEnv<'l>,
+    _c: JClass<'l>,
+    query: JString<'l>,
+    limit: jint,
+) -> jstring {
+    let query = read_string(&mut env, &query);
+    let limit = usize::try_from(limit).unwrap_or(1).min(vault_api::MAX_SUGGESTIONS);
+    let json = guarded(String::new(), || session().suggest_json(&query, limit).unwrap_or_else(|_| "[]".into()));
+    ret_string(&mut env, json)
+}
+
 /// `NyxVault.historyClear(): Boolean`
 #[no_mangle]
 pub extern "system" fn Java_io_nyx_browser_NyxVault_historyClear<'l>(_env: JNIEnv<'l>, _c: JClass<'l>) -> jboolean {

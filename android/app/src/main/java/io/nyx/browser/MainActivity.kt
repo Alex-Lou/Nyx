@@ -76,6 +76,9 @@ class MainActivity : AppCompatActivity() {
     /** Miniature automatique des vidéos (cf. [VideoPip]). */
     private lateinit var pip: VideoPip
 
+    /** Suggestions sous la barre d'adresse (cf. [Suggestions]). */
+    private lateinit var suggestions: Suggestions
+
     /** Entré en miniature et pas encore revenu en plein écran. */
     private var pipSession = false
     private var findWasVisible = false
@@ -152,6 +155,9 @@ class MainActivity : AppCompatActivity() {
         // NyxGuard : nouvelle fenêtre autorisée → onglet d'arrière-plan.
         // Popup d'un onglet privé : privé lui aussi.
         setup.onPopup = { opener, url -> openTab(url, foreground = false, isPrivate = opener.isPrivate) }
+        // Liste par-dessus la page, juste sous la barre ; jamais de
+        // suggestions distantes depuis un onglet privé.
+        suggestions = Suggestions(this, address, container, { current?.isPrivate == true }) { go(it) }
         bindChrome()
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -249,6 +255,7 @@ class MainActivity : AppCompatActivity() {
      */
     private fun onPaletteChanged() {
         applyPalette()
+        suggestions.dismiss()
         privateLook = null
         refreshPrivateLook()
         for (tab in tabs) {
@@ -286,11 +293,21 @@ class MainActivity : AppCompatActivity() {
             }
         }
         address.setOnFocusChangeListener { _, hasFocus ->
-            if (!hasFocus) refreshAddress()
+            if (!hasFocus) {
+                suggestions.dismiss()
+                refreshAddress()
+            }
         }
     }
 
+    /** Suggestion touchée : chargée comme si elle avait été tapée. */
+    private fun go(input: String) {
+        address.setText(input)
+        submitAddress()
+    }
+
     private fun submitAddress() {
+        suggestions.dismiss()
         val tab = current ?: return
         val resolved = NyxCore.safeResolveInput(address.text.toString())
         if (resolved.isEmpty()) {
@@ -782,7 +799,10 @@ class MainActivity : AppCompatActivity() {
     private fun switchTo(tab: BrowserTab) {
         val previous = current
         setup.fullscreenTab?.let { if (it !== tab) setup.exitFullscreen(notifyPage = true) }
-        if (previous !== tab) closeFindBar()
+        if (previous !== tab) {
+            closeFindBar()
+            suggestions.dismiss()
+        }
         previous?.webViewOrNull?.takeIf { previous !== tab }?.let {
             it.onPause()
             container.removeView(it)
@@ -1053,6 +1073,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onPause() {
+        suggestions.dismiss()
         WebAppInstaller.onHostPaused()
         // En miniature, la vidéo doit continuer : pas de onPause() WebView.
         if (!isInPictureInPictureMode) current?.webView?.onPause()
@@ -1098,6 +1119,7 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         UpdateChecker.removeListener(onUpdateState)
         capture.release()
+        suggestions.release()
         session.release()
         val hadPrivate = tabs.any { it.isPrivate }
         for (tab in tabs) {
