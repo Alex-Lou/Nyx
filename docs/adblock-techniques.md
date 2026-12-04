@@ -8,6 +8,13 @@ Brave), ce que faisait NyxGuard **avant** ce travail, ce qu'il fait
 dans [`adblock.md`](adblock.md) ; le banc qui les prouve dans
 [`tests/adblock/`](../tests/adblock/README.md).
 
+Plateformes : les colonnes décrivent Android ; Windows (WebView2)
+applique les mêmes défenses avec les mêmes décisions Rust et le même
+`content.js` (passe « Windows » du banc), à quelques limites près de
+WebView2 détaillées dans [`adblock.md`](adblock.md#limites-de-webview2)
+(`window.open()` vide, tab-under à rebours, canal des iframes selon le
+runtime, liste de malveillance téléchargée pas encore portée).
+
 Légende : ✅ couvert · ◐ partiel · ✗ non couvert.
 « uBO » = uBlock Origin, « AG » = AdGuard. Les numéros `[n]` renvoient aux
 sources en fin de document.

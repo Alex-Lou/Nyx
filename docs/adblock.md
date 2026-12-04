@@ -3,35 +3,35 @@
 NyxGuard s'appuie sur le moteur `adblock` de Brave (crate Rust, version
 0.12, feature `css-validation`), partagé par Android (`nyx-ffi`), Windows
 (`nyx-win`) et le desktop (`browser`). Toutes les décisions sont prises en
-Rust (`nyx_core::adfilter`, `nyx_ffi::guard_api`) ; les coquilles ne font
-que la plomberie.
+Rust (`nyx_core::adfilter`, `nyx_core::guard_api`, réexporté par
+`nyx_ffi::guard_api`) ; les coquilles ne font que la plomberie.
 
 ## Défenses
 
 | Attaque | Défense | Où |
 |---|---|---|
 | Requêtes publicitaires / traqueurs | moteur principal (`shouldInterceptRequest`), type déduit de `Sec-Fetch-Dest` puis `Accept` puis extension, source = page de premier niveau | Android, Windows, desktop |
-| Script publicitaire attendu par la page | `$redirect=` : réponse neutre (`noop.js`, `1x1.gif`, substituts `adsbygoogle`, `analytics`, `gpt`) | Android |
-| `window.open` / popunder | fenêtres multiples activées ; `onCreateWindow` refuse sans geste, sinon WebView temporaire (JS coupé, rien chargé) pour lire l'URL, vérifiée comme popup (`$popup`, `$document`, domaine publicitaire, malveillance) ; autorisée seulement vers le même site ou le site du lien réellement touché (`popup_allowed`) → onglet d'arrière-plan ; sinon supprimée sans rien ouvrir | Android (Windows : vérification `$popup` des nouvelles fenêtres) |
-| `window.open` dans une iframe | neutralisé par `assets/nyxguard/content.js` | Android |
-| Redirection sans geste (`location = …`, redirection serveur) vers un autre site | `check_navigation` : règles `$document`/`$popup`, toute règle réseau visant ce document, domaines publicitaires entiers ; navigation **annulée sur place** (la page et la vidéo restent, l'historique ne bouge pas) ; malveillance : fenêtre par-dessus la page « Rester ici / Continuer quand même » | Android |
-| Lien cliqué (geste) vers un autre site | `$popup`, `$document`, `$all` explicites, domaines publicitaires entiers (toucher détourné par un lecteur piégé) et malveillance ; annulé sur place | Android |
-| Stickers (bandeau / vignette collés à l'écran, croix cachée) inconnus des listes | `content.js` (cadre principal) : élément `fixed`/`sticky` < ½ écran portant une iframe d'un autre site (ou `srcdoc` / `blob:` / `data:`) au format pub (≤ 420 × 320) ou un lien vers un autre site autour d'une image avec peu de texte → masqué ; jamais le plein écran, les champs de saisie, `header`/`nav`/`footer` | Android |
-| Tab-under (fenêtre = suite du contenu sur ce site, l'onglet part vers la pub) | `tab_under` : dans les 1,5 s qui suivent une fenêtre ouverte sur un geste, navigation vers un autre site alors que la fenêtre visait ce site-ci et que le lien touché ne mène pas là → annulée sur place ; tant que la cible de la fenêtre n'est pas lue, la navigation est retenue puis rejouée ou annulée. Jamais quand la fenêtre visait un autre site (raccourcisseur, repli de paiement) | Android |
-| Clics synthétiques (`a.click()`, `dispatchEvent`, `form.submit()` en `_blank`) | `content.js` (tous les cadres) : clic non fiable vers un autre site sur un lien détaché, caché ou en nouvelle fenêtre → refusé ; sauf relais d'un vrai toucher sur ce même lien (FastClick). Iframes `about:blank` empruntées par la page (`contentWindow`) armées à leur tour | Android |
-| Pièges à clic | `content.js` : au toucher (`pointerdown`), lien invisible vers un autre site couvrant l'écran (fixe) ou un lecteur, ou calque vide taillé sur une vidéo / iframe de lecteur hors de la boîte du lecteur → retiré avant le relâcher ; iframe tierce invisible (opacité ≤ 0,1) couvrant ≥ 15 % de l'écran → masquée | Android |
-| Dialogues JS (`alert`/`confirm`/`prompt`, « Quitter la page ? ») | `dialog_allowed` (`onJsAlert`…) : jamais depuis une iframe d'un autre site ; au plus 3 en 10 s ; « Quitter la page ? » une fois par page ; sinon tus (alerte acquittée, confirmation annulée, départ accepté) | Android |
-| Historique bourré, Retour piégé | `content.js` (cadre principal) : `pushState` sans geste vers la même page → `replaceState` ; au-delà de 5 sans geste, tous | Android |
-| Presse-papiers (ClickFix) | `content.js` : commande d'exécution (PowerShell, `mshta`, `curl … \| sh`…) copiée par script (`writeText`, `execCommand('copy')`, `setData`) et absente du texte affiché → refusée | Android |
-| Notifications, vibrations | la WebView n'affiche pas de notifications web ; `content.js` répond `denied` tout de suite, `PushManager.subscribe` rejeté, `navigator.vibrate` refusé | Android |
-| WebSocket | invisibles pour `shouldInterceptRequest` : `content.js` soumet chaque ouverture (`websocket_blocked`), fermée si régie | Android |
-| Requêtes des service workers | invisibles pour `shouldInterceptRequest` : `ServiceWorkerClient` → `worker_response` (mêmes règles, `Referer` = page source) | Android |
-| Racines d'ombre fermées | `content.js` : feuilles de masquage adoptées dans chaque racine `closed` (300 max) | Android |
-| Lecteurs vidéo (IMA, VAST) | substituts `$redirect` : SDK IMA qui répond « aucune pub », VAST / VMAP vides, mp4 / mp3 muets — la vidéo démarre au lieu d'un écran noir | Android |
+| Script publicitaire attendu par la page | `$redirect=` : réponse neutre (`noop.js`, `1x1.gif`, substituts `adsbygoogle`, `analytics`, `gpt`) | Android, Windows |
+| `window.open` / popunder | fenêtres multiples activées ; `onCreateWindow` refuse sans geste, sinon WebView temporaire (JS coupé, rien chargé) pour lire l'URL, vérifiée comme popup (`$popup`, `$document`, domaine publicitaire, malveillance) ; autorisée seulement vers le même site ou le site du lien réellement touché (`popup_allowed`) → onglet d'arrière-plan ; sinon supprimée sans rien ouvrir | Android, Windows (`NewWindowRequested` : geste = `IsUserInitiated`, lien touché signalé par `content.js` ; onglet au premier plan) |
+| `window.open` dans une iframe | neutralisé par `assets/nyxguard/content.js` | Android, Windows |
+| Redirection sans geste (`location = …`, redirection serveur) vers un autre site | `check_navigation` : règles `$document`/`$popup`, toute règle réseau visant ce document, domaines publicitaires entiers ; navigation **annulée sur place** (la page et la vidéo restent, l'historique ne bouge pas) ; malveillance : fenêtre par-dessus la page « Rester ici / Continuer quand même » | Android, Windows (`NavigationStarting` annulée ; malveillance : barre du chrome) |
+| Lien cliqué (geste) vers un autre site | `$popup`, `$document`, `$all` explicites, domaines publicitaires entiers (toucher détourné par un lecteur piégé) et malveillance ; annulé sur place | Android, Windows |
+| Stickers (bandeau / vignette collés à l'écran, croix cachée) inconnus des listes | `content.js` (cadre principal) : élément `fixed`/`sticky` < ½ écran portant une iframe d'un autre site (ou `srcdoc` / `blob:` / `data:`) au format pub (≤ 420 × 320) ou un lien vers un autre site autour d'une image avec peu de texte → masqué ; jamais le plein écran, les champs de saisie, `header`/`nav`/`footer` | Android, Windows |
+| Tab-under (fenêtre = suite du contenu sur ce site, l'onglet part vers la pub) | `tab_under` : dans les 1,5 s qui suivent une fenêtre ouverte sur un geste, navigation vers un autre site alors que la fenêtre visait ce site-ci et que le lien touché ne mène pas là → annulée sur place ; tant que la cible de la fenêtre n'est pas lue, la navigation est retenue puis rejouée ou annulée. Jamais quand la fenêtre visait un autre site (raccourcisseur, repli de paiement) | Android, Windows (cible de la fenêtre connue tout de suite : rien à retenir) |
+| Clics synthétiques (`a.click()`, `dispatchEvent`, `form.submit()` en `_blank`) | `content.js` (tous les cadres) : clic non fiable vers un autre site sur un lien détaché, caché ou en nouvelle fenêtre → refusé ; sauf relais d'un vrai toucher sur ce même lien (FastClick). Iframes `about:blank` empruntées par la page (`contentWindow`) armées à leur tour | Android, Windows |
+| Pièges à clic | `content.js` : au toucher (`pointerdown`), lien invisible vers un autre site couvrant l'écran (fixe) ou un lecteur, ou calque vide taillé sur une vidéo / iframe de lecteur hors de la boîte du lecteur → retiré avant le relâcher ; iframe tierce invisible (opacité ≤ 0,1) couvrant ≥ 15 % de l'écran → masquée | Android, Windows |
+| Dialogues JS (`alert`/`confirm`/`prompt`, « Quitter la page ? ») | `dialog_allowed` (`onJsAlert`…) : jamais depuis une iframe d'un autre site ; au plus 3 en 10 s ; « Quitter la page ? » une fois par page ; sinon tus (alerte acquittée, confirmation annulée, départ accepté) | Android, Windows (`ScriptDialogOpening`, dialogues natifs coupés, réponse dans la barre du chrome) |
+| Historique bourré, Retour piégé | `content.js` (cadre principal) : `pushState` sans geste vers la même page → `replaceState` ; au-delà de 5 sans geste, tous | Android, Windows |
+| Presse-papiers (ClickFix) | `content.js` : commande d'exécution (PowerShell, `mshta`, `curl … \| sh`…) copiée par script (`writeText`, `execCommand('copy')`, `setData`) et absente du texte affiché → refusée | Android, Windows |
+| Notifications, vibrations | la WebView n'affiche pas de notifications web ; `content.js` répond `denied` tout de suite, `PushManager.subscribe` rejeté, `navigator.vibrate` refusé | Android, Windows |
+| WebSocket | invisibles pour `shouldInterceptRequest` : `content.js` soumet chaque ouverture (`websocket_blocked`), fermée si régie | Android, Windows |
+| Requêtes des service workers | invisibles pour `shouldInterceptRequest` : `ServiceWorkerClient` → `worker_response` (mêmes règles, `Referer` = page source) | Android ; Windows : `WebResourceRequested` avec toutes les sources (`ICoreWebView2_22`), même décision |
+| Racines d'ombre fermées | `content.js` : feuilles de masquage adoptées dans chaque racine `closed` (300 max) | Android, Windows |
+| Lecteurs vidéo (IMA, VAST) | substituts `$redirect` : SDK IMA qui répond « aucune pub », VAST / VMAP vides, mp4 / mp3 muets — la vidéo démarre au lieu d'un écran noir | Android, Windows |
 | `intent:` / `market:` | jamais vers un autre navigateur : cible web ouverte dans l'onglet après NyxGuard ; sans geste ou depuis une iframe sans geste : supprimé | Android |
-| Adresse tapée, favori, lien externe | jamais bloqué, sauf liste de malveillance (page NyxGuard, « Continuer quand même ») | Android |
-| Bannières | filtrage cosmétique : règles du site + génériques complexes livrées d'office, règles génériques par classe/id envoyées au fil de la page (MutationObserver, lots anti-rebond), `$generichide`, filtres procéduraux (`:has-text`, `:upward`, `:matches-css`, `:xpath`…), actions (`:remove()`, `:style()`, `:remove-attr()`, `:remove-class()`) | Android |
-| Anti-bloqueurs, popunders en ligne | scriptlets (`##+js(…)`) | Android |
+| Adresse tapée, favori, lien externe | jamais bloqué, sauf liste de malveillance (page NyxGuard, « Continuer quand même ») | Android ; Windows : jamais bloqué (comportement inchangé) |
+| Bannières | filtrage cosmétique : règles du site + génériques complexes livrées d'office, règles génériques par classe/id envoyées au fil de la page (MutationObserver, lots anti-rebond), `$generichide`, filtres procéduraux (`:has-text`, `:upward`, `:matches-css`, `:xpath`…), actions (`:remove()`, `:style()`, `:remove-attr()`, `:remove-class()`) | Android, Windows |
+| Anti-bloqueurs, popunders en ligne | scriptlets (`##+js(…)`) | Android, Windows |
 
 ### Scriptlets
 
@@ -155,20 +155,116 @@ sont plus filtrés (sauf la malveillance).
   d'autorisation, LRU).
 - Navigateur : `tests/adblock/` (page « streaming » hostile + Playwright,
   décisions du vrai code Rust, 19 scénarios offensifs et 11 cas
-  légitimes), cf. son README.
+  légitimes), passe Android et passe Windows (vrai pont
+  `guard_bridge.js`, `page_message`, lien touché par `tap`), cf. son README.
+- Windows : `crates/nyx-win/src/guard.rs` (canal, secrets, fenêtres,
+  navigations, tab-under, dialogues, chargements de l'app, liste
+  d'autorisation, amorçage), `menu.rs`, `ipc.rs` ; câblage COM vérifié
+  par `cargo clippy --target x86_64-pc-windows-gnu`.
 - Catalogue des techniques et de leur couverture :
   [`adblock-techniques.md`](adblock-techniques.md).
 
 ## Windows
 
-`nyx-win` partage le moteur (réseau) et refuse les popups publicitaires
-connus (`adblock::is_ad_popup`). **TODO** : filtrage cosmétique et
-scriptlets — réutiliser `guard_api::cosmetic_json` / `generic_css` et
-`assets/nyxguard/content.js` ; il manque un canal de réponse par cadre
-(WebView2 `PostWebMessageAsJson` ne vise que le cadre principal : passer
-par `ICoreWebView2Frame` / `FrameCreated`), puis l'amorçage par
-`AddScriptToExecuteOnDocumentCreated`. Téléchargement des listes : même
-catalogue qu'Android à porter (aujourd'hui EasyList/EasyPrivacy intégrées).
+`nyx-win` (WebView2) applique les mêmes défenses qu'Android, avec les
+mêmes décisions : `nyx_core::guard_api` (déplacé de `nyx-ffi`, que
+celui-ci réexporte) et `assets/nyxguard/content.js`, sans politique
+dupliquée. La coquille ne fait que la plomberie : `guard.rs` (pur, testé
+partout), `webview2.rs` (seul module `unsafe`), `app/guard.rs`.
+
+### Livraison dans la page (Windows)
+
+1. Script de début de document : pont `crates/nyx-win/src/guard_bridge.js`
+   puis `content.js`, posés par wry avec `AddScriptToExecuteOnDocumentCreated`
+   — sous Windows, ces scripts valent pour **tous les cadres** (iframes
+   comprises), quel que soit `for_main_frame_only`.
+2. Pont `nyxguard` : objet `postMessage` / évènement `message` au-dessus de
+   `chrome.webview`. Page → Nyx : `WebMessageReceived` du cadre principal,
+   et de chaque iframe suivie par `FrameCreated` (`ICoreWebView2Frame2`,
+   iframes imbriquées par `ICoreWebView2Frame7` si le runtime l'a ; 128
+   cadres suivis au plus par onglet). Chaque message est préfixé d'un
+   secret de 128 bits tiré par WebView et gardé dans la fermeture du pont :
+   un script de la page qui écrit lui-même sur `chrome.webview` est ignoré.
+   Nyx → cadre : `PostWebMessageAsString` sur ce cadre seulement, adressé à
+   son origine (`secret sortant + origine + \n + paquet`), remis par le
+   pont seulement à un document de cette origine.
+3. Origine : celle du document émetteur selon WebView2 (`Source`), jamais
+   un hôte déclaré par la page ; paquet calculé pour `origine/`, comme
+   Android. Protocole : `guard_api::page_message` (le même que le pont
+   Android : `init`, `ids`, `ws`, compteurs) + `tap`.
+4. Lien touché : WebView2 n'a pas de `HitTestResult`. Quand le pont le
+   demande (`taps`, absent sur Android), `content.js` signale au
+   `pointerdown` de confiance le lien sous le doigt (`""` hors lien ou
+   piège retiré). Sert à `popup_allowed` et `tab_under` (5 s au plus).
+5. Amorçage : à chaque navigation principale admise, les scriptlets de
+   l'hôte visé sont enregistrés en début de document **pour son origine
+   seulement** (un script par onglet, remplacé à la page suivante, retiré
+   si le site est autorisé). L'enregistrement est asynchrone : il précède
+   en pratique la réponse du serveur ; sinon la réponse `init` du pont
+   prend le relais.
+
+### Décisions (Windows)
+
+- Réseau : `WebResourceRequested` → `block_response` (page de premier
+  niveau = page engagée de l'onglet), réponses `$redirect` servies par
+  `CreateWebResourceResponse` (200, type d'origine), sinon 403.
+- Fenêtres : `NewWindowRequested`, fenêtre native toujours refusée.
+  Sans geste (`IsUserInitiated`) : rien. Sinon `popup_allowed` (même site,
+  ou site du lien touché) puis la politique de navigation habituelle →
+  nouvel onglet ; le reste est supprimé sans rien ouvrir, la page n'est
+  jamais remplacée. Hors web : seulement les pages internes.
+- Navigations décidées par la page : `NavigationStarting` (après la
+  politique interne de wry) → `check_navigation` puis `tab_under` dans les
+  1,5 s qui suivent une fenêtre tentée ; annulée sur place (`Cancel`), la
+  page et la vidéo restent. Malveillance : barre du chrome « Site dangereux
+  bloqué… » avec « Rester ici » / « Continuer quand même » (cet hôte, cet
+  onglet), jamais de page de remplacement. Chargements de l'app (barre
+  d'adresse, favori, Accueil, onglet ouvert par Nyx, redirections
+  comprises), rechargements et historique : jamais bloqués (comportement
+  d'avant).
+- Dialogues : dialogues natifs coupés (`AreDefaultScriptDialogsEnabled`),
+  `ScriptDialogOpening` → `dialog_allowed` (fenêtre de 10 s, « Quitter la
+  page ? » une fois par document) ; admis : affichés dans la barre du
+  chrome (OK / Annuler, champ de saisie pour `prompt()`), le dialogue
+  restant retenu par WebView2 jusqu'à la réponse ; tus sinon (alerte
+  acquittée, confirmation / saisie annulées, départ accepté). Un dialogue
+  d'un onglet en arrière-plan, ou pendant qu'un autre attend, est tu.
+- WebSocket : `content.js` (`websocket_blocked`), comme Android.
+- Service workers : leurs requêtes passent par `WebResourceRequested`
+  (`AddWebResourceRequestedFilterWithRequestSourceKinds`, toutes sources).
+- Menu ⋮ : « Autoriser ce site (N bloquées) » / « Réactiver NyxGuard sur
+  ce site » — liste locale `%LOCALAPPDATA%\Nyx\nyxguard-allow.txt` (jamais
+  synchronisée), même règle qu'Android (sous-domaines compris, sauf la
+  malveillance), puis rechargement. Compteur : requêtes, fenêtres,
+  navigations, dialogues et défenses en page de la page en cours.
+- Gestionnaires COM : retirés à la fermeture de l'onglet (jetons gardés,
+  y compris ceux des iframes, raccourcis et console), avant la WebView.
+
+### Limites de WebView2
+
+- `chrome.webview` dans les iframes : dépend du runtime (cadres annoncés
+  par `FrameCreated`) ; une iframe sans canal garde les défenses locales
+  de `content.js` mais pas le filtrage cosmétique ni ses scriptlets.
+  Iframes `about:blank` / `srcdoc` : pas d'origine http(s) côté WebView2,
+  pas de paquet (défenses locales seulement).
+- Pas de `HitTestResult` : le lien touché vient de la page ; une page
+  hostile qui détourne les prototypes DOM avant le toucher peut mentir sur
+  ce lien (le geste reste exigé, et le secret empêche d'écrire au canal
+  sans passer par `content.js`).
+- `window.open()` vide puis rempli : WebView2 annonce `about:blank`, pas la
+  cible ; refusé (Android attend la cible dans une WebView temporaire).
+  Une fenêtre ouverte n'a jamais de `window.opener` (onglet séparé).
+- Tab-under à rebours (navigation lancée AVANT la fenêtre, sur le même
+  geste) : pas de retenue de navigation comme sur Android ; l'ordre
+  habituel (fenêtre puis navigation) est couvert.
+- WebSocket : WebView2 ne les présente pas toujours à
+  `WebResourceRequested` ; la défense est celle de `content.js` (messages
+  reçus dans les premières millisecondes non couverts).
+- Listes : EasyList + EasyPrivacy intégrées, moteur reconstruit à chaque
+  démarrage (~1 s, thread d'arrière-plan). Le catalogue téléchargé
+  d'Android (uBlock, AdGuard, malveillance) reste à porter : sans liste de
+  malveillance, la barre « Site dangereux » ne s'affiche que pour les
+  règles intégrées.
 
 ## Risques connus
 
@@ -195,6 +291,11 @@ catalogue qu'Android à porter (aujourd'hui EasyList/EasyPrivacy intégrées).
   neutralisé dans les sous-cadres) : un bouton de connexion tierce en
   iframe qui ouvre une fenêtre (certains « Se connecter avec … ») ne
   s'ouvre pas — « Autoriser ce site » le rétablit.
+- Windows : les dialogues JS admis s'affichent dans la barre du chrome
+  (non modale) au lieu d'une boîte native ; ceux d'un onglet en
+  arrière-plan sont tus. `window.open()` vide puis rempli (certains
+  paiements / connexions) n'ouvre plus d'onglet vide : « Autoriser ce
+  site » ne le rétablit pas (cible inconnue de WebView2).
 - Navigation retenue (tab-under) : rejouée par `loadUrl` une fois la
   cible de la fenêtre lue (au pire 4 s) ; le `Referer` d'origine est
   perdu pour cette seule navigation.
