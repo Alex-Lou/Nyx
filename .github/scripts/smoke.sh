@@ -22,15 +22,31 @@ check() {  # $1 = étape
   if grep -qE "Fatal signal .*\($PKG\)|FATAL EXCEPTION|Process: $PKG|ANR in $PKG" "$OUT/cur.txt"; then
     dump_and_fail "Nyx plante ($1)"
   fi
-  adb shell pidof $PKG >/dev/null || dump_and_fail "Nyx ne tourne plus ($1)"
+  if ! adb shell pidof $PKG >/dev/null; then
+    # Processus tué par le système lui-même (retrait de tâche, mémoire de
+    # l'émulateur) : pas un plantage de Nyx — on relance une fois.
+    if grep -qE "am_kill.*$PKG.*(remove task|low ?mem|lmk)" "$OUT/cur.txt"; then
+      echo "Système : Nyx arrêté par Android ($1), relance"
+      adb shell monkey -p $PKG -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
+      sleep 12
+      adb shell pidof $PKG >/dev/null || dump_and_fail "Nyx ne tourne plus après relance ($1)"
+    else
+      dump_and_fail "Nyx ne tourne plus ($1)"
+    fi
+  fi
 }
 
 for i in 1 2 3 4 5; do
   adb shell pm clear $PKG >/dev/null
+  # Android finit de retirer l'ancienne tâche après « pm clear » : lancer
+  # trop tôt fait tuer le nouveau processus (« remove task »), sans
+  # rapport avec Nyx.
+  sleep 4
   adb logcat -c
   adb shell monkey -p $PKG -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
   sleep 12; check "cycle $i, premier lancement"
   adb shell am force-stop $PKG
+  sleep 2
   adb shell monkey -p $PKG -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
   sleep 12; check "cycle $i, relance"
   echo "Cycle $i OK"
