@@ -20,14 +20,20 @@ object VaultDialogs {
     /**
      * Démarrage : ouverture silencieuse avec la clé d'appareil, sinon
      * bienvenue (premier lancement) ou saisie du mot de passe principal.
-     * `onReady` est appelé une fois le coffre ouvert.
+     * `onReady` est appelé une fois le coffre ouvert. [firstLaunch] : le
+     * premier lancement est pris en charge ailleurs (accueil de première
+     * ouverture, qui appellera [later] ou [createMaster]) s'il rend vrai.
      */
-    fun start(activity: AppCompatActivity, onReady: () -> Unit) {
+    fun start(
+        activity: AppCompatActivity,
+        firstLaunch: ((onReady: () -> Unit) -> Boolean)? = null,
+        onReady: () -> Unit,
+    ) {
         VaultRepo.start(activity) { state ->
             if (activity.isFinishing || activity.isDestroyed) return@start
             when (state) {
                 VaultRepo.Start.Opened -> onReady()
-                VaultRepo.Start.FirstLaunch -> welcome(activity, onReady)
+                VaultRepo.Start.FirstLaunch -> if (firstLaunch?.invoke(onReady) != true) welcome(activity, onReady)
                 VaultRepo.Start.NeedPassword -> unlock(activity, null, onReady)
                 is VaultRepo.Start.DeviceKeyFailed ->
                     unlock(activity, activity.getString(R.string.vault_device_key_failed), onReady)
@@ -42,13 +48,16 @@ object VaultDialogs {
             .setTitle(R.string.vault_welcome_title)
             .setMessage(R.string.vault_welcome_message)
             .setCancelable(false)
-            .setPositiveButton(R.string.vault_later) { _, _ ->
-                VaultRepo.createWithDeviceKey(activity) { err ->
-                    if (err.isEmpty()) onReady() else retryWelcome(activity, err, onReady)
-                }
-            }
+            .setPositiveButton(R.string.vault_later) { _, _ -> later(activity, onReady) }
             .setNegativeButton(R.string.vault_set_master) { _, _ -> createMaster(activity, onReady) }
             .show()
+    }
+
+    /** « Plus tard » : coffre créé avec la clé d'appareil (défaut). */
+    fun later(activity: AppCompatActivity, onReady: () -> Unit) {
+        VaultRepo.createWithDeviceKey(activity) { err ->
+            if (err.isEmpty()) onReady() else retryWelcome(activity, err, onReady)
+        }
     }
 
     private fun retryWelcome(activity: AppCompatActivity, err: String, onReady: () -> Unit) {
@@ -57,14 +66,19 @@ object VaultDialogs {
         welcome(activity, onReady)
     }
 
-    private fun createMaster(activity: AppCompatActivity, onReady: () -> Unit) {
+    /** Mot de passe principal dès la création ; annulé → [onCancel] (bienvenue par défaut). */
+    fun createMaster(
+        activity: AppCompatActivity,
+        onReady: () -> Unit,
+        onCancel: () -> Unit = { welcome(activity, onReady) },
+    ) {
         passphraseDialog(
             activity,
             title = activity.getString(R.string.vault_set_master),
             notice = activity.getString(R.string.vault_master_warning),
             fields = listOf(R.string.vault_new_password, R.string.vault_confirm_password),
             cancelLabel = R.string.vault_later,
-            onCancel = { welcome(activity, onReady) },
+            onCancel = onCancel,
         ) { values, finish ->
             val local = VaultRepo.checkNewPassphrase(values[0], values[1])
             if (local.isNotEmpty()) return@passphraseDialog finish(local)
