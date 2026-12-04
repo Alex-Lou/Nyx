@@ -21,8 +21,11 @@ use crate::tabs::TabId;
 use crate::{chrome, nav};
 
 const NEWTAB_TEMPLATE: &str = include_str!("../../../assets/newtab.html");
+/// Page d'alerte NyxGuard, partagée avec Android.
+const BLOCKED_TEMPLATE: &str = include_str!("../../../assets/nyxguard/blocked.html");
 
 static NEWTAB: LazyLock<String> = LazyLock::new(|| theme::render_page(NEWTAB_TEMPLATE));
+static BLOCKED: LazyLock<String> = LazyLock::new(|| theme::render_page(BLOCKED_TEMPLATE));
 static CHROME_INDEX: LazyLock<String> = LazyLock::new(|| theme::render_page(chrome::INDEX_HTML));
 
 /// CSP du chrome : uniquement ses propres fichiers (+ la palette inline).
@@ -96,6 +99,13 @@ pub fn internal_route(host: &str, path: &str, query: &str) -> Route {
     let tab = nav::tab_param(query);
     let route = match (path.trim_end_matches('/').trim_start_matches('/'), tab) {
         ("" | "newtab", _) => return Route::Static(Asset::ok("text/html; charset=utf-8", NEWTAB.as_str())),
+        // Page d'alerte NyxGuard : paramètres lus par la page elle-même
+        // (insérés en texte seulement), CSP des pages internes.
+        ("nyxguard/blocked", _) => {
+            let mut asset = Asset::ok("text/html; charset=utf-8", BLOCKED.as_str());
+            asset.csp = Some(PAGE_CSP);
+            return Route::Static(asset);
+        }
         ("settings", _) => Dynamic::Page(Page::Settings),
         ("bookmarks", _) => Dynamic::Page(Page::Bookmarks),
         ("history", _) => Dynamic::Page(Page::History),

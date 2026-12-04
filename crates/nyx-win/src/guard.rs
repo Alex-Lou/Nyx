@@ -11,7 +11,11 @@
 //!   « HitTest »), dernière fenêtre tentée (tab-under), dialogues récents,
 //!   chargement décidé par l'app (jamais bloqué), site malveillant accepté
 //!   (« Continuer quand même »), compteur de la page ;
-//! • « Autoriser ce site » : fichier local (jamais synchronisé).
+//! • « Autoriser ce site » : fichier local (jamais synchronisé) ;
+//! • pack « sûreté & défense » : adresse tapée → page d'alerte pleine page
+//!   (`BLOCKED_PAGE`, gabarit partagé `assets/nyxguard/blocked.html`),
+//!   navigation de la page → barre du chrome par-dessus la page, HTTPS
+//!   d'abord avec repli proposé, pays bloqués et dark web sans recours.
 //!
 //! Le câblage COM (événements WebView2) vit dans `webview2.rs`.
 
@@ -141,8 +145,44 @@ pub enum NavVerdict {
     Allow,
     /// Annulée sur place (régie, tab-under) : la page reste.
     Blocked,
-    /// Annulée sur place, puis « Rester ici / Continuer quand même ».
-    Malware,
+    /// Annulée sur place, puis « Rester ici / Continuer quand même » par-dessus
+    /// la page (`malware`, `phishing`, `lookalike`, `ip`).
+    Alert(&'static str),
+    /// Annulée sur place sans recours (`tld`, `darkweb`) : message bref.
+    Forbidden(&'static str),
+    /// Annulée, puis cette URL chargée à la place (tentative `https://`,
+    /// ou page d'alerte « pas de connexion chiffrée »).
+    Replace(String),
+}
+
+/// Page d'alerte pleine page (servie par le protocole `nyx`).
+pub const BLOCKED_PAGE: &str = "https://nyx.localhost/nyxguard/blocked";
+
+/// Page d'alerte pleine page pour `target`.
+pub fn interstitial_url(target: &str, kind: &str) -> String {
+    format!("{BLOCKED_PAGE}?{}", guard_api::interstitial_query(target, kind))
+}
+
+/// Page d'alerte affichée ?
+pub fn is_blocked_page(u: &str) -> bool {
+    u.get(..BLOCKED_PAGE.len()).is_some_and(|p| p.eq_ignore_ascii_case(BLOCKED_PAGE))
+        && matches!(u.as_bytes().get(BLOCKED_PAGE.len()), None | Some(b'?' | b'#'))
+}
+
+/// Erreurs d'une tentative `https://` qui justifient le repli proposé
+/// (WebView2 `COREWEBVIEW2_WEB_ERROR_STATUS` : certificats 1 à 5, serveur
+/// injoignable 6, délai 7, réponse invalide 8, connexion interrompue /
+/// réinitialisée / perdue / impossible 9 à 12).
+pub fn https_failure(status: i32) -> bool {
+    (1..=12).contains(&status)
+}
+
+/// Tentative `https://` en cours (HTTPS d'abord).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct HttpsTry {
+    target: String,
+    fallback: String,
+    nav: Option<u64>,
 }
 
 /// Dialogue JS demandé par un cadre.
@@ -184,8 +224,13 @@ pub struct TabGuard {
     app_nav: Option<(String, Instant)>,
     /// `NavigationId` d'un chargement de l'app (redirections comprises).
     trusted_nav: Option<u64>,
-    /// Hôte malveillant accepté (« Continuer quand même »).
+    /// Hôte accepté (« Continuer quand même »).
     bypass_host: Option<String>,
+    /// HTTPS d'abord : tentative en cours.
+    https: Option<HttpsTry>,
+    /// Dernière adresse tapée ou ouverte depuis une page interne (favoris,
+    /// historique, Nouvel onglet) : site « de confiance » des téléchargements.
+    pub typed: String,
 }
 
 impl TabGuard {
@@ -206,10 +251,62 @@ impl TabGuard {
         self.app_nav = Some((target.to_owned(), Instant::now()));
     }
 
-    /// « Continuer quand même » vers `target` (site malveillant).
-    pub fn proceed(&mut self, target: &str) {
+    /// « Continuer quand même » vers `target` (site dangereux, sosie, IP,
+    /// HTTP) : jamais pour un pays bloqué ni le dark web.
+    pub fn proceed(&mut self, target: &str) -> bool {
+        if !guard_api::hard_block(target).is_empty() {
+            return false;
+        }
         self.bypass_host = url::host_of(target).map(|h| h.into_owned());
+        self.https = None;
         self.app_load(target);
+        true
+    }
+
+    /// Chargement décidé par l'utilisateur (barre d'adresse, Accueil,
+    /// onglet ouvert par Nyx) : URL réellement chargée — tentative
+    /// `https://` d'abord, ou page d'alerte pleine page (pays bloqué, dark
+    /// web, malveillance, hameçonnage, sosie, IP brute). Jamais bloqué par
+    /// les règles publicitaires.
+    pub fn user_load(&mut self, target: &str) -> String {
+        let upgraded = guard_api::https_upgrade(target);
+        let (load, https) = if upgraded.is_empty() {
+            (target.to_owned(), None)
+        } else {
+            (upgraded.clone(), Some(HttpsTry { target: upgraded, fallback: target.to_owned(), nav: None }))
+        };
+        let kind = guard_api::check_typed(&load);
+        let bypassed = guard_api::bypassable(kind) && url::host_of(&load).map(|h| h.into_owned()) == self.bypass_host;
+        if !kind.is_empty() && !bypassed {
+            self.https = None;
+            let page = interstitial_url(&load, kind);
+            self.app_load(&page);
+            return page;
+        }
+        self.https = https;
+        self.app_load(&load);
+        load
+    }
+
+    /// Navigation principale terminée en échec (`NavigationCompleted`) :
+    /// page « Ce site ne propose pas de connexion chiffrée » à charger si
+    /// c'était la tentative `https://`.
+    pub fn https_failed(&mut self, nav_id: u64, status: i32) -> Option<String> {
+        let t = self.https.as_ref()?;
+        if t.nav != Some(nav_id) || !https_failure(status) {
+            return None;
+        }
+        let page = interstitial_url(&t.fallback, "http");
+        self.https = None;
+        self.app_load(&page);
+        Some(page)
+    }
+
+    /// Navigation principale réussie : la tentative https est close.
+    pub fn nav_done(&mut self, nav_id: u64) {
+        if self.https.as_ref().is_some_and(|t| t.nav == Some(nav_id)) {
+            self.https = None;
+        }
     }
 
     /// Toucher de confiance (message `tap`) : lien sous le doigt, `""` hors lien.
@@ -267,34 +364,45 @@ impl TabGuard {
     /// par la page : `check_navigation` (régie, malveillance) puis
     /// `tab_under` juste après une fenêtre tentée.
     pub fn navigation(&mut self, nav: MainNav<'_>, now: Instant) -> NavVerdict {
+        // Pays bloqué, dark web : aucune entrée, quelle que soit la
+        // navigation (adresse tapée, redirection, historique, rechargement).
+        let hard = guard_api::hard_block(nav.url);
+        if !hard.is_empty() {
+            self.count();
+            return NavVerdict::Forbidden(hard);
+        }
         if nav.kind != NavKind::NewDocument {
             return NavVerdict::Allow;
         }
         let app = self.app_nav.take().filter(|(_, at)| now.saturating_duration_since(*at) <= APP_NAV_WINDOW);
         if app.as_ref().is_some_and(|(a, _)| a == nav.url || url::same_site(a, nav.url)) {
             self.trusted_nav = Some(nav.id);
+            self.note_https(nav);
             return NavVerdict::Allow;
         }
         // Pas celle de l'app (la page a navigué entre-temps) : elle attend encore.
         self.app_nav = app;
         if self.trusted_nav == Some(nav.id) {
-            return NavVerdict::Allow;
+            return self.http_redirect(nav).unwrap_or(NavVerdict::Allow);
         }
         self.trusted_nav = None;
         let host = url::host_of(nav.url).map(|h| h.into_owned());
-        if host.is_some() && host == self.bypass_host {
-            return NavVerdict::Allow;
-        }
-        match guard_api::check_navigation(nav.url, nav.from, nav.gesture) {
-            "malware" | "phishing" => {
+        let bypassed = host.is_some() && host == self.bypass_host;
+        let verdict = guard_api::check_navigation(nav.url, nav.from, nav.gesture);
+        match verdict {
+            "malware" | "phishing" | "lookalike" | "ip" if !bypassed => {
                 self.count();
-                return NavVerdict::Malware;
+                return NavVerdict::Alert(verdict);
             }
             "" => {}
+            _ if bypassed => {}
             _ => {
                 self.count();
                 return NavVerdict::Blocked;
             }
+        }
+        if bypassed {
+            return NavVerdict::Allow;
         }
         let anchor = self.anchor(now).to_owned();
         if self.recent_popup(now).is_some_and(|p| guard_api::tab_under(nav.url, nav.from, &anchor, p)) {
@@ -302,7 +410,45 @@ impl TabGuard {
             return NavVerdict::Blocked;
         }
         self.bypass_host = None;
-        NavVerdict::Allow
+        // Lien d'une page interne (favoris, historique, Nouvel onglet) :
+        // choisi par l'utilisateur.
+        if nav::is_internal(nav.from) {
+            self.typed = nav.url.to_owned();
+        }
+        if let Some(v) = self.http_redirect(nav) {
+            return v;
+        }
+        let upgraded = guard_api::https_upgrade(nav.url);
+        if upgraded.is_empty() {
+            return NavVerdict::Allow;
+        }
+        self.https = Some(HttpsTry { target: upgraded.clone(), fallback: nav.url.to_owned(), nav: None });
+        self.app_load(&upgraded);
+        NavVerdict::Replace(upgraded)
+    }
+
+    /// Tentative https en cours qui commence : son `NavigationId` est noté.
+    fn note_https(&mut self, nav: MainNav<'_>) {
+        if let Some(t) = self.https.as_mut() {
+            if t.target == nav.url {
+                t.nav = Some(nav.id);
+            }
+        }
+    }
+
+    /// Le site renvoie vers `http://` le même hôte pendant la tentative
+    /// https (pas de version chiffrée) : page d'alerte « pas de connexion
+    /// chiffrée » à la place.
+    fn http_redirect(&mut self, nav: MainNav<'_>) -> Option<NavVerdict> {
+        let t = self.https.as_ref()?;
+        let same = url::host_of(&t.target) == url::host_of(nav.url);
+        if !url::is_http(nav.url) || !same || guard_api::https_upgrade(nav.url).is_empty() {
+            return None;
+        }
+        let page = interstitial_url(nav.url, "http");
+        self.https = None;
+        self.app_load(&page);
+        Some(NavVerdict::Replace(page))
     }
 
     /// Dialogue JS du cadre `frame_url` (page `top_url`) : `true` = le
@@ -378,6 +524,32 @@ pub fn dialog_prompt(kind: DialogKind, origin: &str, message: &str, default: &st
         ),
     };
     PromptView { id: 0, text, yes: yes.into(), no: no.map(Into::into), input }
+}
+
+/// Alerte de téléchargement (JSON de `guard_api::download_alert`) → question
+/// de la barre : « Télécharger quand même » (oui) / « Annuler » (non).
+pub fn download_prompt(alert: &str) -> Option<PromptView> {
+    let v: serde_json::Value = serde_json::from_str(alert).ok()?;
+    let s = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_owned();
+    let lead = if s("level") == "danger" { "Programme d'origine incertaine" } else { "Télécharger un programme ?" };
+    let mut text = format!("{lead} — {} proposé par {}", s("name"), s("site"));
+    let from = s("from");
+    if !from.is_empty() {
+        text.push_str(&format!(" (fichier servi par {from})"));
+    }
+    text.push('.');
+    for r in v.get("reasons").and_then(|r| r.as_array()).into_iter().flatten().filter_map(|r| r.as_str()) {
+        text.push(' ');
+        text.push_str(r);
+    }
+    Some(PromptView {
+        id: 0,
+        // Raisons comprises : bornée plus large qu'un dialogue de page.
+        text: text.chars().take(MAX_PROMPT_TEXT * 3).collect(),
+        yes: "Télécharger quand même".into(),
+        no: Some("Annuler".into()),
+        input: None,
+    })
 }
 
 // ── « Autoriser ce site » ────────────────────────────────────────────────
@@ -547,12 +719,12 @@ mod tests {
         let stale = Instant::now() + APP_NAV_WINDOW + Duration::from_secs(1);
         assert_eq!(g.navigation(nav("https://adserver.example/r4", page, false, 50), stale), NavVerdict::Blocked);
         // Site malveillant : annulé, puis « Continuer quand même » pour cet hôte.
-        assert_eq!(g.navigation(nav("https://evil.example/x", page, true, 6), now), NavVerdict::Malware);
+        assert_eq!(g.navigation(nav("https://evil.example/x", page, true, 6), now), NavVerdict::Alert("malware"));
         g.proceed("https://evil.example/x");
         assert_eq!(g.navigation(nav("https://evil.example/x", page, true, 7), now), NavVerdict::Allow);
         assert_eq!(g.navigation(nav("https://evil.example/y", page, false, 8), now), NavVerdict::Allow);
         assert_eq!(g.navigation(nav("https://docs.example/", page, true, 9), now), NavVerdict::Allow);
-        assert_eq!(g.navigation(nav("https://evil.example/z", page, false, 10), now), NavVerdict::Malware);
+        assert_eq!(g.navigation(nav("https://evil.example/z", page, false, 10), now), NavVerdict::Alert("malware"));
         // Tab-under : fenêtre vers ce site sur le geste, l'onglet part ailleurs.
         assert!(g.popup("https://stream.example/ep2", page, true, &g0, now).is_some());
         assert_eq!(g.navigation(nav("https://unknown-ads.example/lp", page, true, 11), now), NavVerdict::Blocked);
@@ -567,6 +739,71 @@ mod tests {
         assert_eq!(g.navigation(nav("https://dest.example/article", page, true, 14), now), NavVerdict::Allow);
         g.new_document();
         assert_eq!(g.blocked, 0);
+    }
+
+    #[test]
+    fn safety_pack_navigations() {
+        test_engine();
+        let page = "https://stream.example/watch";
+        let now = Instant::now();
+        let mut g = TabGuard::default();
+        // Pays bloqué, dark web : jamais, même tapé, rechargé ou « continué ».
+        assert_eq!(g.navigation(nav("https://mail.ru/", page, true, 1), now), NavVerdict::Forbidden("tld"));
+        g.app_load("https://mail.ru/");
+        assert_eq!(g.navigation(nav("https://mail.ru/", page, true, 2), now), NavVerdict::Forbidden("tld"));
+        let reload = MainNav { kind: NavKind::Reload, ..nav("http://abc.onion/", page, false, 3) };
+        assert_eq!(g.navigation(reload, now), NavVerdict::Forbidden("darkweb"));
+        assert!(!g.proceed("https://mail.ru/"));
+        assert_eq!(g.navigation(nav("https://mail.ru/x", page, true, 4), now), NavVerdict::Forbidden("tld"));
+        // Sosie, IP brute : alerte par-dessus la page, puis « Continuer quand même ».
+        assert_eq!(g.navigation(nav("https://paypa1.com/login", page, true, 5), now), NavVerdict::Alert("lookalike"));
+        assert_eq!(g.navigation(nav("http://95.213.4.5/x", page, false, 6), now), NavVerdict::Alert("ip"));
+        assert!(g.proceed("https://paypa1.com/login"));
+        assert_eq!(g.navigation(nav("https://paypa1.com/login", page, true, 7), now), NavVerdict::Allow);
+        assert_eq!(g.navigation(nav("https://paypa1.com/other", page, true, 8), now), NavVerdict::Allow);
+        // HTTPS d'abord : la page part en http → https chargé à la place.
+        let v = g.navigation(nav("http://plain-site.example/a", page, true, 9), now);
+        assert_eq!(v, NavVerdict::Replace("https://plain-site.example/a".into()));
+        assert_eq!(g.navigation(nav("https://plain-site.example/a", page, false, 10), now), NavVerdict::Allow);
+        // … qui renvoie vers http : page « pas de connexion chiffrée ».
+        match g.navigation(nav("http://plain-site.example/a", page, false, 10), now) {
+            NavVerdict::Replace(p) => assert!(p.starts_with(BLOCKED_PAGE) && p.contains("k=http"), "{p}"),
+            v => panic!("{v:?}"),
+        }
+        // Échec de connexion de la tentative https.
+        let v = g.navigation(nav("http://down.example/", page, true, 11), now);
+        assert_eq!(v, NavVerdict::Replace("https://down.example/".into()));
+        assert_eq!(g.navigation(nav("https://down.example/", page, false, 12), now), NavVerdict::Allow);
+        assert_eq!(g.https_failed(99, 12), None, "autre navigation");
+        assert_eq!(g.https_failed(12, 14), None, "annulée : pas un échec https");
+        let p = g.https_failed(12, 7).expect("délai dépassé");
+        assert!(is_blocked_page(&p) && p.contains("u=http%3A%2F%2Fdown.example%2F"), "{p}");
+        // Réseau local : jamais de https imposé.
+        assert_eq!(g.navigation(nav("http://192.168.1.20:8080/", page, true, 13), now), NavVerdict::Allow);
+        // Lien d'une page interne : adresse choisie par l'utilisateur.
+        assert_eq!(g.navigation(nav("https://docs.example/", nav::BOOKMARKS_URL, true, 14), now), NavVerdict::Allow);
+        assert_eq!(g.typed, "https://docs.example/");
+        assert!(is_blocked_page("https://nyx.localhost/nyxguard/blocked?k=ip") && !is_blocked_page("https://nyx.localhost/nyxguard/blockedx"));
+    }
+
+    #[test]
+    fn user_loads() {
+        test_engine();
+        let mut g = TabGuard::default();
+        assert_eq!(g.user_load("https://docs.example/"), "https://docs.example/");
+        assert_eq!(g.user_load("http://docs.example/"), "https://docs.example/");
+        assert_eq!(g.user_load("http://nas.local/"), "http://nas.local/");
+        assert_eq!(g.user_load(nav::SETTINGS_URL), nav::SETTINGS_URL);
+        for (u, k) in [("https://evil.example/", "malware"), ("https://mail.ru/", "tld"), ("https://paypa1.com/", "lookalike"), ("http://95.213.4.5/", "ip")] {
+            let page = g.user_load(u);
+            assert!(page.starts_with(BLOCKED_PAGE) && page.contains(&format!("k={k}&")), "{u} → {page}");
+        }
+        // Continuer quand même : plus d'alerte pour cet hôte, jamais pour un pays bloqué.
+        assert!(g.proceed("https://paypa1.com/"));
+        assert_eq!(g.user_load("https://paypa1.com/"), "https://paypa1.com/");
+        assert!(!g.proceed("https://mail.ru/"));
+        assert!(g.user_load("https://mail.ru/").starts_with(BLOCKED_PAGE));
+        assert!(https_failure(1) && https_failure(12) && !https_failure(13) && !https_failure(0));
     }
 
     #[test]
@@ -612,6 +849,17 @@ mod tests {
         let js = prime_script("https://www.scripted.example/watch?v=1").expect("scriptlets");
         assert!(js.starts_with(r#"if(window.top===window&&location.origin==="https://www.scripted.example"){"#), "{js}");
         assert!(js.contains("__nyxSl"));
+    }
+
+    #[test]
+    fn download_prompts() {
+        let a = guard_api::download_alert("app.apk", "", "https://cdn.other.example/app.apk", "https://files.example/", "");
+        let p = download_prompt(&a).expect("alerte");
+        assert!(p.text.starts_with("Programme d'origine incertaine — app.apk proposé par files.example (fichier servi par cdn.other.example)."), "{}", p.text);
+        assert_eq!((p.yes.as_ref(), p.no.as_deref()), ("Télécharger quand même", Some("Annuler")));
+        assert!(download_prompt("pas du json").is_none());
+        let p = download_prompt(&guard_api::download_alert("a.exe", "", "https://files.example/a.exe", "https://files.example/", "https://files.example/")).unwrap();
+        assert!(p.text.starts_with("Télécharger un programme ?"), "{}", p.text);
     }
 
     #[test]

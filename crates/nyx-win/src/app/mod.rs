@@ -73,9 +73,19 @@ pub enum UserEvent {
     Update(crate::update::Event),
     /// Import des mots de passe : insérer le lot suivant.
     PwImportStep,
-    /// NyxGuard : la page voulait emmener l'onglet vers un site malveillant
-    /// (navigation annulée sur place) → « Rester ici / Continuer quand même ».
-    Malware { tab: TabId, url: String },
+    /// NyxGuard : la page voulait emmener l'onglet vers un site dangereux
+    /// (`kind` : malware, phishing, lookalike, ip ; navigation annulée sur
+    /// place) → « Rester ici / Continuer quand même ».
+    Malware { tab: TabId, url: String, kind: &'static str },
+    /// NyxGuard : navigation vers un pays bloqué ou le dark web annulée
+    /// sur place, sans recours (message bref).
+    Forbidden { tab: TabId, url: String, kind: &'static str },
+    /// NyxGuard : charger cette URL à la place de la navigation annulée
+    /// (tentative https, page « pas de connexion chiffrée »).
+    Replace { tab: TabId, url: String },
+    /// Téléchargement d'un exécutable / script retenu (alerte JSON de
+    /// `guard_api::download_alert`) en attente de « Télécharger quand même ».
+    DownloadAsk { tab: TabId, alert: String },
     /// NyxGuard : dialogue JS admis par `dialog_allowed`, en attente d'une
     /// réponse (retenu par WebView2 dans l'onglet).
     Dialog { tab: TabId, kind: crate::guard::DialogKind, frame: String, message: String, default: String },
@@ -95,13 +105,15 @@ enum PendingKind {
     Malware { tab: TabId, url: String },
     /// Dialogue JS d'une page (réponse rendue à l'onglet).
     Dialog { tab: TabId },
+    /// Téléchargement retenu (« Télécharger quand même » = oui).
+    Download { tab: TabId },
 }
 
 impl PendingKind {
     fn tab(&self) -> Option<TabId> {
         match self {
             Self::Password { .. } => None,
-            Self::Malware { tab, .. } | Self::Dialog { tab } => Some(*tab),
+            Self::Malware { tab, .. } | Self::Dialog { tab } | Self::Download { tab } => Some(*tab),
         }
     }
 }
@@ -153,9 +165,12 @@ struct App {
 
 /// Lance Nyx. Ne rend la main qu'en cas d'erreur d'initialisation.
 pub fn run() -> Result<(), String> {
-    adblock::init_in_background();
     let guard_allow = guard_allowlist_path().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
     nyx_core::guard_api::set_allowlist(&guard_allow);
+    // Pays bloqués : fichier local, présélection s'il n'existe pas encore.
+    let tlds = blocked_tlds_path().and_then(|p| std::fs::read_to_string(p).ok());
+    nyx_core::guard_api::set_blocked_tlds(&tlds.unwrap_or_else(nyx_core::guard_api::default_blocked_tlds));
+    adblock::init_in_background();
     // Reste d'une mise à jour précédente (Nyx.old.exe, téléchargements).
     update::cleanup_previous();
     let appdata = std::env::var("APPDATA").ok();
@@ -244,6 +259,11 @@ pub fn run() -> Result<(), String> {
 /// Liste locale « Autoriser ce site » (jamais synchronisée).
 fn guard_allowlist_path() -> Option<PathBuf> {
     paths::guard_allowlist_path(std::env::var("LOCALAPPDATA").ok().as_deref()).map(PathBuf::from)
+}
+
+/// Liste locale « Pays bloqués » (jamais synchronisée).
+fn blocked_tlds_path() -> Option<PathBuf> {
+    paths::blocked_tlds_path(std::env::var("LOCALAPPDATA").ok().as_deref()).map(PathBuf::from)
 }
 
 /// `%LOCALAPPDATA%\Nyx\WebView2` (profil, cookies, cache partagés).
@@ -458,7 +478,18 @@ impl App {
             UserEvent::Sync(event) => self.on_sync_event(event),
             UserEvent::Update(event) => self.on_update_event(event),
             UserEvent::PwImportStep => self.on_password_import_step(),
-            UserEvent::Malware { tab, url } => self.on_guard_malware(tab, url),
+            UserEvent::Malware { tab, url, kind } => self.on_guard_malware(tab, url, kind),
+            UserEvent::Forbidden { tab, url, kind } => {
+                if self.tabs.active_id() == Some(tab) {
+                    self.toast(&nyx_core::guard_api::alert_text(&url, kind));
+                }
+            }
+            UserEvent::Replace { tab, url } => {
+                if let Some(t) = self.tabs.get(tab) {
+                    t.view.load_replacement(&url);
+                }
+            }
+            UserEvent::DownloadAsk { tab, alert } => self.on_guard_download(tab, &alert),
             UserEvent::Dialog { tab, kind, frame, message, default } => {
                 self.on_guard_dialog(tab, kind, &frame, message, default)
             }
@@ -478,7 +509,7 @@ impl App {
             ChromeMsg::Navigate { text } => match nav::resolve_address(&text, &self.settings.borrow()) {
                 Some(url) => {
                     if let Some(view) = self.active_content() {
-                        view.load(&url);
+                        view.load_typed(&url);
                         let _ = view.focus();
                     }
                 }

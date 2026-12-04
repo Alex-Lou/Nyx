@@ -32,6 +32,12 @@ pub fn guard_allowlist_path(localappdata: Option<&str>) -> Option<String> {
     localappdata.filter(|a| !a.trim().is_empty()).map(|a| win_join(a, &["Nyx", "nyxguard-allow.txt"]))
 }
 
+/// `%LOCALAPPDATA%\Nyx\nyxguard-tlds.txt` : pays bloqués (domaines
+/// nationaux), un par ligne, local, jamais synchronisé.
+pub fn blocked_tlds_path(localappdata: Option<&str>) -> Option<String> {
+    localappdata.filter(|a| !a.trim().is_empty()).map(|a| win_join(a, &["Nyx", "nyxguard-tlds.txt"]))
+}
+
 /// Emplacements candidats du coffre de la capsule, par ordre de préférence
 /// (`\\wsl.localhost` depuis Windows 11 / WSL récent, `\\wsl$` sinon).
 pub fn capsule_vault_candidates() -> [String; 2] {

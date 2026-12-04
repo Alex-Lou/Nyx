@@ -83,6 +83,45 @@ pub fn settings_html(
         .replace("{{MASTER}}", &nyx_core::pages::master::section(has_master, "Windows"))
         .replace("{{DEVICES}}", &devices::section_html(devices))
         .replace("{{ABOUT}}", about)
+        .replace("{{COUNTRIES}}", &countries_html(&nyx_core::guard_api::countries_json()))
+}
+
+/// Section « Pays bloqués » : régions repliables (`<details>`), un drapeau
+/// par pays et une case par domaine national (`data-tld`, action
+/// `nyx://guard/tld`). `json` : `guard_api::countries_json`.
+pub fn countries_html(json: &str) -> String {
+    let regions: Vec<serde_json::Value> = serde_json::from_str(json).unwrap_or_default();
+    let text = |v: &serde_json::Value, k: &str| html_escape(v.get(k).and_then(|x| x.as_str()).unwrap_or(""));
+    let mut out = String::new();
+    for region in &regions {
+        let countries = region.get("countries").and_then(|c| c.as_array()).cloned().unwrap_or_default();
+        let on = |c: &serde_json::Value| {
+            c.get("tlds").and_then(|t| t.as_array()).map_or(0, |t| t.iter().filter(|x| x["on"] == true).count())
+        };
+        let blocked: usize = countries.iter().map(on).sum();
+        out.push_str(&format!(
+            "<details class=\"region\"><summary>{} <span class=\"count\">({blocked} bloqués)</span></summary>",
+            text(region, "region")
+        ));
+        for c in &countries {
+            out.push_str(&format!(
+                "<div class=\"country\"><span class=\"cname\">{} {}</span><span class=\"tlds\">",
+                text(c, "flag"),
+                text(c, "name")
+            ));
+            for t in c.get("tlds").and_then(|t| t.as_array()).into_iter().flatten() {
+                let checked = if t["on"] == true { " checked" } else { "" };
+                out.push_str(&format!(
+                    "<label class=\"tld\"><input type=\"checkbox\" data-tld=\"{}\"{checked}>{}</label>",
+                    text(t, "tld"),
+                    text(t, "label")
+                ));
+            }
+            out.push_str("</span></div>");
+        }
+        out.push_str("</details>");
+    }
+    out
 }
 
 #[cfg(test)]
@@ -113,6 +152,18 @@ mod tests {
         assert!(html.contains("Appareils liés") && html.contains("data-action=\"nyx://devices/pair\""));
         assert!(html.contains("<section id=\"about\"></section>"));
         assert!(html.contains("[data-toggle]"), "interrupteurs hors formulaire");
+        assert!(html.contains("id=\"pays\"") && html.contains("data-tld=\"xn--p1ai\" checked>.рф"), "pays bloqués");
+        assert!(html.contains("data-action=\"nyx://guard/tld-reset\""));
+    }
+
+    #[test]
+    fn countries_are_escaped_and_grouped() {
+        let json = r#"[{"region":"Europe","countries":[{"iso":"ru","name":"<b>Russie</b>","flag":"🇷🇺","tlds":[{"tld":"ru","label":".ru","on":true},{"tld":"su","label":".su","on":false}]}]}]"#;
+        let html = countries_html(json);
+        assert!(html.contains("<summary>Europe <span class=\"count\">(1 bloqués)</span></summary>"), "{html}");
+        assert!(html.contains("&lt;b&gt;Russie"));
+        assert!(html.contains("data-tld=\"ru\" checked>.ru") && html.contains("data-tld=\"su\">.su"));
+        assert_eq!(countries_html("pas du json"), "");
     }
 
     #[test]
