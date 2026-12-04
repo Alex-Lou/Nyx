@@ -231,6 +231,9 @@ class SettingsActivity : AppCompatActivity() {
             setPadding(pad, 0, pad, 0)
         })
 
+        // Confort : barre d'adresse, gestes, raccourcis de l'accueil (ComfortSettings).
+        ComfortSettings.build(this, content)
+
         content.addView(NyxUi.section(this, getString(R.string.settings_webapps)))
         content.addView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL

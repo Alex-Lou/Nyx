@@ -94,6 +94,12 @@ class Suggestions(
 
     val isShowing: Boolean get() = card?.visibility == View.VISIBLE
 
+    /**
+     * Barre d'adresse en bas (cf. [ToolbarLayout]) : la liste s'ouvre vers
+     * le haut, collée au bas de la zone des pages.
+     */
+    var fromBottom: Boolean = false
+
     /** Texte modifié : nouvelle requête après [DEBOUNCE_MS], ou fermeture. */
     private fun onTextChanged() {
         if (released) return
@@ -276,6 +282,7 @@ class Suggestions(
         sheet.background = NyxTheme.rounded(context, p.surface, p.line, 18f)
         content.removeAllViews()
         for (row in rows.take(MAX_ROWS)) content.addView(rowView(row, p))
+        place(sheet)
         fitHeight(sheet, content)
         if (sheet.visibility != View.VISIBLE) {
             sheet.visibility = View.VISIBLE
@@ -313,10 +320,20 @@ class Suggestions(
         return sheet to rows
     }
 
+    /** Sous la barre (en haut) ou au-dessus d'elle (en bas). */
+    private fun place(sheet: ScrollView) {
+        val lp = sheet.layoutParams as FrameLayout.LayoutParams
+        val gravity = if (fromBottom) Gravity.BOTTOM else Gravity.TOP
+        if (lp.gravity == gravity) return
+        lp.gravity = gravity
+        lp.setMargins(dp(8), if (fromBottom) 0 else dp(6), dp(8), if (fromBottom) dp(6) else 0)
+        sheet.layoutParams = lp
+    }
+
     /** Hauteur naturelle, bornée à la place laissée par le clavier. */
     private fun fitHeight(sheet: ScrollView, content: LinearLayout) {
         val lp = sheet.layoutParams as FrameLayout.LayoutParams
-        val available = host.height - lp.topMargin - dp(8)
+        val available = host.height - lp.topMargin - lp.bottomMargin - dp(8)
         val width = host.width - lp.leftMargin - lp.rightMargin
         var height = ViewGroup.LayoutParams.WRAP_CONTENT
         if (available > 0 && width > 0) {
