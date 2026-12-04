@@ -113,6 +113,14 @@ object UpdateChecker {
     /** Première vérification de ce processus faite ? (lancement de Nyx) */
     private var checkedThisLaunch = false
 
+    /** Version proposée (disponible, ou échec à réessayer), sinon null. */
+    val pending: Release?
+        get() = when (val s = state) {
+            is State.Available -> s.release
+            is State.Failed -> s.release
+            else -> null
+        }
+
     fun addListener(l: () -> Unit) { listeners.add(l) }
     fun removeListener(l: () -> Unit) { listeners.remove(l) }
 

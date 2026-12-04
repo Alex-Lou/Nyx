@@ -264,6 +264,9 @@ pub struct ChromeState {
     pub capsule_cmd: &'static str,
     /// Bandeau « Nyx vX est disponible » (`None` : masqué).
     pub update: Option<Banner>,
+    /// Pastille « ! » jaune sur le bouton ⋮ : une mise à jour attend
+    /// (même après « Plus tard »).
+    pub has_update: bool,
 }
 
 /// Script de mise à jour du chrome.

@@ -36,6 +36,7 @@ import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.content.res.AppCompatResources
 import androidx.core.splashscreen.SplashScreen
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.ViewCompat
@@ -245,6 +246,9 @@ class MainActivity : AppCompatActivity() {
             true
         }
         btnMenu.setOnClickListener { showMainMenu(it) }
+        btnMenu.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> placeUpdateBadge() }
+        UpdateChecker.addListener(onUpdateState)
+        refreshUpdateBadge()
         bindFindBar()
 
         address.setOnEditorActionListener { _, actionId, event ->
@@ -315,6 +319,22 @@ class MainActivity : AppCompatActivity() {
         val url = tab?.pageUrl.orEmpty()
         val canStar = bookmarkable(url)
         val starred = canStar && VaultRepo.bookmarkId(url) >= 0
+        // Mise à jour : en tête, pastille « ! » jaune, seulement si elle existe.
+        when (val s = UpdateChecker.state) {
+            is UpdateChecker.State.Available ->
+                menu.add(MENU_UPDATE, getString(R.string.menu_update, s.release.version), GROUP_UPDATE)
+                    .icon(R.drawable.ic_update_alert, tinted = false)
+            is UpdateChecker.State.Failed ->
+                menu.add(MENU_UPDATE, getString(R.string.menu_update_retry, s.release.version), GROUP_UPDATE)
+                    .icon(R.drawable.ic_update_alert, tinted = false)
+            is UpdateChecker.State.Downloading ->
+                menu.add(MENU_UPDATE, getString(R.string.update_downloading, s.release.version, s.percent), GROUP_UPDATE)
+                    .icon(R.drawable.ic_update_alert, tinted = false).enabled(false)
+            is UpdateChecker.State.Installing ->
+                menu.add(MENU_UPDATE, getString(R.string.update_installing, s.release.version), GROUP_UPDATE)
+                    .icon(R.drawable.ic_update_alert, tinted = false).enabled(false)
+            else -> Unit
+        }
         menu.add(MENU_BOOKMARK, if (starred) R.string.bookmark_remove else R.string.bookmark_add, GROUP_PAGE)
             .enabled(canStar)
         menu.add(MENU_NEW_TAB, R.string.new_tab, GROUP_PAGE)
@@ -337,6 +357,7 @@ class MainActivity : AppCompatActivity() {
         menu.add(MENU_SETTINGS, R.string.settings_title, GROUP_APP)
         menu.setOnItemClickListener { item ->
             when (item.id) {
+                MENU_UPDATE -> UpdateChecker.startUpdate(this)
                 MENU_BOOKMARK -> toggleBookmark()
                 MENU_NEW_TAB -> openTab(null)
                 MENU_FIND -> openFindBar()
@@ -355,6 +376,39 @@ class MainActivity : AppCompatActivity() {
             }
         }
         menu.show()
+    }
+
+    // ── Pastille « mise à jour » sur le bouton ⋮ ─────────────────────────
+
+    /** Pastille dessinée en surcouche : hors de la teinte du bouton ⋮. */
+    private val updateBadge by lazy {
+        requireNotNull(AppCompatResources.getDrawable(this, R.drawable.ic_update_alert)).mutate()
+    }
+    private var badgeShown = false
+    private val onUpdateState: () -> Unit = { refreshUpdateBadge() }
+
+    /** Pastille visible seulement si une mise à jour attend (ou a échoué). */
+    private fun refreshUpdateBadge() {
+        val show = UpdateChecker.pending != null
+        if (show == badgeShown) return
+        badgeShown = show
+        if (show) {
+            btnMenu.overlay.add(updateBadge)
+            placeUpdateBadge()
+        } else {
+            btnMenu.overlay.remove(updateBadge)
+        }
+        btnMenu.contentDescription = getString(if (show) R.string.cd_menu_update else R.string.cd_menu)
+    }
+
+    /** En haut à droite des trois points (icône 24 dp centrée). */
+    private fun placeUpdateBadge() {
+        if (!badgeShown) return
+        val d = resources.displayMetrics.density
+        val size = (11 * d).toInt()
+        val left = btnMenu.width / 2 + (2 * d).toInt()
+        val top = btnMenu.height / 2 - (13 * d).toInt()
+        updateBadge.setBounds(left, top, left + size, top + size)
     }
 
     /** Version ordinateur : bascule l'onglet, choix retenu pour le site, rechargement. */
@@ -765,6 +819,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        UpdateChecker.removeListener(onUpdateState)
         capture.release()
         for (tab in tabs) {
             releaseTab(tab)
@@ -838,8 +893,10 @@ class MainActivity : AppCompatActivity() {
         const val MENU_SOURCE = 10
         const val MENU_CONSOLE = 11
         const val MENU_GUARD_ALLOW = 12
+        const val MENU_UPDATE = 13
 
         // Groupes du menu principal (séparateur entre deux groupes).
+        const val GROUP_UPDATE = 0
         const val GROUP_PAGE = 1
         const val GROUP_TOOLS = 2
         const val GROUP_LIBRARY = 3

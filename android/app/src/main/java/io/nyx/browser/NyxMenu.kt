@@ -52,6 +52,9 @@ class NyxMenu(private val context: Context, private val anchor: View) {
     class Item internal constructor(val id: Int, val title: CharSequence, val group: Int) {
         var icon: Int = 0
             private set
+        /** Icône teintée selon la palette (faux : couleurs propres, ex. alerte). */
+        var iconTinted: Boolean = true
+            private set
         var isCheckable: Boolean = false
             private set
         var isChecked: Boolean = false
@@ -60,7 +63,10 @@ class NyxMenu(private val context: Context, private val anchor: View) {
             private set
 
         /** Icône (vecteur), teintée selon la palette. */
-        fun icon(res: Int): Item = apply { icon = res }
+        fun icon(res: Int, tinted: Boolean = true): Item = apply {
+            icon = res
+            iconTinted = tinted
+        }
 
         /** Élément à bascule ; [checked] = état actuel (non basculé au clic). */
         fun checkable(checked: Boolean): Item = apply {
@@ -285,7 +291,9 @@ class NyxMenu(private val context: Context, private val anchor: View) {
             row.addView(
                 ImageView(context).apply {
                     setImageResource(item.icon)
-                    imageTintList = ColorStateList.valueOf(if (item.isChecked) p.accent else p.icon)
+                    if (item.iconTinted) {
+                        imageTintList = ColorStateList.valueOf(if (item.isChecked) p.accent else p.icon)
+                    }
                     this.alpha = alpha
                     importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
                 },

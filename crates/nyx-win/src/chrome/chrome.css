@@ -201,6 +201,36 @@ html, body {
 
 #more[aria-expanded="true"] { background: var(--nyx-border); color: var(--nyx-text); }
 
+/* Mise à jour disponible : « ! » dans un cercle jaune (pastille sur ⋮,
+   puce devant l'entrée du menu). Couleurs fixes, hors palette. */
+#more { position: relative; }
+#more.has-update::after,
+.menu-update::before {
+    content: "!";
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    background: #F6C744;
+    color: #1C1B1F;
+    font: 700 9px/1 system-ui, sans-serif;
+}
+#more.has-update::after {
+    position: absolute;
+    top: 2px;
+    right: 3px;
+    width: 12px;
+    height: 12px;
+    box-shadow: 0 0 0 1.5px var(--nyx-raised);
+    pointer-events: none;
+}
+.menu-update::before {
+    flex: none;
+    width: 16px;
+    height: 16px;
+    margin-right: 10px;
+    font-size: 11px;
+}
+
 #menu {
     position: fixed;
     top: 80px;

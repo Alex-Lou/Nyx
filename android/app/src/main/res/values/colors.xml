@@ -8,6 +8,9 @@
     <color name="nyx_raised">#141430</color>
     <color name="nyx_border">#1E1E40</color>
     <color name="nyx_star">#C8D6FF</color>
+    <!-- Pastille « mise à jour disponible » (jaune doux, encre sombre). -->
+    <color name="nyx_update">#F6C744</color>
+    <color name="nyx_update_ink">#1C1B1F</color>
     <color name="nyx_moon">#7B8CDE</color>
     <color name="nyx_nebula">#9D6EF7</color>
     <color name="nyx_aurora">#4AF2C8</color>

@@ -495,7 +495,8 @@
         const sep = document.createElement('div');
         sep.className = 'menu-sep';
         sep.setAttribute('role', 'separator');
-        const footer = (m.footer || []).map((e) => menuButton(e, String(e.label)));
+        const footer = (m.footer || []).map((e) =>
+            menuButton(e, String(e.label), e.cmd === 'update' ? 'menu-update' : ''));
         menu.replaceChildren(...rows, zoom, sep, ...footer);
         const again = focused && menu.querySelector(`[data-cmd="${focused}"]:not(:disabled)`);
         if (again) again.focus();
@@ -568,6 +569,8 @@
             renderPwImport(fresh);
             renderMenu(s.menu || null);
             renderUpdate(s.update || null);
+            more.classList.toggle('has-update', Boolean(s.hasUpdate));
+            more.setAttribute('aria-label', s.hasUpdate ? "Plus d'options — mise à jour disponible" : "Plus d'options");
         },
         toast(text) {
             toastEl.textContent = String(text);

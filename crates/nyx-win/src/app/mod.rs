@@ -537,6 +537,7 @@ impl App {
             menu: self.menu_view(),
             capsule_cmd: paths::START_CAPSULE_CMD,
             update: self.vault.as_ref().and(self.updater.banner()),
+            has_update: self.vault.is_some() && self.updater.manifest().is_some(),
         };
         if self.last_state.as_ref() == Some(&state) {
             return;

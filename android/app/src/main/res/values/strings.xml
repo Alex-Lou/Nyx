@@ -213,6 +213,9 @@
     <!-- Mises à jour intégrées -->
     <string name="update_available">Nyx %1$s est disponible</string>
     <string name="update_install">Mettre à jour</string>
+    <string name="menu_update">Mettre à jour Nyx (%1$s)</string>
+    <string name="menu_update_retry">Réessayer la mise à jour (%1$s)</string>
+    <string name="cd_menu_update">Menu — mise à jour disponible</string>
     <string name="update_later">Plus tard</string>
     <string name="update_dialog_title">Nyx %1$s est disponible</string>
     <string name="update_dialog_message">Une nouvelle version de Nyx est prête (vous avez la %1$s). La mise à jour garde vos onglets, favoris et mots de passe.</string>
