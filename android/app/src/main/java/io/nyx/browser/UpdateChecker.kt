@@ -44,7 +44,7 @@ import java.util.concurrent.Executors
  * manifeste. Installation par session [PackageInstaller] (Android demande
  * toujours la confirmation de l'utilisateur).
  *
- * Vérification au démarrage / retour dans l'app (≥ 24 h, réglage actif,
+ * Vérification au démarrage / retour dans l'app (lancement, puis ≥ 15 min, réglage actif,
  * réseau disponible), hors du thread UI. Sans clé publique compilée :
  * aucun appel réseau.
  *
@@ -65,8 +65,8 @@ object UpdateChecker {
     private const val MAX_MANIFEST = 16 * 1024
     private const val MAX_SIGNATURE = 1024
     private const val MAX_APK = 300L * 1024 * 1024
-    /** Retour dans l'app : au plus une vérification par heure. Le lancement vérifie toujours. */
-    private const val INTERVAL_MS = 60L * 60 * 1000
+    /** Retour dans l'app : au plus une vérification toutes les 15 min. Le lancement vérifie toujours. */
+    private const val INTERVAL_MS = 15L * 60 * 1000
     private const val CONNECT_TIMEOUT_MS = 15_000
     private const val READ_TIMEOUT_MS = 30_000
 

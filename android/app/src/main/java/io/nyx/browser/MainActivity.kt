@@ -780,7 +780,7 @@ class MainActivity : AppCompatActivity() {
         SyncRepo.autoSync(this)
         // Icône d'appli web tout juste ajoutée → on ouvre l'appli.
         WebAppInstaller.onHostResumed(this)
-        // Mises à jour intégrées : au plus une vérification par 24 h.
+        // Mises à jour intégrées : au lancement, puis toutes les 15 min au plus.
         UpdateChecker.onResume(this, root)
         if (!isInPictureInPictureMode) pipSession = false
         // Réglage peut-être changé entre-temps.
