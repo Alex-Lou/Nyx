@@ -12,6 +12,9 @@ sha2      = "0.10"
 # Seul appel impur de nyx-core, isolé dans `fresh_random_bytes`.
 getrandom = "0.2"
 serde_json = { workspace = true }
+# Sérialisation des suggestions de la barre d'adresse (`suggest`), partagée
+# par les coquilles. Déjà dans l'arbre (workspace).
+serde      = { workspace = true }
 # Bloqueur production (moteur Brave) — SANS la feature par défaut
 # `single-thread`, pour que `Engine` soit `Send + Sync` (partagé entre les
 # threads réseau d'Android). Cf. `adfilter.rs`. `css-validation` : sélecteurs

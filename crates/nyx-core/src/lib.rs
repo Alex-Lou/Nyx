@@ -25,6 +25,8 @@ pub mod sec_log;
 pub mod security;
 pub mod site_data_policy;
 pub mod state;
+/// Suggestions de la barre d'adresse (classement local, règles distantes).
+pub mod suggest;
 pub mod theme;
 pub mod tld_block;
 pub mod url;
