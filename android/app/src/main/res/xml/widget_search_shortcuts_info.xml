@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Widget de recherche Nyx (4×2, avec raccourcis) : aucune mise à jour périodique,
+     redessiné seulement quand les raccourcis changent (SearchWidget.refresh). -->
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:description="@string/widget_search_shortcuts_desc"
+    android:initialLayout="@layout/widget_search_shortcuts"
+    android:minWidth="250dp"
+    android:minHeight="116dp"
+    android:minResizeWidth="180dp"
+    android:minResizeHeight="116dp"
+    android:previewLayout="@layout/widget_search_shortcuts"
+    android:resizeMode="horizontal"
+    android:targetCellWidth="4"
+    android:targetCellHeight="2"
+    android:updatePeriodMillis="0"
+    android:widgetCategory="home_screen" />

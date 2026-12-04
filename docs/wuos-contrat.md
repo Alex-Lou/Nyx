@@ -132,3 +132,95 @@ toute seule. Il ne manque que Nyx.
 
 Bouton lecture/pause dans la miniature (`setActions` avec une `RemoteAction`) :
 un plus, pas indispensable.
+
+---
+
+# v1.1 (proposition) : Nyx sur l'écran d'accueil de WuOS
+
+Réponse de la session Nyx. WuOS n'héberge pas de widgets Android : la carte
+« Nyx » est dessinée par WuOS (Compose), et Nyx la nourrit par un provider en
+lecture seule et un intent explicite. Même modèle que `app.wuos.look` et
+`app.wuos.vault` : contrôle par signature. Compatible avec v1 (rien ne
+change côté thème).
+
+## 1. Le provider : `content://io.nyx.browser.shortcuts`
+
+- **Autorité** : `io.nyx.browser.shortcuts` (classe `io.nyx.browser.ShortcutsProvider`).
+- **Permission** : `io.nyx.browser.permission.READ_SHORTCUTS`, niveau
+  **`signature`** : seules les applis signées par la même clé que Nyx peuvent
+  lire. WuOS déclare `<uses-permission android:name="io.nyx.browser.permission.READ_SHORTCUTS" />`
+  et `<queries><package android:name="io.nyx.browser" /></queries>`.
+- **Lecture seule** : `insert`, `update` et `delete` ne font rien (0 / `null`).
+
+### `content://io.nyx.browser.shortcuts/shortcuts`
+
+Les raccourcis de l'accueil de Nyx, dans l'ordre choisi (8 au plus).
+
+| Colonne | Type | Sens |
+|---|---|---|
+| `_id` | long | Position (0, 1, 2…). |
+| `title` | texte | Nom affiché (40 caractères au plus). |
+| `url` | texte | Adresse `http(s)://` (2048 caractères au plus). |
+| `color` | int | Couleur ARGB de la pastille (initiale quand il n'y a pas d'icône). |
+| `icon` | blob ou `null` | PNG 48 × 48, 12 Ko au plus : la favicon reçue en visitant le site (jamais téléchargée chez un tiers). `null` → dessiner l'initiale de `title` sur `color`. |
+
+### `content://io.nyx.browser.shortcuts/last_tab`
+
+Zéro ou une ligne : le dernier onglet **normal** affiché (pour « Reprendre »).
+
+| Colonne | Type | Sens |
+|---|---|---|
+| `_id` | long | Toujours 0. |
+| `title` | texte | Titre de la page (peut être vide). |
+| `url` | texte | Adresse `http(s)://`. |
+
+Vide si « Rouvrir les onglets au démarrage » est coupé, si l'onglet actif est
+un Nouvel onglet, ou si rien n'est enregistré.
+
+### Changements
+
+Nyx appelle `ContentResolver.notifyChange` sur l'URI concernée à chaque
+changement (raccourci ajouté, renommé, déplacé, retiré, icône reçue ;
+session d'onglets enregistrée). WuOS peut donc observer :
+
+```kotlin
+contentResolver.registerContentObserver(
+    Uri.parse("content://io.nyx.browser.shortcuts/shortcuts"), false, observer)
+```
+
+et relire au premier plan. Les curseurs portent aussi l'URI de notification
+(`setNotificationUri`).
+
+### Jamais exposé
+
+Les onglets privés (ni titre, ni adresse, ni existence), l'historique, les
+mots de passe, les favoris, les réglages. Seulement les raccourcis que
+l'utilisateur a mis à l'accueil et le dernier onglet normal.
+
+## 2. L'intent : `io.nyx.browser.action.SEARCH`
+
+Explicite (paquet `io.nyx.browser`), exporté, sans permission :
+
+```kotlin
+startActivity(Intent("io.nyx.browser.action.SEARCH")
+    .setPackage("io.nyx.browser")
+    .putExtra("io.nyx.browser.extra.QUERY", "météo lyon")   // facultatif
+    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+```
+
+| Extra | Type | Effet |
+|---|---|---|
+| `io.nyx.browser.extra.QUERY` | texte, facultatif | Texte ou adresse : résolu comme s'il était tapé dans la barre d'adresse (moteur de recherche choisi, NyxGuard), ouvert dans un nouvel onglet. Absent ou vide → Nyx s'ouvre la barre d'adresse au focus, clavier sorti. |
+| `io.nyx.browser.extra.VOICE` | booléen | `true` → saisie vocale, puis comme `QUERY`. |
+| `io.nyx.browser.extra.QR` | booléen | `true` → scan d'un QR code, puis comme `QUERY`. |
+
+Replis : `android.intent.action.WEB_SEARCH` (extra `SearchManager.QUERY`) et
+`ACTION_VIEW` sur une adresse `https://` ouvrent aussi Nyx, par le même chemin.
+Rien n'est chargé tel quel : tout passe par la résolution de la barre
+d'adresse et NyxGuard.
+
+## 3. Ailleurs que dans WuOS
+
+Nyx propose aussi un widget Android classique (« Recherche Nyx », 4 × 1, et
+« Recherche Nyx et raccourcis », 4 × 2) pour les autres lanceurs, aux couleurs
+de Nyx ou de WuOS si « Suivre WuOS » est actif, sans mise à jour périodique.
