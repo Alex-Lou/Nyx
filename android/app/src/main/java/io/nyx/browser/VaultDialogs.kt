@@ -84,7 +84,7 @@ object VaultDialogs {
             fields = listOf(R.string.vault_master_password),
             cancelLabel = R.string.vault_skip,
             onCancel = {
-                Toast.makeText(activity, R.string.vault_locked, Toast.LENGTH_SHORT).show()
+                NyxToast.show(activity, R.string.vault_locked)
             },
         ) { values, finish ->
             VaultRepo.unlock(activity, values[0]) { err ->

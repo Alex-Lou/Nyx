@@ -15,7 +15,6 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
-import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
@@ -54,7 +53,7 @@ class DevicesActivity : AppCompatActivity() {
     private val cameraPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             if (granted) launchScan() else {
-                Toast.makeText(this, R.string.devices_camera_denied, Toast.LENGTH_LONG).show()
+                NyxToast.show(this, R.string.devices_camera_denied, long = true)
                 askCode()
             }
         }
@@ -201,7 +200,7 @@ class DevicesActivity : AppCompatActivity() {
             .ifEmpty { getString(R.string.devices_default_name) }
 
     private fun toast(message: String) {
-        if (message.isNotEmpty()) Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+        if (message.isNotEmpty()) NyxToast.show(this, message, long = true)
     }
 
     // ── Nom, retrait, synchronisation ────────────────────────────────────

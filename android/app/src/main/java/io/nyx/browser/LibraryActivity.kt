@@ -13,7 +13,6 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_WEAK
@@ -232,7 +231,7 @@ class LibraryActivity : AppCompatActivity() {
         // Android 13+ : masqué dans l'aperçu du presse-papiers.
         clip.description.extras = PersistableBundle().apply { putBoolean(EXTRA_IS_SENSITIVE, true) }
         (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(clip)
-        Toast.makeText(this, R.string.password_copied, Toast.LENGTH_SHORT).show()
+        NyxToast.show(this, R.string.password_copied)
     }
 
     /**
@@ -257,7 +256,7 @@ class LibraryActivity : AppCompatActivity() {
     private fun confirmClearHistory() {
         VaultDialogs.confirm(this, getString(R.string.history_clear_confirm)) {
             if (NyxVault.historyClear()) {
-                Toast.makeText(this, R.string.history_cleared, Toast.LENGTH_SHORT).show()
+                NyxToast.show(this, R.string.history_cleared)
             }
             render()
         }

@@ -9,10 +9,7 @@ import android.webkit.WebView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
-import com.google.android.material.bottomsheet.BottomSheetBehavior
-import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.chip.Chip
 import com.google.android.material.chip.ChipGroup
 import java.util.Date
@@ -42,13 +39,13 @@ object PageTools {
                 if (activity.isFinishing || activity.isDestroyed) return@evaluateJavascript
                 val html = WebAppInstaller.decodeJsString(result)
                 if (html.isNullOrEmpty()) {
-                    Toast.makeText(activity, R.string.source_failed, Toast.LENGTH_SHORT).show()
+                    NyxToast.show(activity, R.string.source_failed)
                 } else {
                     SourceActivity.open(activity, url, html, truncated = html.length >= MAX_SOURCE_CHARS)
                 }
             }
         } catch (e: RuntimeException) {
-            Toast.makeText(activity, R.string.source_failed, Toast.LENGTH_SHORT).show()
+            NyxToast.show(activity, R.string.source_failed)
         }
     }
 
@@ -57,8 +54,8 @@ object PageTools {
     private enum class Filter { ALL, ERRORS, WARNINGS, INFOS }
 
     fun showConsole(activity: AppCompatActivity, log: ConsoleLog, title: String) {
-        val dialog = BottomSheetDialog(NyxTheme.ui(activity))
         val pad = NyxUi.dp(activity, 16)
+        val palette = NyxTheme.of(activity)
         var filter = Filter.ALL
 
         val list = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
@@ -82,7 +79,7 @@ object PageTools {
         val header = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(pad, pad, NyxUi.dp(activity, 4), 0)
+            setPadding(pad, NyxUi.dp(activity, 6), NyxUi.dp(activity, 4), 0)
             addView(
                 NyxUi.twoLines(activity, activity.getString(R.string.menu_console), title),
                 LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
@@ -110,6 +107,7 @@ object PageTools {
                 text = activity.getString(label)
                 isCheckable = true
                 isChecked = f == Filter.ALL
+                NyxSheet.tint(this, palette)
                 setOnClickListener {
                     filter = f
                     render()
@@ -126,7 +124,6 @@ object PageTools {
 
         val column = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(NyxUi.color(activity, R.color.nyx_surface))
             addView(header)
             addView(chips)
             addView(note)
@@ -136,10 +133,7 @@ object PageTools {
             )
         }
         render()
-        dialog.setContentView(column)
-        dialog.behavior.state = BottomSheetBehavior.STATE_EXPANDED
-        dialog.behavior.skipCollapsed = true
-        dialog.show()
+        NyxSheet.show(activity, column, expanded = true)
     }
 
     /** ~70 % de la hauteur : la liste défile, l'en-tête reste visible. */

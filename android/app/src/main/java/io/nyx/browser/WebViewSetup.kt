@@ -34,7 +34,6 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
-import android.widget.Toast
 import androidx.activity.result.ActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
@@ -358,7 +357,7 @@ class WebViewSetup(
         val scheme = url?.let { Uri.parse(it).scheme?.lowercase() }
         if (url == null || (scheme != "http" && scheme != "https")) {
             // blob:/data: : il faudrait lire le contenu depuis la page (plus tard).
-            Toast.makeText(activity, R.string.download_unsupported, Toast.LENGTH_SHORT).show()
+            NyxToast.show(activity, R.string.download_unsupported)
             return
         }
         val name = NyxCore.safeSanitizeFilename(URLUtil.guessFileName(url, contentDisposition, mimeType))
@@ -378,7 +377,7 @@ class WebViewSetup(
             if (Manifest.permission.WRITE_EXTERNAL_STORAGE in granted) {
                 enqueueDownload(request, name)
             } else {
-                Toast.makeText(activity, R.string.download_no_storage, Toast.LENGTH_SHORT).show()
+                NyxToast.show(activity, R.string.download_no_storage)
             }
         }
     }
@@ -388,11 +387,11 @@ class WebViewSetup(
             request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name)
             val dm = activity.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
             dm.enqueue(request)
-            Toast.makeText(activity, activity.getString(R.string.download_started, name), Toast.LENGTH_SHORT).show()
+            NyxToast.show(activity, activity.getString(R.string.download_started, name))
         } catch (e: RuntimeException) {
             // IllegalState (stockage indisponible), Security, IllegalArgument…
             Log.w(TAG, "Téléchargement refusé", e)
-            Toast.makeText(activity, R.string.download_failed, Toast.LENGTH_SHORT).show()
+            NyxToast.show(activity, R.string.download_failed)
         }
     }
 
@@ -476,7 +475,7 @@ class WebViewSetup(
             request.grant(allowed.toTypedArray())
         }
         if (allowed.size < wanted.size) {
-            Toast.makeText(activity, R.string.perm_system_denied, Toast.LENGTH_SHORT).show()
+            NyxToast.show(activity, R.string.perm_system_denied)
         }
     }
 
@@ -505,7 +504,7 @@ class WebViewSetup(
                 withPermissions(location) { granted ->
                     finishGeolocation(tab, callback, granted.isNotEmpty())
                     if (granted.isEmpty()) {
-                        Toast.makeText(activity, R.string.perm_system_denied, Toast.LENGTH_SHORT).show()
+                        NyxToast.show(activity, R.string.perm_system_denied)
                     }
                 }
             },
@@ -637,7 +636,7 @@ class WebViewSetup(
             fileChooser.launch(intent)
         } catch (e: ActivityNotFoundException) {
             cancelFileChooser()
-            Toast.makeText(activity, R.string.no_file_picker, Toast.LENGTH_SHORT).show()
+            NyxToast.show(activity, R.string.no_file_picker)
         }
         return true
     }
@@ -692,7 +691,7 @@ class WebViewSetup(
             if (fallback != null && (fallback.startsWith("https://") || fallback.startsWith("http://"))) {
                 view.loadUrl(fallback)
             } else {
-                Toast.makeText(activity, R.string.no_app, Toast.LENGTH_SHORT).show()
+                NyxToast.show(activity, R.string.no_app)
             }
         } catch (e: SecurityException) {
             Log.w(TAG, "Intent refusé", e)

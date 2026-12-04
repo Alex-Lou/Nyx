@@ -32,11 +32,11 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
-import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.content.res.AppCompatResources
+import androidx.core.graphics.ColorUtils
 import androidx.core.splashscreen.SplashScreen
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.ViewCompat
@@ -271,7 +271,7 @@ class MainActivity : AppCompatActivity() {
         val tab = current ?: return
         val resolved = NyxCore.safeResolveInput(address.text.toString())
         if (resolved.isEmpty()) {
-            Toast.makeText(this, R.string.address_refused, Toast.LENGTH_SHORT).show()
+            NyxToast.show(this, R.string.address_refused)
             return
         }
         hideKeyboard()
@@ -417,7 +417,7 @@ class MainActivity : AppCompatActivity() {
         val on = !tab.desktop
         DesktopMode.remember(this, tab.pageUrl, on)
         setup.setDesktop(tab, on, reload = true)
-        Toast.makeText(this, if (on) R.string.desktop_on else R.string.desktop_off, Toast.LENGTH_SHORT).show()
+        NyxToast.show(this, if (on) R.string.desktop_on else R.string.desktop_off)
     }
 
     /** « Autoriser ce site » (NyxGuard) : bascule, scriptlets ré-amorcés, rechargement. */
@@ -429,7 +429,7 @@ class MainActivity : AppCompatActivity() {
         NyxGuardAndroid.prime(tab, tab.pageUrl)
         tab.webView.reload()
         val msg = if (allowed) R.string.guard_allowed_on else R.string.guard_allowed_off
-        Toast.makeText(this, getString(msg, host), Toast.LENGTH_SHORT).show()
+        NyxToast.show(this, getString(msg, host))
     }
 
     private fun bookmarkable(url: String): Boolean =
@@ -440,7 +440,7 @@ class MainActivity : AppCompatActivity() {
         val tab = current ?: return
         val url = tab.pageUrl
         if (!VaultRepo.isOpen) {
-            Toast.makeText(this, R.string.vault_locked, Toast.LENGTH_SHORT).show()
+            NyxToast.show(this, R.string.vault_locked)
             return
         }
         if (!bookmarkable(url)) return
@@ -450,7 +450,7 @@ class MainActivity : AppCompatActivity() {
         } else {
             if (NyxVault.bookmarkAdd(url, tab.title) >= 0) R.string.bookmark_added else R.string.bookmark_failed
         }
-        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+        NyxToast.show(this, message)
     }
 
     private fun openLibrary(mode: String) {
@@ -587,7 +587,7 @@ class MainActivity : AppCompatActivity() {
         } else {
             webView.onPause()
             refreshTabCount()
-            Toast.makeText(this, R.string.guard_popup_tab, Toast.LENGTH_SHORT).show()
+            NyxToast.show(this, R.string.guard_popup_tab)
         }
         load(tab, target)
     }
@@ -639,35 +639,38 @@ class MainActivity : AppCompatActivity() {
     // ── Sélecteur d'onglets ────────────────────────────────────────────────
 
     private fun showTabSwitcher() {
-        val dialog = BottomSheetDialog(NyxTheme.ui(this))
         val pad = dp(16)
         val palette = NyxTheme.of(this)
+        var dialog: BottomSheetDialog? = null
 
         val list = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(pad, pad, pad, pad)
-            setBackgroundColor(NyxTheme.color(this@MainActivity, R.color.nyx_surface))
+            setPadding(pad, dp(6), pad, pad)
         }
 
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(4), 0, 0, dp(8))
         }
         header.addView(
             TextView(this).apply {
                 text = getString(R.string.tabs_title)
                 textSize = 18f
-                setTextColor(NyxTheme.color(this@MainActivity, R.color.nyx_text))
-                NyxTheme.font(this, palette)
+                setTextColor(palette.text)
+                NyxTheme.font(this, palette, bold = true)
             },
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
         )
         header.addView(
             MaterialButton(this).apply {
                 text = getString(R.string.new_tab)
-                NyxTheme.tint(this, palette)
+                cornerRadius = dp(18)
+                backgroundTintList = ColorStateList.valueOf(palette.accent)
+                setTextColor(palette.onAccent)
+                NyxTheme.font(this, palette)
                 setOnClickListener {
-                    dialog.dismiss()
+                    dialog?.dismiss()
                     openTab(null)
                 }
             },
@@ -675,37 +678,45 @@ class MainActivity : AppCompatActivity() {
         list.addView(header)
 
         for (tab in tabs.toList()) {
+            val active = tab === current
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                minimumHeight = dp(48)
+                minimumHeight = dp(52)
+                setPadding(dp(14), 0, dp(2), 0)
+                background = if (active) {
+                    NyxTheme.rounded(this@MainActivity, ColorUtils.setAlphaComponent(palette.accent, 0x1F), palette.accent, 16f)
+                } else {
+                    NyxTheme.rounded(this@MainActivity, palette.raised, palette.line, 16f)
+                }
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                    .apply { topMargin = dp(8) }
             }
             val label = TextView(this).apply {
                 text = tabLabel(tab)
                 textSize = 15f
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
-                val color = if (tab === current) R.color.nyx_aurora else R.color.nyx_text
-                setTextColor(NyxTheme.color(this@MainActivity, color))
-                NyxTheme.font(this, palette)
-                setPadding(0, dp(12), dp(8), dp(12))
-                setOnClickListener {
-                    dialog.dismiss()
-                    switchTo(tab)
-                }
+                setTextColor(if (active) palette.accent else palette.text)
+                NyxTheme.font(this, palette, bold = active)
+                setPadding(0, dp(14), dp(8), dp(14))
+            }
+            row.setOnClickListener {
+                dialog?.dismiss()
+                switchTo(tab)
             }
             row.addView(label, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             row.addView(
                 ImageButton(this).apply {
                     setImageResource(R.drawable.ic_close)
-                    if (palette.following) imageTintList = ColorStateList.valueOf(palette.text2)
+                    imageTintList = ColorStateList.valueOf(palette.text2)
                     contentDescription = getString(R.string.cd_close_tab)
                     setBackgroundResource(android.R.color.transparent)
                     setOnClickListener {
                         list.removeView(row)
                         val wasLast = tabs.size == 1
                         closeTab(tab)
-                        if (wasLast) dialog.dismiss()
+                        if (wasLast) dialog?.dismiss()
                     }
                 },
                 LinearLayout.LayoutParams(dp(44), dp(44)),
@@ -713,8 +724,7 @@ class MainActivity : AppCompatActivity() {
             list.addView(row)
         }
 
-        dialog.setContentView(ScrollView(this).apply { addView(list) })
-        dialog.show()
+        dialog = NyxSheet.show(this, ScrollView(this).apply { addView(list) })
     }
 
     private fun tabLabel(tab: BrowserTab): String = when {

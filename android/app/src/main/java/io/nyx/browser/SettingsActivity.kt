@@ -14,7 +14,6 @@ import android.widget.RadioButton
 import android.widget.RadioGroup
 import android.widget.ScrollView
 import android.widget.TextView
-import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.SwitchCompat
 
@@ -475,7 +474,7 @@ class SettingsActivity : AppCompatActivity() {
             setPadding(NyxUi.dp(this@SettingsActivity, 6), 0, 0, 0)
         }
         val done: () -> Unit = {
-            Toast.makeText(this, R.string.settings_master_done, Toast.LENGTH_SHORT).show()
+            NyxToast.show(this, R.string.settings_master_done)
             refresh()
         }
         if (master) {
@@ -507,7 +506,7 @@ class SettingsActivity : AppCompatActivity() {
             savePasswords.isChecked,
         )
         if (err.isNotEmpty()) {
-            Toast.makeText(this, err, Toast.LENGTH_SHORT).show()
+            NyxToast.show(this, err)
             refresh()
         }
     }

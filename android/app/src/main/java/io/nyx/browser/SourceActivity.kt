@@ -21,7 +21,6 @@ import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.TextView
-import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 
 /**
@@ -146,9 +145,9 @@ class SourceActivity : AppCompatActivity() {
         try {
             cm.setPrimaryClip(ClipData.newPlainText(getString(R.string.source_title), text))
             val msg = if (text.length < source.length) getString(R.string.source_copied_partial, MAX_COPY) else getString(R.string.source_copied)
-            Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+            NyxToast.show(this, msg)
         } catch (e: RuntimeException) {
-            Toast.makeText(this, R.string.source_copy_failed, Toast.LENGTH_SHORT).show()
+            NyxToast.show(this, R.string.source_copy_failed)
         }
     }
 

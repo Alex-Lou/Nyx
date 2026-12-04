@@ -131,11 +131,11 @@ class PasswordImportActivity : AppCompatActivity() {
             else -> null
         } ?: return null
         if (!acceptable(uri)) {
-            Toast.makeText(this, R.string.pwimport_bad_uri, Toast.LENGTH_LONG).show()
+            NyxToast.show(this, R.string.pwimport_bad_uri, long = true)
             return null
         }
         if (PasswordImportJob.isBusy) {
-            Toast.makeText(this, R.string.pwimport_busy, Toast.LENGTH_SHORT).show()
+            NyxToast.show(this, R.string.pwimport_busy)
             return null
         }
         PasswordImportJob.reset()
@@ -175,13 +175,13 @@ class PasswordImportActivity : AppCompatActivity() {
     /** Coffre déverrouillé d'abord (mot de passe principal demandé si besoin), puis import. */
     private fun begin(uri: Uri) {
         if (PasswordImportJob.isBusy) {
-            Toast.makeText(this, R.string.pwimport_busy, Toast.LENGTH_SHORT).show()
+            NyxToast.show(this, R.string.pwimport_busy)
             return
         }
         VaultDialogs.start(this) {
             if (isFinishing || isDestroyed) return@start
             if (!VaultRepo.isOpen) {
-                Toast.makeText(this, R.string.pwimport_locked, Toast.LENGTH_SHORT).show()
+                NyxToast.show(this, R.string.pwimport_locked)
                 return@start
             }
             pending = null
@@ -269,7 +269,7 @@ class PasswordImportActivity : AppCompatActivity() {
                 try {
                     startActivity(launch)
                 } catch (e: Exception) {
-                    Toast.makeText(this, e.message ?: pkg, Toast.LENGTH_SHORT).show()
+                    NyxToast.show(this, e.message ?: pkg)
                 }
             })
         }

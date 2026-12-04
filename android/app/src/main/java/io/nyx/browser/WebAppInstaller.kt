@@ -21,7 +21,6 @@ import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
-import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.content.pm.ShortcutInfoCompat
@@ -59,14 +58,14 @@ object WebAppInstaller {
 
     fun start(activity: AppCompatActivity, webView: WebView, pageUrl: String) {
         if (!NyxCore.safeCanInstall(pageUrl)) {
-            Toast.makeText(activity, R.string.webapp_not_installable, Toast.LENGTH_SHORT).show()
+            NyxToast.show(activity, R.string.webapp_not_installable)
             return
         }
-        Toast.makeText(activity, R.string.webapp_reading, Toast.LENGTH_SHORT).show()
+        NyxToast.show(activity, R.string.webapp_reading)
         runAsync(activity, webView, collectJs(MAX_MANIFEST_CHARS)) { raw ->
             val info = raw?.let { parseObject(it) }
             if (info == null) {
-                Toast.makeText(activity, R.string.webapp_read_failed, Toast.LENGTH_SHORT).show()
+                NyxToast.show(activity, R.string.webapp_read_failed)
                 return@runAsync
             }
             val url = str(info, "url").ifEmpty { pageUrl }
@@ -80,7 +79,7 @@ object WebAppInstaller {
             val parsed = parseObject(json)
             val app = parsed?.let { WebAppStore.fromJson(it) }
             if (parsed == null || app == null) {
-                Toast.makeText(activity, R.string.webapp_not_installable, Toast.LENGTH_SHORT).show()
+                NyxToast.show(activity, R.string.webapp_not_installable)
                 return@runAsync
             }
             confirm(activity, webView, app, str(parsed, "icon"))
@@ -201,7 +200,7 @@ object WebAppInstaller {
         }
         // Lanceur sans raccourcis épinglés : installée quand même (Réglages),
         // et ouverte directement.
-        Toast.makeText(activity, activity.getString(R.string.webapp_no_pin, app.label), Toast.LENGTH_LONG).show()
+        NyxToast.show(activity, activity.getString(R.string.webapp_no_pin, app.label), long = true)
         activity.startActivity(WebAppStore.launchIntent(activity, app.id))
     }
 

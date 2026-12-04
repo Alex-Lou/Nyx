@@ -3,7 +3,6 @@ package io.nyx.browser
 import android.net.Uri
 import android.util.Log
 import android.webkit.WebView
-import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.webkit.WebViewCompat
@@ -103,7 +102,7 @@ class PasswordCapture(private val activity: AppCompatActivity) {
 
     private fun save(host: String, message: String) {
         val ok = VaultRepo.isOpen && NyxVault.captureSave(host, message)
-        Toast.makeText(activity, if (ok) R.string.capture_saved else R.string.capture_failed, Toast.LENGTH_SHORT).show()
+        NyxToast.show(activity, if (ok) R.string.capture_saved else R.string.capture_failed)
     }
 
     fun release() {
