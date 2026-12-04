@@ -11,7 +11,10 @@
 //!     réécrites en `$document`, consultées pour les nouvelles fenêtres et
 //!     les redirections sans geste de l'utilisateur ;
 //!   • **malveillance** — listes de type [`ListKind::Malware`] (uBO badware,
-//!     URLhaus) : seules capables de bloquer une adresse tapée à la main.
+//!     URLhaus) : seules capables de bloquer une adresse tapée à la main ;
+//!   • **hameçonnage** — listes de type [`ListKind::Phishing`]
+//!     (malware-filter « phishing-filter ») : même rôle, verdict distinct
+//!     (la page d'alerte parle de faux site, pas de logiciel piégé).
 //!
 //! **Thread-safety** : la crate `adblock` est compilée SANS sa feature
 //! `single-thread` (cf. Cargo.toml), donc `Engine: Send + Sync` — ce qui
@@ -50,6 +53,9 @@ pub enum ListKind {
     Ads,
     /// Sites malveillants : moteur principal ET moteur malveillance.
     Malware,
+    /// Hameçonnage (faux sites de banque, d'administration…) : moteur
+    /// principal ET moteur hameçonnage.
+    Phishing,
 }
 
 /// Une liste au format ABP / uBlock Origin.
@@ -76,6 +82,8 @@ pub enum Verdict {
     Ads,
     /// Site malveillant connu (badware, URLhaus).
     Malware,
+    /// Site d'hameçonnage connu (phishing-filter).
+    Phishing,
 }
 
 impl Verdict {
@@ -84,7 +92,13 @@ impl Verdict {
             Verdict::Allow => "",
             Verdict::Ads => "ads",
             Verdict::Malware => "malware",
+            Verdict::Phishing => "phishing",
         }
+    }
+
+    /// Malveillance ou hameçonnage : bloqué même sur un site autorisé.
+    pub fn is_dangerous(self) -> bool {
+        matches!(self, Verdict::Malware | Verdict::Phishing)
     }
 }
 
@@ -110,11 +124,12 @@ pub struct AdFilter {
     engine: Engine,
     popup: Engine,
     malware: Engine,
+    phishing: Engine,
 }
 
 /// En-tête du format sérialisé (version incluse : changer de format ou de
 /// version d'`adblock` invalide simplement le cache).
-const MAGIC: &[u8] = b"NYXGUARD\x02";
+const MAGIC: &[u8] = b"NYXGUARD\x03";
 
 impl AdFilter {
     /// Construit le moteur depuis des listes au format texte ABP (publicité).
@@ -123,26 +138,30 @@ impl AdFilter {
         Self::from_sources(&sources)
     }
 
-    /// Construit les trois moteurs. Les directives `!#if` sont évaluées pour
+    /// Construit les quatre moteurs. Les directives `!#if` sont évaluées pour
     /// un navigateur Chromium mobile.
     pub fn from_sources(sources: &[ListSource]) -> Self {
         let mut main = FilterSet::new(false);
         let mut popup = FilterSet::new(false);
         let mut malware = FilterSet::new(false);
+        let mut phishing = FilterSet::new(false);
         let network = ParseOptions { rule_types: RuleTypes::NetworkOnly, ..ParseOptions::default() };
         for src in sources {
             let text = preprocess(src.text, true);
             let (rules, popups) = split_popup(&text);
             main.add_filters(rules.lines(), ParseOptions::default());
             popup.add_filters(popups.lines(), network);
-            if src.kind == ListKind::Malware {
-                malware.add_filters(rules.lines(), network);
+            match src.kind {
+                ListKind::Malware => drop(malware.add_filters(rules.lines(), network)),
+                ListKind::Phishing => drop(phishing.add_filters(rules.lines(), network)),
+                ListKind::Ads => {}
             }
         }
         let mut out = Self {
             engine: Engine::from_filter_set(main, true),
             popup: Engine::from_filter_set(popup, true),
             malware: Engine::from_filter_set(malware, true),
+            phishing: Engine::from_filter_set(phishing, true),
         };
         out.engine.use_resources(resources::all());
         out
@@ -156,10 +175,10 @@ impl AdFilter {
         Self::from_lists(texts.iter().map(String::as_str))
     }
 
-    /// Sérialise les trois moteurs (cache de démarrage rapide).
+    /// Sérialise les quatre moteurs (cache de démarrage rapide).
     pub fn serialize(&self) -> Vec<u8> {
         let mut out = MAGIC.to_vec();
-        for e in [&self.engine, &self.popup, &self.malware] {
+        for e in [&self.engine, &self.popup, &self.malware, &self.phishing] {
             let bytes = e.serialize();
             out.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
             out.extend_from_slice(&bytes);
@@ -171,8 +190,8 @@ impl AdFilter {
     /// d'un autre format (il faut alors reconstruire depuis les listes).
     pub fn deserialize(data: &[u8]) -> Option<Self> {
         let mut rest = data.strip_prefix(MAGIC)?;
-        let mut engines = Vec::with_capacity(3);
-        for _ in 0..3 {
+        let mut engines = Vec::with_capacity(4);
+        for _ in 0..4 {
             let (len, tail) = rest.split_first_chunk::<8>()?;
             let len = usize::try_from(u64::from_le_bytes(*len)).ok()?;
             if len > tail.len() {
@@ -187,11 +206,12 @@ impl AdFilter {
         if !rest.is_empty() {
             return None;
         }
+        let phishing = engines.pop()?;
         let malware = engines.pop()?;
         let popup = engines.pop()?;
         let mut engine = engines.pop()?;
         engine.use_resources(resources::all());
-        Some(Self { engine, popup, malware })
+        Some(Self { engine, popup, malware, phishing })
     }
 
     /// `true` si la requête `url` (chargée par la page `source_url`, de type
@@ -221,21 +241,22 @@ impl AdFilter {
         let Ok(req) = Request::new(url, source, "document") else { return false };
         self.popup.check_network_request(&req).matched
             || self.engine.check_network_request(&req).matched
-            || self.is_malware(url)
+            || self.dangerous(url) != Verdict::Allow
             || (req.is_third_party && self.ad_domain(url, source))
     }
 
     /// Navigation principale décidée par la page (lien, redirection,
     /// `location = …`). `gesture` : déclenchée par un geste de l'utilisateur.
     ///
-    /// • malveillance : toujours bloquée ;
+    /// • malveillance, hameçonnage : toujours bloqués ;
     /// • vers un autre site : règles `$document` et `$popup` ; sans geste,
     ///   aussi toute règle réseau du moteur principal et les domaines
     ///   publicitaires connus (règles « domaine entier »).
     /// • même site : jamais bloquée (hors malveillance).
     pub fn check_navigation(&self, url: &str, from: &str, gesture: bool) -> Verdict {
-        if self.is_malware(url) {
-            return Verdict::Malware;
+        let danger = self.dangerous(url);
+        if danger != Verdict::Allow {
+            return danger;
         }
         let source = if from.is_empty() { url } else { from };
         let Ok(req) = Request::new(url, source, "document") else { return Verdict::Allow };
@@ -255,15 +276,25 @@ impl AdFilter {
     }
 
     /// Adresse tapée, favori, lien venu d'une autre appli : seule la liste
-    /// de malveillance peut s'y opposer.
+    /// de malveillance ou d'hameçonnage peut s'y opposer.
     pub fn check_typed(&self, url: &str) -> Verdict {
-        if self.is_malware(url) { Verdict::Malware } else { Verdict::Allow }
+        self.dangerous(url)
     }
 
-    fn is_malware(&self, url: &str) -> bool {
-        ["document", "subdocument"].iter().any(|t| {
-            Request::new(url, url, t).is_ok_and(|r| self.malware.check_network_request(&r).matched)
-        })
+    /// Malveillance d'abord, puis hameçonnage ; `Allow` sinon.
+    fn dangerous(&self, url: &str) -> Verdict {
+        let hit = |e: &Engine| {
+            ["document", "subdocument"]
+                .iter()
+                .any(|t| Request::new(url, url, t).is_ok_and(|r| e.check_network_request(&r).matched))
+        };
+        if hit(&self.malware) {
+            Verdict::Malware
+        } else if hit(&self.phishing) {
+            Verdict::Phishing
+        } else {
+            Verdict::Allow
+        }
     }
 
     /// Domaine entièrement publicitaire : la racine du site, chargée en

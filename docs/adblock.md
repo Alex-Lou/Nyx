@@ -94,7 +94,9 @@ Téléchargées à l'exécution par l'app Android (jamais redistribuées dans le
 dépôt ni l'APK) — HTTPS uniquement, 6 Mio max par fichier (12 Mio avec ses
 `!#include`, résolus dans le même dossier, 24 max), une fois par semaine sur
 réseau non facturé à l'usage (tout réseau si jamais téléchargées), ou via
-« Mettre à jour les listes ». Une liste ajoutée au catalogue par une
+« Mettre à jour les listes ». Listes de sécurité (uBlock badware,
+URLhaus, phishing-filter) : chaque jour en plus (réseau non facturé, tout
+réseau au-delà de 3 jours), vérifié au retour dans l'app. Une liste ajoutée au catalogue par une
 mise à jour de Nyx est récupérée sans attendre la semaine (un essai par
 jour, mêmes conditions de réseau). Analyse sur un fil d'arrière-plan ; en cas
 d'échec, le moteur précédent reste en place. Directives `!#if` évaluées
@@ -110,6 +112,7 @@ pour Chromium mobile.
 | Peter Lowe's Ad and tracking server list (format ABP) | `https://pgl.yoyo.org/adservers/serverlist.php?hostformat=adblockplus&showintro=0&mimetype=plaintext` | conditions de pgl.yoyo.org (usage libre non commercial ; usage commercial sur autorisation de l'auteur) |
 | AdGuard Mobile Ads (variante syntaxe uBO) | `https://filters.adtidy.org/extension/ublock/filters/11.txt` | GPLv3 (dépôt AdguardTeam/AdguardFilters) |
 | AdGuard Popups (popups, popunders, pages de redirection ; variante syntaxe uBO) | `https://filters.adtidy.org/extension/ublock/filters/19.txt` | GPLv3 (dépôt AdguardTeam/AdguardFilters) |
+| Phishing URL Blocklist (malware-filter « phishing-filter », hameçonnage ; variante uBlock Origin, deux mises à jour par jour) | `https://malware-filter.gitlab.io/malware-filter/phishing-filter.txt` (miroirs `malware-filter.gitlab.io/phishing-filter/…`, `curbengh.github.io/phishing-filter/…`, `malware-filter.pages.dev`, `phishing-filter.pages.dev`) | liste CC BY-SA 4.0 ; sources OpenPhish (gratuite, conditions OpenPhish) et IPThreat (CC BY-SA 4.0) ; outils du dépôt CC0 / MIT |
 | Online Malicious URL Blocklist (URLhaus, malveillance) | `https://malware-filter.gitlab.io/urlhaus-filter/urlhaus-filter-online.txt` (`urlhaus-filter.pages.dev`) | données URLhaus (abuse.ch) CC0 ; liste malware-filter MIT/CC0 |
 | *Strict* : Fanboy's Annoyance List (bandeaux cookies, social, désagréments) | `https://secure.fanboy.co.nz/fanboy-annoyance.txt` (`easylist.to/easylist/fanboy-annoyance.txt`) | GPLv3 / CC BY-SA 3.0 (EasyList) |
 | *Strict* : uBlock annoyances — cookies, autres | `…/filters/annoyances-cookies.txt`, `…/filters/annoyances-others.txt` | GPLv3 |
@@ -260,11 +263,14 @@ partout), `webview2.rs` (seul module `unsafe`), `app/guard.rs`.
 - WebSocket : WebView2 ne les présente pas toujours à
   `WebResourceRequested` ; la défense est celle de `content.js` (messages
   reçus dans les premières millisecondes non couverts).
-- Listes : EasyList + EasyPrivacy intégrées, moteur reconstruit à chaque
-  démarrage (~1 s, thread d'arrière-plan). Le catalogue téléchargé
-  d'Android (uBlock, AdGuard, malveillance) reste à porter : sans liste de
-  malveillance, la barre « Site dangereux » ne s'affiche que pour les
-  règles intégrées.
+- Listes : EasyList + EasyPrivacy intégrées ; listes de sécurité
+  téléchargées comme sur Android (uBlock badware, URLhaus,
+  phishing-filter — catalogue et règles partagés :
+  `nyx_core::filter_lists`, transport `ureq` rustls, HTTPS seulement)
+  dans `%LOCALAPPDATA%\Nyx\lists\`, au démarrage puis chaque jour ;
+  moteur sérialisé (`engine.dat`, clé = version + listes présentes),
+  reconstruit seulement si une liste change. Les listes publicitaires
+  téléchargées d'Android (uBlock filters, AdGuard…) ne sont pas portées.
 
 ## Risques connus
 

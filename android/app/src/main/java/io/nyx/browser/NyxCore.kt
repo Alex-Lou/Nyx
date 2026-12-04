@@ -30,7 +30,8 @@ object NyxCore {
     // NyxGuard (crate nyx-ffi, guard_api) — cf. [NyxGuardAndroid].
     /** `null` = laisser passer, `""` = bloquer, `data:…` = réponse neutre. */
     @JvmStatic external fun blockResponse(url: String, sourceUrl: String, resourceType: String, topUrl: String): String?
-    @JvmStatic external fun guardBuild(lists: Array<ByteArray>, malware: BooleanArray, cachePath: String): String?
+    /** `kinds[i]` : 0 pubs, 1 malveillance, 2 hameçonnage. */
+    @JvmStatic external fun guardBuild(lists: Array<ByteArray>, kinds: IntArray, cachePath: String): String?
     @JvmStatic external fun guardLoadCache(path: String): Boolean
     @JvmStatic external fun guardSetAllowlist(hosts: String)
     @JvmStatic external fun guardSiteHost(url: String): String?

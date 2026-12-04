@@ -24,7 +24,7 @@ use std::time::Instant;
 
 use serde_json::json;
 
-use crate::adfilter::{gunzip_list, infer_resource_type_full, AdFilter, Decision, ListKind, ListSource, Verdict};
+use crate::adfilter::{gunzip_list, infer_resource_type_full, AdFilter, Decision, ListKind, ListSource};
 use crate::nyxguard::NyxGuard;
 use crate::url;
 
@@ -91,6 +91,24 @@ fn list_text(bytes: &[u8]) -> String {
 /// Renvoie un JSON de statistiques `{ok, ms, lines, cacheBytes}`. Coûteux :
 /// à appeler hors du thread UI.
 pub fn build(lists: &[Vec<u8>], malware: &[bool], cache_path: &str) -> String {
+    let kinds: Vec<ListKind> =
+        (0..lists.len()).map(|i| if malware.get(i).copied().unwrap_or(false) { ListKind::Malware } else { ListKind::Ads }).collect();
+    build_kinds(lists, &kinds, cache_path)
+}
+
+/// Nature d'une liste transmise par Android (`0` pubs, `1` malveillance,
+/// `2` hameçonnage ; inconnu = pubs).
+pub fn list_kind(code: i32) -> ListKind {
+    match code {
+        1 => ListKind::Malware,
+        2 => ListKind::Phishing,
+        _ => ListKind::Ads,
+    }
+}
+
+/// Comme [`build`], chaque liste avec sa nature (pubs, malveillance,
+/// hameçonnage).
+pub fn build_kinds(lists: &[Vec<u8>], kinds: &[ListKind], cache_path: &str) -> String {
     let t = Instant::now();
     let texts: Vec<String> = lists.iter().map(|b| list_text(b)).collect();
     let lines: usize = texts.iter().map(|t| t.lines().count()).sum();
@@ -102,7 +120,7 @@ pub fn build(lists: &[Vec<u8>], malware: &[bool], cache_path: &str) -> String {
         .enumerate()
         .map(|(i, text)| ListSource {
             text,
-            kind: if malware.get(i).copied().unwrap_or(false) { ListKind::Malware } else { ListKind::Ads },
+            kind: kinds.get(i).copied().unwrap_or(ListKind::Ads),
         })
         .collect();
     let filter = AdFilter::from_sources(&sources);
@@ -232,15 +250,18 @@ pub fn popup_allowed(url_: &str, opener: &str, anchor: &str) -> bool {
     url::same_site(url_, opener) || (!anchor.is_empty() && url::same_site(anchor, url_))
 }
 
-/// Navigation principale décidée par la page : `""`, `"ads"` ou `"malware"`.
+/// Navigation principale décidée par la page : `""`, `"ads"`, `"malware"`
+/// ou `"phishing"`.
 pub fn check_navigation(url_: &str, from: &str, gesture: bool) -> &'static str {
     if !matches!(url::scheme_of(url_).as_deref(), Some("http" | "https")) || internal(url_) {
         return "";
     }
     let Some(f) = engine() else { return "" };
-    // La malveillance est bloquée même sur un site autorisé ou bouclier coupé.
-    if f.check_typed(url_) == Verdict::Malware {
-        return Verdict::Malware.as_str();
+    // Malveillance et hameçonnage : bloqués même sur un site autorisé ou
+    // bouclier coupé.
+    let danger = f.check_typed(url_);
+    if danger.is_dangerous() {
+        return danger.as_str();
     }
     if !active(from) || allowlisted(url_) {
         return "";
@@ -325,7 +346,7 @@ pub fn worker_response(url_: &str, referer: &str, accept: &str, dest: &str) -> O
     block_response(url_, source, resource_type, source)
 }
 
-/// Adresse tapée / favori : `"malware"` ou `""`.
+/// Adresse tapée / favori : `"malware"`, `"phishing"` ou `""`.
 pub fn check_typed(url_: &str) -> &'static str {
     if !matches!(url::scheme_of(url_).as_deref(), Some("http" | "https")) {
         return "";
@@ -542,10 +563,11 @@ mod tests {
     fn guard_end_to_end() {
         let ads = b"||popads.example^$popup\n||adserver.example^\n||ads.example^\n##.ad-slot\nstream.example##.overlay\nstream.example##+js(nowoif)\n||ads.example/gpt.js$script,redirect=googletagservices_gpt.js\n".to_vec();
         let bad = b"||evil.example^\n".to_vec();
+        let phish = b"||phish.example^\n".to_vec();
         let dir = std::env::temp_dir().join(format!("nyxguard-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let cache = dir.join("engine.dat");
-        let stats = build(&[ads, bad], &[false, true], cache.to_str().unwrap());
+        let stats = build_kinds(&[ads, bad, phish], &[ListKind::Ads, ListKind::Malware, list_kind(2)], cache.to_str().unwrap());
         assert!(stats.contains("\"ok\":true"), "{stats}");
         assert!(cache.exists());
         assert!(load_cache(cache.to_str().unwrap()));
@@ -569,6 +591,10 @@ mod tests {
         assert_eq!(check_navigation("https://adserver.example/r", page, true), "ads");
         assert_eq!(check_typed("https://evil.example/"), "malware");
         assert_eq!(check_typed("https://adserver.example/"), "");
+        assert_eq!(check_typed("https://phish.example/x"), "phishing");
+        assert_eq!(check_navigation("https://phish.example/x", page, true), "phishing");
+        assert_eq!(list_kind(1), ListKind::Malware);
+        assert_eq!(list_kind(9), ListKind::Ads);
 
         // Tab-under : la fenêtre montre ce site, l'onglet part ailleurs que
         // vers le lien touché.

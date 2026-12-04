@@ -19,16 +19,68 @@ pub fn guard() -> &'static NyxGuard {
 
 /// Lance la construction du moteur hors du thread UI (~1 s). Idempotent ;
 /// un échec de thread laisse simplement `NyxGuard` seul.
+///
+/// Puis, sur ce même fil (priorité normale, endormi entre deux passes) :
+/// listes de malveillance et d'hameçonnage téléchargées (`lists`), au
+/// démarrage puis chaque jour ; moteur reconstruit seulement si l'une a
+/// changé. Sans `LOCALAPPDATA` : listes intégrées seules.
 pub fn init_in_background() {
     if guard_api::engine().is_some() {
         return;
     }
-    let spawned = std::thread::Builder::new()
-        .name("nyx-adfilter".into())
-        .spawn(|| guard_api::init_bundled(&[EASYLIST.to_vec(), EASYPRIVACY.to_vec()]));
+    let store = crate::lists::Store::default_dir(std::env::var("LOCALAPPDATA").ok().as_deref()).map(crate::lists::Store::new);
+    let spawned = std::thread::Builder::new().name("nyx-adfilter".into()).spawn(move || {
+        let Some(store) = store else {
+            guard_api::init_bundled(&[EASYLIST.to_vec(), EASYPRIVACY.to_vec()]);
+            return;
+        };
+        if !store.load_cache() && !store.build(&[EASYLIST, EASYPRIVACY]) {
+            guard_api::init_bundled(&[EASYLIST.to_vec(), EASYPRIVACY.to_vec()]);
+        }
+        refresh_forever(&store);
+    });
     if spawned.is_err() {
         nyx_core::sec_log::emit(nyx_core::sec_log::Level::Warn, "adfilter: thread non lancé");
     }
+}
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+/// Listes de sécurité : téléchargées quand elles sont dues, moteur
+/// reconstruit si l'une a changé. Ne rend jamais la main (fil du moteur).
+#[cfg(windows)]
+fn refresh_forever(store: &crate::lists::Store) {
+    use std::time::Duration;
+    let agent = ureq::Agent::config_builder()
+        .https_only(true)
+        .max_redirects(5)
+        .user_agent("Nyx")
+        .timeout_connect(Some(Duration::from_secs(20)))
+        .timeout_global(Some(Duration::from_secs(120)))
+        .build()
+        .new_agent();
+    let mut fetch = |url: &str, limit: usize| -> Result<String, String> {
+        agent
+            .get(url)
+            .header("Accept", "text/plain,*/*;q=0.5")
+            .call()
+            .and_then(|mut r| r.body_mut().with_config().limit(limit as u64).read_to_string())
+            .map_err(|e| e.to_string())
+    };
+    loop {
+        if store.update(now_secs(), &mut fetch) {
+            store.build(&[EASYLIST, EASYPRIVACY]);
+        }
+        std::thread::sleep(Duration::from_secs(store.next_check(now_secs())));
+    }
+}
+
+/// Hors Windows (tests, outils) : pas de téléchargement.
+#[cfg(not(windows))]
+fn refresh_forever(store: &crate::lists::Store) {
+    let _ = (store, now_secs());
 }
 
 /// Sous-ressource `target` demandée par la page `page` (page engagée de

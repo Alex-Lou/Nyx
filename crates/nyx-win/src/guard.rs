@@ -286,7 +286,7 @@ impl TabGuard {
             return NavVerdict::Allow;
         }
         match guard_api::check_navigation(nav.url, nav.from, nav.gesture) {
-            "malware" => {
+            "malware" | "phishing" => {
                 self.count();
                 return NavVerdict::Malware;
             }

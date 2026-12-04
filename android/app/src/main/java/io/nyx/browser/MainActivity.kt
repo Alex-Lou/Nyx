@@ -1065,6 +1065,8 @@ class MainActivity : AppCompatActivity() {
         SyncRepo.autoSync(this)
         // Icône d'appli web tout juste ajoutée → on ouvre l'appli.
         WebAppInstaller.onHostResumed(this)
+        // NyxGuard : listes de malveillance / hameçonnage, au plus une fois par jour.
+        NyxGuardAndroid.refreshSecurityLists()
         // Mises à jour intégrées : au lancement, puis toutes les 15 min au plus.
         UpdateChecker.onResume(this, root)
         if (!isInPictureInPictureMode) pipSession = false
