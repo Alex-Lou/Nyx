@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Test de démarrage Nyx sur Android virtuel (appelé par android.yml).
+# Cinq cycles « installation neuve » (données effacées) : lancement à
+# froid, attente, relance à froid (relecture de la session). Au premier
+# plantage (Java, natif, moteur web) ou processus disparu : trace
+# complète dans le log, échec.
+set -u
+APK="$1"; OUT="$2"; PKG=io.nyx.browser
+adb install -r "$APK" >/dev/null || exit 1
+
+dump_and_fail() {
+  echo "::error::$1"
+  adb logcat -d -b all -v threadtime > "$OUT/all.txt"
+  grep -E "Fatal signal|FATAL EXCEPTION| F DEBUG |Check failed|FATAL:|AndroidRuntime|ANR in $PKG" "$OUT/all.txt" | head -250
+  grep -B3 -A60 "FATAL EXCEPTION" "$OUT/all.txt" | head -120
+  grep -E "$PKG|ActivityManager|lmkd|lowmemory" "$OUT/all.txt" | grep -iE "kill|died|start proc|lowmem" | tail -30
+  exit 1
+}
+
+check() {  # $1 = étape
+  adb logcat -d -b all > "$OUT/cur.txt"
+  if grep -qE "Fatal signal .*\($PKG\)|FATAL EXCEPTION|Process: $PKG|ANR in $PKG" "$OUT/cur.txt"; then
+    dump_and_fail "Nyx plante ($1)"
+  fi
+  adb shell pidof $PKG >/dev/null || dump_and_fail "Nyx ne tourne plus ($1)"
+}
+
+for i in 1 2 3 4 5; do
+  adb shell pm clear $PKG >/dev/null
+  adb logcat -c
+  adb shell monkey -p $PKG -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
+  sleep 12; check "cycle $i, premier lancement"
+  adb shell am force-stop $PKG
+  adb shell monkey -p $PKG -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
+  sleep 12; check "cycle $i, relance"
+  echo "Cycle $i OK"
+done
+echo "Démarrage OK (5 installations neuves)"
