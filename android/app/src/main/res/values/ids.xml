@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- NyxFeedback.busy : libellé d'origine du bouton pendant l'attente. -->
+    <item name="nyx_busy_label" type="id" />
+</resources>

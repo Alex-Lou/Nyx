@@ -21,6 +21,8 @@
     <string name="pwimport_go">Importer</string>
     <string name="pwimport_reading">Lecture du fichier…</string>
     <string name="pwimport_running">%1$d sur %2$d</string>
+    <string name="pwimport_percent">%1$d %%</string>
+    <string name="pwimport_starting">Démarrage…</string>
     <string name="pwimport_cancel">Annuler</string>
     <string name="pwimport_cancelling">Arrêt après le lot en cours…</string>
 

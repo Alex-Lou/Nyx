@@ -173,7 +173,7 @@ class PasswordImportActivity : AppCompatActivity() {
     } ?: uri.lastPathSegment.orEmpty()
 
     /** Coffre déverrouillé d'abord (mot de passe principal demandé si besoin), puis import. */
-    private fun begin(uri: Uri) {
+    private fun begin(uri: Uri, from: MaterialButton? = null) {
         if (PasswordImportJob.isBusy) {
             NyxToast.show(this, R.string.pwimport_busy)
             return
@@ -185,6 +185,7 @@ class PasswordImportActivity : AppCompatActivity() {
                 return@start
             }
             pending = null
+            from?.let { NyxFeedback.busy(it, true, getString(R.string.pwimport_starting)) }
             PasswordImportJob.start(this, uri)
         }
     }
@@ -201,13 +202,17 @@ class PasswordImportActivity : AppCompatActivity() {
         barLabel = null
         barCounts = null
         cancelButton = null
+        // Vibration seulement au passage « en cours → fini », pas à chaque
+        // réaffichage (rotation, retour sur l'écran).
+        val fresh = rendered == PasswordImportJob.State.Running::class.java ||
+            rendered == PasswordImportJob.State.Reading.javaClass
         rendered = state.javaClass
         when (state) {
             PasswordImportJob.State.Idle -> pending?.let { renderConfirm(it) } ?: renderIntro()
             PasswordImportJob.State.Reading -> renderProgress(null)
             is PasswordImportJob.State.Running -> renderProgress(state.progress)
-            is PasswordImportJob.State.Done -> renderDone(state)
-            is PasswordImportJob.State.Failed -> renderFailed(state.message)
+            is PasswordImportJob.State.Done -> renderDone(state, fresh)
+            is PasswordImportJob.State.Failed -> renderFailed(state.message, fresh)
         }
     }
 
@@ -235,7 +240,7 @@ class PasswordImportActivity : AppCompatActivity() {
             setPadding(0, dp(4), 0, dp(4))
         }
 
-    private fun button(label: String, danger: Boolean = false, onClick: () -> Unit) =
+    private fun button(label: String, danger: Boolean = false, onClick: (MaterialButton) -> Unit) =
         MaterialButton(this).apply {
             text = label
             setAllCaps(false)
@@ -246,7 +251,7 @@ class PasswordImportActivity : AppCompatActivity() {
             } else {
                 NyxTheme.tint(this, p)
             }
-            setOnClickListener { onClick() }
+            setOnClickListener { onClick(this) }
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -286,7 +291,7 @@ class PasswordImportActivity : AppCompatActivity() {
         box.addView(text(displayName(uri), 15f, bold = true))
         box.addView(text(getString(R.string.pwimport_confirm)))
         box.addView(text(getString(R.string.pwimport_confirm_note), 13f, R.color.nyx_dim))
-        box.addView(button(getString(R.string.pwimport_go)) { begin(uri) })
+        box.addView(button(getString(R.string.pwimport_go)) { begin(uri, it) })
         box.addView(NyxUi.textButton(this, getString(R.string.pwimport_cancel)) {
             pending = null
             finish()
@@ -329,7 +334,8 @@ class PasswordImportActivity : AppCompatActivity() {
         val bar = bar ?: return
         if (bar.isIndeterminate) bar.isIndeterminate = false
         bar.setProgressCompat(progress.perMille, true)
-        barLabel?.text = getString(R.string.pwimport_running, progress.done, progress.total)
+        barLabel?.text = getString(R.string.pwimport_running, progress.done, progress.total) +
+            "  ·  " + getString(R.string.pwimport_percent, progress.perMille / 10)
         if (cancelButton?.isEnabled != false) barCounts?.text = countsLine(progress)
     }
 
@@ -339,15 +345,17 @@ class PasswordImportActivity : AppCompatActivity() {
         getString(R.string.pwimport_count_conflicts) to p.conflicts,
     ).joinToString(" · ") { (label, n) -> "$label : $n" }
 
-    private fun renderDone(state: PasswordImportJob.State.Done) {
+    private fun renderDone(state: PasswordImportJob.State.Done, fresh: Boolean) {
         val p = state.progress
         val box = card()
+        box.addView(statusBadge(ok = true))
+        if (fresh) NyxFeedback.success(content)
         box.addView(
             text(
                 getString(if (state.cancelled) R.string.pwimport_cancelled else R.string.pwimport_done),
                 17f,
                 bold = true,
-            ),
+            ).apply { gravity = android.view.Gravity.CENTER_HORIZONTAL },
         )
         if (state.cancelled) box.addView(text(getString(R.string.pwimport_cancelled_note), 13f, R.color.nyx_dim))
         for ((label, n) in listOf(
@@ -385,6 +393,14 @@ class PasswordImportActivity : AppCompatActivity() {
         )
     }
 
+    /** Pastille animée centrée : coche (fini) ou croix (échec). */
+    private fun statusBadge(ok: Boolean): View = NyxFeedback.Badge(this, ok).apply {
+        layoutParams = LinearLayout.LayoutParams(dp(72), dp(72)).apply {
+            gravity = android.view.Gravity.CENTER_HORIZONTAL
+            setMargins(0, dp(6), 0, dp(6))
+        }
+    }
+
     private fun countRow(label: String, n: Int): LinearLayout = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
         addView(text(label), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -395,6 +411,7 @@ class PasswordImportActivity : AppCompatActivity() {
         VaultDialogs.confirm(this, getString(R.string.pwimport_delete_confirm)) {
             PasswordImportJob.deleteSource(this, uri) { ok ->
                 if (isFinishing || isDestroyed) return@deleteSource
+                if (ok) NyxFeedback.success(content) else NyxFeedback.failure(content)
                 Toast.makeText(
                     this,
                     if (ok) R.string.pwimport_deleted else R.string.pwimport_delete_failed,
@@ -405,8 +422,10 @@ class PasswordImportActivity : AppCompatActivity() {
         }
     }
 
-    private fun renderFailed(message: String) {
+    private fun renderFailed(message: String, fresh: Boolean) {
         val box = card()
+        box.addView(statusBadge(ok = false))
+        if (fresh) NyxFeedback.failure(content)
         box.addView(text(getString(R.string.pwimport_error_title), 17f, R.color.nyx_error, bold = true))
         box.addView(text(message))
         box.addView(button(getString(R.string.pwimport_retry)) {
