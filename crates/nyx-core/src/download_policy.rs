@@ -201,6 +201,98 @@ pub fn analyze(req: &Request) -> Report {
     report
 }
 
+// ─── Alerte avant un exécutable (NyxGuard) ─────────────────────────────────
+
+/// Alerte à montrer avant de télécharger un exécutable ou un script
+/// (`.apk`, `.exe`, `.msi`, `.bat`, `.ps1`, `.js`, `.jar`…, cf.
+/// `EXECUTABLE_EXTS`), avec « Télécharger quand même » / « Annuler ».
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Alert {
+    /// Formulation forte : site ni tapé ni en favori, type trompeur, http…
+    pub danger: bool,
+    /// Nom assaini du fichier.
+    pub name: String,
+    /// Site d'où part le téléchargement (page affichée).
+    pub site: String,
+    /// Hôte qui sert le fichier, s'il est d'un autre site.
+    pub from: String,
+    /// Raisons (français), dans l'ordre d'importance.
+    pub reasons: Vec<&'static str>,
+}
+
+impl Alert {
+    pub fn to_json(&self) -> String {
+        serde_json::json!({
+            "level": if self.danger { "danger" } else { "warn" },
+            "name": self.name,
+            "site": self.site,
+            "from": self.from,
+            "reasons": self.reasons,
+        })
+        .to_string()
+    }
+}
+
+/// Type MIME « inoffensif » précis (image, son, vidéo, PDF), qu'un
+/// exécutable n'a aucune raison d'annoncer. `text/*` et
+/// `application/octet-stream` n'en sont pas : les scripts arrivent souvent
+/// ainsi.
+fn specific_safe_mime(mime: &str) -> bool {
+    let m = mime.to_ascii_lowercase();
+    ["image/", "audio/", "video/", "font/"].iter().any(|p| m.starts_with(p)) || m.starts_with("application/pdf")
+}
+
+/// Alerte pour le téléchargement de `filename` (`mime`) depuis `url`,
+/// lancé sur la page `page`. `typed` : adresse tapée ou favori à l'origine
+/// de l'onglet (`""` sinon) — un site ainsi choisi est « de confiance ».
+/// `None` : pas un exécutable ni un script, rien à demander.
+pub fn alert(filename: &str, mime: &str, file_url: &str, page: &str, typed: &str) -> Option<Alert> {
+    let initiator = if page.is_empty() { file_url } else { page };
+    let report = analyze(&Request {
+        suggested_filename: filename,
+        mimetype: mime,
+        initiator_url: initiator,
+        final_url: file_url,
+        content_length: None,
+        mode: Mode::Normal,
+    });
+    let ext_kind = classify_extension(report.normalized_extension.as_deref());
+    let mime_kind = classify_mime(mime);
+    let double = report.reasons.iter().any(|r| matches!(r, Reason::DoubleExtension { real_ext, .. }
+        if classify_extension(Some(real_ext)) == Kind::Executable));
+    if ext_kind != Kind::Executable && mime_kind != Kind::Executable && !double {
+        return None;
+    }
+    let mut reasons = Vec::new();
+    let trusted = !typed.is_empty() && (url::same_site(initiator, typed) || url::same_site(file_url, typed));
+    if !trusted {
+        reasons.push("Vous n'avez ni tapé l'adresse de ce site ni enregistré ce site en favori.");
+    }
+    if double {
+        reasons.push("Le nom du fichier cache une double extension (comme « facture.pdf.exe »).");
+    }
+    let disguised = (matches!(ext_kind, Kind::Safe | Kind::ActiveDoc | Kind::Archive | Kind::MacroDoc) && mime_kind == Kind::Executable)
+        || (ext_kind == Kind::Executable && specific_safe_mime(mime));
+    if disguised {
+        reasons.push("Le type annoncé par le serveur ne correspond pas à l'extension du fichier.");
+    }
+    if report.reasons.iter().any(|r| matches!(r, Reason::DangerousOrigin | Reason::SuspiciousOrigin)) {
+        reasons.push("L'adresse du site contient des caractères inhabituels qui peuvent imiter un autre nom.");
+    }
+    if report.reasons.contains(&Reason::HttpDownload) {
+        reasons.push("Le fichier arrive sans chiffrement (http) et peut avoir été modifié en route.");
+    }
+    let danger = !reasons.is_empty();
+    reasons.push("Un programme ou un script peut prendre le contrôle de l'appareil : ne l'ouvrez que si vous connaissez sa provenance.");
+    let site = url::host_of(initiator).map(|h| h.into_owned()).unwrap_or_default();
+    let from = if url::same_site(initiator, file_url) {
+        String::new()
+    } else {
+        url::host_of(file_url).map(|h| h.into_owned()).unwrap_or_default()
+    };
+    Some(Alert { danger, name: report.normalized_filename, site, from, reasons })
+}
+
 // ─── Synthèse verdict ──────────────────────────────────────────────────────
 
 /// Combine kind + raisons + mode → verdict final. Centralise toutes les
@@ -828,5 +920,48 @@ mod hardening_tests {
         assert_eq!(name, "evil.exe");
     }
 }
-}
 
+    // ─── Alerte NyxGuard ───────────────────────────────────────────────
+
+    #[test]
+    fn alert_only_for_executables_and_scripts() {
+        let page = "https://files.example/dl";
+        for (name, mime) in [
+            ("app.apk", "application/vnd.android.package-archive"), ("setup.exe", "application/x-msdownload"),
+            ("tool.msi", ""), ("run.bat", "text/plain"), ("x.ps1", "text/plain"), ("a.scr", ""),
+            ("lib.js", "text/javascript"), ("m.vbs", ""), ("app.jar", "application/java-archive"),
+            ("blob", "application/vnd.android.package-archive"),
+        ] {
+            let a = alert(name, mime, "https://files.example/f", page, page).unwrap_or_else(|| panic!("{name}"));
+            assert!(!a.danger, "{name} : site tapé, type cohérent → avertissement simple");
+            assert_eq!(a.site, "files.example");
+        }
+        for (name, mime) in [("photo.jpg", "image/jpeg"), ("doc.pdf", "application/pdf"), ("a.zip", "application/zip"), ("page.html", "text/html")] {
+            assert_eq!(alert(name, mime, "https://files.example/f", page, page), None, "{name}");
+        }
+    }
+
+    #[test]
+    fn alert_is_stronger_when_untrusted_or_disguised() {
+        let page = "https://files.example/dl";
+        let a = alert("app.apk", "", "https://cdn.other.example/app.apk", page, "").unwrap();
+        assert!(a.danger);
+        assert_eq!(a.from, "cdn.other.example");
+        assert!(a.reasons[0].contains("ni tapé"));
+        let a = alert("app.apk", "", "https://files.example/app.apk", "https://www.files.example/", "https://files.example/").unwrap();
+        assert!(!a.danger, "même site que l'adresse tapée");
+        // Extension et type qui se contredisent.
+        let a = alert("setup.exe", "image/png", "https://files.example/s", page, page).unwrap();
+        assert!(a.danger && a.reasons.iter().any(|r| r.contains("ne correspond pas")));
+        let a = alert("photo.jpg", "application/x-msdownload", "https://files.example/s", page, page).unwrap();
+        assert!(a.danger);
+        let a = alert("facture.pdf.exe", "application/octet-stream", "https://files.example/s", page, page).unwrap();
+        assert!(a.danger && a.reasons.iter().any(|r| r.contains("double extension")));
+        // http, réseau public.
+        let a = alert("a.exe", "", "http://files.example/a.exe", "http://files.example/", "http://files.example/").unwrap();
+        assert!(a.danger);
+        let j: serde_json::Value = serde_json::from_str(&a.to_json()).unwrap();
+        assert_eq!(j["level"], "danger");
+        assert_eq!(j["name"], "a.exe");
+    }
+}

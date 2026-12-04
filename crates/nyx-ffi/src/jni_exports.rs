@@ -19,6 +19,8 @@ use jni::JNIEnv;
 mod guard;
 /// `io.nyx.browser.NyxImport` : import des mots de passe (CSV Chrome/Brave).
 mod import;
+/// Pack « sûreté & défense » : pays bloqués, sosies, HTTPS, téléchargements, empreinte.
+mod secu;
 /// `io.nyx.browser.NyxVault` (coffre SQLCipher).
 mod sync;
 /// `io.nyx.browser.NyxUpdate` : mises à jour intégrées.
