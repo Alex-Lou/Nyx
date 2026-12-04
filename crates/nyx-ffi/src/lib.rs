@@ -35,6 +35,8 @@ use nyx_core::{theme, url};
 
 pub mod guard_api;
 pub mod import_api;
+/// Journal de diagnostic (`NyxLog`) : lignes masquées, filtres, export.
+pub mod journal_api;
 pub mod reader_api;
 mod jni_exports;
 pub mod sync_api;
