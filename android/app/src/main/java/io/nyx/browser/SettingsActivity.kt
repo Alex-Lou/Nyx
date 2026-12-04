@@ -176,6 +176,7 @@ class SettingsActivity : AppCompatActivity() {
         guard.build(content)
 
         buildAppearance()
+        content.addView(SiteDarkening.settingsView(this))
 
         content.addView(NyxUi.section(this, getString(R.string.settings_browsing)))
         // « Retrouver ses onglets » (TabSession) : actif par défaut.

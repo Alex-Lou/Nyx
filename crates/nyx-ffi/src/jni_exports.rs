@@ -19,6 +19,8 @@ use jni::JNIEnv;
 mod guard;
 /// `io.nyx.browser.NyxImport` : import des mots de passe (CSV Chrome/Brave).
 mod import;
+/// `io.nyx.browser.NyxReader` : mode lecture (nettoyage de l'article).
+mod reader;
 /// `io.nyx.browser.NyxVault` (coffre SQLCipher).
 mod sync;
 /// `io.nyx.browser.NyxUpdate` : mises à jour intégrées.

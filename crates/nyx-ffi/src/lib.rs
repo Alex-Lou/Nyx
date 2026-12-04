@@ -35,6 +35,7 @@ use nyx_core::{theme, url};
 
 pub mod guard_api;
 pub mod import_api;
+pub mod reader_api;
 mod jni_exports;
 pub mod sync_api;
 pub mod update_api;
