@@ -12,9 +12,9 @@ use nyx_core::state::bookmarks as bm;
 use vault::keymode::{KeyError, KeyStore, Startup};
 use vault::{keyfile, Key, Vault};
 
-use super::{App, Pending, Responder, UserEvent};
+use super::{App, Pending, PendingKind, Responder, UserEvent};
 use crate::dpapi::Dpapi;
-use crate::ipc::{CapsuleView, MasterMode, Overlay};
+use crate::ipc::{CapsuleView, MasterMode, Overlay, PromptView};
 use crate::migrate::{self, CapsuleCopy};
 use crate::nav::{self, Action};
 use crate::paths::{self, Capsule};
@@ -339,28 +339,61 @@ impl App {
         let existing = vault.passwords_for(&host).unwrap_or_default();
         let plan = capture::plan(&existing, &username, password.expose());
         let Some(text) = capture::question(plan, &username, &host) else { return };
+        self.ask(PromptView::yes_no(0, text), PendingKind::Password { host, username, password, plan });
+    }
+
+    /// Affiche une question sous la barre (remplace la précédente : un
+    /// dialogue JS remplacé est fermé, annulé).
+    pub(super) fn ask(&mut self, mut view: PromptView, kind: PendingKind) {
         let id = self.next_prompt;
         self.next_prompt = self.next_prompt.wrapping_add(1).max(1);
-        self.prompt = Some(Pending { id, text, host, username, password, plan });
+        view.id = id;
+        if let Some(old) = self.prompt.replace(Pending { id, view, kind }) {
+            self.drop_prompt(old);
+        }
         self.layout();
         self.push_state();
     }
 
-    pub(super) fn on_prompt_answer(&mut self, id: u32, yes: bool) {
+    /// Question abandonnée : un dialogue JS reçoit sa réponse par défaut.
+    fn drop_prompt(&self, p: Pending) {
+        if let PendingKind::Dialog { tab } = p.kind {
+            if let Some(t) = self.tabs.get(tab) {
+                t.view.answer_dialog(false, None);
+            }
+        }
+    }
+
+    pub(super) fn on_prompt_answer(&mut self, id: u32, yes: bool, value: Option<String>) {
         if self.prompt.as_ref().is_none_or(|p| p.id != id) {
             return;
         }
         let Some(p) = self.prompt.take() else { return };
-        if let (true, Some(vault)) = (yes, &self.vault) {
-            let saved = match p.plan {
-                capture::Plan::Add => {
-                    vault.add_password(&vault::Password::new(&p.host, &p.username, p.password.expose())).is_ok()
+        match p.kind {
+            PendingKind::Password { host, username, password, plan } => {
+                if let (true, Some(vault)) = (yes, &self.vault) {
+                    let saved = match plan {
+                        capture::Plan::Add => {
+                            vault.add_password(&vault::Password::new(&host, &username, password.expose())).is_ok()
+                        }
+                        capture::Plan::Update { id } => vault.update_password(id, password.expose()).is_ok(),
+                        capture::Plan::Nothing => true,
+                    };
+                    if !saved {
+                        self.toast("Enregistrement du mot de passe impossible");
+                    }
                 }
-                capture::Plan::Update { id } => vault.update_password(id, p.password.expose()).is_ok(),
-                capture::Plan::Nothing => true,
-            };
-            if !saved {
-                self.toast("Enregistrement du mot de passe impossible");
+            }
+            PendingKind::Malware { tab, url } => {
+                if let (true, Some(t)) = (yes, self.tabs.get(tab)) {
+                    t.view.proceed(&url);
+                }
+            }
+            PendingKind::Dialog { tab } => {
+                if let Some(t) = self.tabs.get(tab) {
+                    let text: Option<String> = value.map(|v| v.chars().take(4096).collect());
+                    t.view.answer_dialog(yes, text.as_deref());
+                }
             }
         }
         self.layout();
@@ -452,7 +485,7 @@ impl App {
             Action::ClearHistory => {
                 let _ = vault.clear_history();
                 if let Some(t) = self.tabs.get(tab) {
-                    let _ = t.view.load_url(nav::HISTORY_URL);
+                    t.view.load(nav::HISTORY_URL);
                 }
                 self.toast("Historique effacé");
             }

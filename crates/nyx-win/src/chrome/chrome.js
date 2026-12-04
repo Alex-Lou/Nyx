@@ -539,6 +539,31 @@
     // Clic dans la page (hors de la WebView du chrome) : le chrome perd le focus.
     window.addEventListener('blur', closeMenu);
 
+    // Question sous la barre : libellés et champ de saisie donnés par Rust
+    // (`prompt()` d'une page : champ ; alerte : un seul bouton).
+    const promptInput = $('prompt-input');
+    function renderPrompt(p) {
+        const fresh = Boolean(p) && p.id !== promptId;
+        promptId = p ? p.id : 0;
+        prompt.hidden = !p;
+        const text = p ? String(p.text) : '';
+        $('prompt-text').textContent = text;
+        $('prompt-text').title = text;
+        $('prompt-yes').textContent = p && p.yes ? String(p.yes) : 'Oui';
+        $('prompt-no').textContent = p && p.no ? String(p.no) : 'Non';
+        $('prompt-no').hidden = Boolean(p) && !p.no;
+        const asks = Boolean(p) && typeof p.input === 'string';
+        promptInput.hidden = !asks;
+        if (fresh && asks) {
+            promptInput.value = p.input;
+            promptInput.focus();
+            promptInput.select();
+        }
+        if (!asks) promptInput.value = '';
+    }
+    const answer = (yes) => promptId && send('promptAnswer',
+        Object.assign({ id: promptId, yes }, yes && !promptInput.hidden ? { value: promptInput.value } : {}));
+
     window.nyx = Object.freeze({
         update(s) {
             if (!s || !Array.isArray(s.tabs)) return;
@@ -555,9 +580,7 @@
             star.title = s.bookmarked ? 'Retirer des favoris' : 'Ajouter aux favoris';
             star.setAttribute('aria-pressed', String(Boolean(s.bookmarked)));
 
-            promptId = s.prompt ? s.prompt.id : 0;
-            prompt.hidden = !s.prompt;
-            $('prompt-text').textContent = s.prompt ? String(s.prompt.text) : '';
+            renderPrompt(s.prompt || null);
 
             const fresh = Boolean(s.overlay) &&
                 (!overlay || overlay.kind !== s.overlay.kind || overlay.mode !== s.overlay.mode ||
@@ -612,8 +635,12 @@
     document.querySelectorAll('[data-open]').forEach((btn) =>
         btn.addEventListener('click', () => send('navigate', { text: btn.dataset.open })));
 
-    $('prompt-yes').addEventListener('click', () => promptId && send('promptAnswer', { id: promptId, yes: true }));
-    $('prompt-no').addEventListener('click', () => promptId && send('promptAnswer', { id: promptId, yes: false }));
+    $('prompt-yes').addEventListener('click', () => answer(true));
+    $('prompt-no').addEventListener('click', () => answer(false));
+    promptInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') { e.preventDefault(); answer(true); }
+        else if (e.key === 'Escape') { e.preventDefault(); answer(false); }
+    });
 
     $('lock-form').addEventListener('submit', (e) => {
         e.preventDefault();

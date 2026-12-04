@@ -19,7 +19,8 @@ impl App {
         }
         let tab = self.tabs.active();
         let url = tab.map_or("", |t| t.url.as_str());
-        Some(menu::view(url, tab.map_or(1.0, |t| webview2::zoom_factor(&t.view)), self.updater.menu_label()))
+        let guard = tab.map(|t| t.view.guard_state()).unwrap_or_default();
+        Some(menu::view(url, tab.map_or(1.0, |t| webview2::zoom_factor(&t.view)), self.updater.menu_label(), guard))
     }
 
     /// Ouvre / ferme le menu. Jamais par-dessus un panneau ni coffre fermé.
@@ -79,10 +80,11 @@ impl App {
                 self.push_state();
             }
             MenuCmd::Settings => {
-                let _ = tab.view.load_url(nav::SETTINGS_URL);
+                tab.view.load(nav::SETTINGS_URL);
                 let _ = tab.view.focus();
             }
-            MenuCmd::ViewSource | MenuCmd::Console | MenuCmd::Update => {}
+            MenuCmd::AllowSite if inspect => self.toggle_guard_allow(id),
+            MenuCmd::ViewSource | MenuCmd::Console | MenuCmd::AllowSite | MenuCmd::Update => {}
         }
     }
 
@@ -111,7 +113,7 @@ impl App {
             log.clear();
         }
         if let Some(t) = self.tabs.get(from) {
-            let _ = t.view.load_url(&console::url(target, filter));
+            t.view.load(&console::url(target, filter));
         }
     }
 

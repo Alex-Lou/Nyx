@@ -30,6 +30,8 @@ pub const ZOOM_STEPS: [u16; 17] = [25, 33, 50, 67, 75, 80, 90, 100, 110, 125, 15
 pub enum MenuCmd {
     ViewSource,
     Console,
+    /// « Autoriser ce site » (NyxGuard) : bascule, puis rechargement.
+    AllowSite,
     ZoomOut,
     ZoomReset,
     ZoomIn,
@@ -75,9 +77,28 @@ pub fn can_inspect(url: &str) -> bool {
     (lower.starts_with("https://") || lower.starts_with("http://")) && !nav::is_internal(url)
 }
 
+/// NyxGuard sur la page de l'onglet actif.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct GuardState {
+    /// Éléments bloqués sur la page en cours.
+    pub blocked: u32,
+    /// Site autorisé (NyxGuard coupé sur ce site).
+    pub allowed: bool,
+}
+
+/// Libellé de l'entrée NyxGuard (comme Android).
+pub fn guard_label(state: GuardState) -> String {
+    if state.allowed {
+        "Réactiver NyxGuard sur ce site".to_owned()
+    } else {
+        format!("Autoriser ce site ({} bloquée{})", state.blocked, if state.blocked > 1 { "s" } else { "" })
+    }
+}
+
 /// Construit le menu pour l'onglet actif (`url` vide = aucun onglet) ;
-/// `update` : libellé de l'entrée « Mettre à jour Nyx (vX) », si disponible.
-pub fn view(url: &str, zoom: f64, update: Option<String>) -> MenuView {
+/// `update` : libellé de l'entrée « Mettre à jour Nyx (vX) », si disponible ;
+/// `guard` : NyxGuard sur cette page.
+pub fn view(url: &str, zoom: f64, update: Option<String>, guard: GuardState) -> MenuView {
     let percent = zoom_percent(zoom);
     let inspect = can_inspect(url);
     let tab = !url.is_empty();
@@ -90,6 +111,7 @@ pub fn view(url: &str, zoom: f64, update: Option<String>) -> MenuView {
         items: vec![
             entry(MenuCmd::ViewSource, "Voir le code source", inspect),
             entry(MenuCmd::Console, "Console (lecture seule)", inspect),
+            MenuEntry { cmd: MenuCmd::AllowSite, label: guard_label(guard).into(), enabled: inspect },
         ],
         zoom: vec![
             entry(MenuCmd::ZoomOut, "−", tab && percent > ZOOM_STEPS[0]),
@@ -142,12 +164,12 @@ mod tests {
 
     #[test]
     fn entries_follow_the_page() {
-        let web = view("https://example.com/a", 1.0, None);
+        let web = view("https://example.com/a", 1.0, None, GuardState::default());
         assert!(web.items.iter().all(|e| e.enabled));
         assert_eq!(web.items[0].label, "Voir le code source");
         assert_eq!(web.items[1].label, "Console (lecture seule)");
         assert_eq!(web.footer, vec![MenuEntry { cmd: MenuCmd::Settings, label: "Paramètres".into(), enabled: true }]);
-        let upd = view("https://example.com/a", 1.0, Some("Mettre à jour Nyx (v0.4.0)".into()));
+        let upd = view("https://example.com/a", 1.0, Some("Mettre à jour Nyx (v0.4.0)".into()), GuardState::default());
         assert_eq!(upd.footer.len(), 2);
         assert_eq!((upd.footer[1].cmd, upd.footer[1].label.as_ref()), (MenuCmd::Update, "Mettre à jour Nyx (v0.4.0)"));
         assert_eq!(height(&upd), height(&web) + ITEM_HEIGHT);
@@ -156,20 +178,25 @@ mod tests {
         assert_eq!(web.zoom_percent, 100);
 
         for url in [nav::NEWTAB_URL, nav::SETTINGS_URL, "about:blank", "file:///C:/x.html", "data:text/html,x"] {
-            assert!(view(url, 1.0, None).items.iter().all(|e| !e.enabled), "{url}");
+            assert!(view(url, 1.0, None, GuardState::default()).items.iter().all(|e| !e.enabled), "{url}");
         }
-        let none = view("", 1.0, None);
+        let none = view("", 1.0, None, GuardState::default());
         assert!(none.zoom.iter().all(|e| !e.enabled));
         assert!(none.footer[0].enabled, "Paramètres toujours accessible");
         assert!(can_inspect("HTTP://LAN.local/"));
+        // NyxGuard : compteur de la page, ou site déjà autorisé.
+        assert_eq!(web.items[2].label, "Autoriser ce site (0 bloquée)");
+        let g = |blocked, allowed| view("https://example.com/a", 1.0, None, GuardState { blocked, allowed });
+        assert_eq!(g(12, false).items[2].label, "Autoriser ce site (12 bloquées)");
+        assert_eq!((g(3, true).items[2].cmd, g(3, true).items[2].label.as_ref()), (MenuCmd::AllowSite, "Réactiver NyxGuard sur ce site"));
         assert!(!can_inspect("https://nyx.localhost/source?tab=1"));
     }
 
     #[test]
     fn zoom_bounds_disable_buttons() {
-        let min = view("https://a.b/", 0.25, None);
+        let min = view("https://a.b/", 0.25, None, GuardState::default());
         assert_eq!(min.zoom.iter().map(|e| e.enabled).collect::<Vec<_>>(), [false, true, true]);
-        let max = view("https://a.b/", 5.0, None);
+        let max = view("https://a.b/", 5.0, None, GuardState::default());
         assert_eq!(max.zoom.iter().map(|e| e.enabled).collect::<Vec<_>>(), [true, true, false]);
     }
 
@@ -188,13 +215,14 @@ mod tests {
         assert_eq!(zoom_percent(f64::NAN), 100);
         assert_eq!(zoom_percent(0.0), 100);
         assert_eq!(zoom_percent(1.249_999), 125);
-        assert!(MenuCmd::ZoomIn.keeps_open() && !MenuCmd::ViewSource.keeps_open());
+        assert!(MenuCmd::ZoomIn.keeps_open() && !MenuCmd::ViewSource.keeps_open() && !MenuCmd::AllowSite.keeps_open());
+        assert_eq!(serde_json::from_str::<MenuCmd>(r#""allowSite""#).ok(), Some(MenuCmd::AllowSite));
     }
 
     #[test]
     fn geometry_matches_css() {
-        let v = view("https://a.b/", 1.0, None);
-        assert_eq!(height(&v), 12.0 + 4.0 * 32.0 + 9.0);
+        let v = view("https://a.b/", 1.0, None, GuardState::default());
+        assert_eq!(height(&v), 12.0 + 5.0 * 32.0 + 9.0);
         assert_eq!(rect(&v, 1000.0, 80.0), (1000.0 - 248.0 - 8.0, 80.0, 248.0, height(&v)));
         assert_eq!(rect(&v, 100.0, 80.0).0, 0.0, "fenêtre étroite");
         let css = crate::chrome::CSS;
@@ -207,7 +235,7 @@ mod tests {
     fn parses_and_serializes() {
         assert_eq!(serde_json::from_str::<MenuCmd>(r#""viewSource""#).ok(), Some(MenuCmd::ViewSource));
         assert!(serde_json::from_str::<MenuCmd>(r#""installApp""#).is_err());
-        let js = crate::ipc::js_literal(&view("https://a.b/", 1.0, None));
+        let js = crate::ipc::js_literal(&view("https://a.b/", 1.0, None, GuardState::default()));
         assert!(js.contains(r#""zoomPercent":100"#) && js.contains(r#""cmd":"zoomIn""#), "{js}");
     }
 }

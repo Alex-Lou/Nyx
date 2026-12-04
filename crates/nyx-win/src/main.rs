@@ -6,7 +6,7 @@
 //! palette (`theme`) viennent de `nyx-core`.
 //!
 //! Modules purs (compilés et testés partout) : `ipc`, `content_ipc`, `tabs`,
-//! `nav`, `protocol`, `pages`, `adblock`, `downloads`, `keys`, `chrome`,
+//! `nav`, `protocol`, `pages`, `adblock`, `guard` (NyxGuard des onglets), `downloads`, `keys`, `chrome`,
 //! `secret`, `paths`, `menu` (menu ⋮, zoom), `source` (visualiseur du code
 //! source), `console` (console en lecture seule).
 //! Coffre (phase 2, testés partout avec de vrais coffres SQLCipher) :
@@ -38,6 +38,8 @@ mod console;
 mod content_ipc;
 mod devices;
 mod downloads;
+/// NyxGuard dans les onglets (script de page, popups, navigations, dialogues).
+mod guard;
 mod history;
 mod import_chrome;
 mod ipc;
