@@ -88,6 +88,10 @@ mod home;
 mod confort;
 /// Journal de plantage local (panique, exception native), montré une fois.
 mod crash;
+/// Journal de diagnostic (`%LOCALAPPDATA%\Nyx\logs\nyx.log`, fil d'écriture).
+mod journal;
+/// Page « Journal de diagnostic », section des Paramètres, actions.
+mod diagnostic;
 
 #[cfg(windows)]
 mod app;
@@ -103,8 +107,13 @@ mod webview2;
 
 #[cfg(windows)]
 fn main() {
+    start_journal();
     install_crash_journal();
     if let Err(err) = app::run() {
+        journal::erreur(journal::area::DEMARRAGE, format!("Démarrage impossible : {err}"));
+        if let Some(j) = journal::get() {
+            j.flush(std::time::Duration::from_secs(1));
+        }
         webview2::error_box(&format!(
             "Nyx n'a pas pu démarrer.\n\n{err}\n\nVérifiez que le runtime Microsoft Edge WebView2 est installé."
         ));
@@ -134,16 +143,40 @@ fn install_crash_journal() {
         let backtrace = std::backtrace::Backtrace::force_capture().to_string();
         let report = crash::panic_report(version, unix_now(), &thread, &message, &location, &backtrace);
         crash::append(&hook_path, &report);
+        // Journal de diagnostic : résumé (pile complète dans crash.log).
+        journal::erreur(journal::area::PLANTAGE, format!("Panique dans le fil « {thread} » : {message} ({location})"));
+        if let Some(j) = journal::get() {
+            j.flush(std::time::Duration::from_millis(500));
+        }
         default(info);
     }));
     webview2::install_native_crash_filter(path, version);
     if let Some(report) = previous {
+        journal::avert(journal::area::PLANTAGE, format!("Le lancement précédent s'est terminé par un plantage : {}", crash_summary(&report)));
         webview2::info_box(&format!(
             "Nyx s'est fermé de façon inattendue la dernière fois.\n\n\
              Le rapport (sans aucune adresse visitée) est dans\n%LOCALAPPDATA%\\Nyx\\crash.log.lu\n\n\
              Envoie-le à Cybwu pour qu'il corrige.\n\n{report}"
         ));
     }
+}
+
+/// Journal de diagnostic (`%LOCALAPPDATA%\Nyx\logs`), ouvert avant tout
+/// le reste ; `%USERPROFILE%` y est masqué.
+#[cfg(windows)]
+fn start_journal() {
+    let local = std::env::var("LOCALAPPDATA").ok();
+    if journal::init(local.as_deref(), std::env::var("USERPROFILE").ok()) {
+        let version = diagnostic::version();
+        journal::info(journal::area::DEMARRAGE, format!("Démarrage de Nyx {version} (Windows, {})", std::env::consts::ARCH));
+    }
+}
+
+/// Lignes utiles d'un rapport de `crash.log` (message ou code, emplacement).
+#[cfg(windows)]
+fn crash_summary(report: &str) -> String {
+    let keep = ["message :", "emplacement :", "code :", "adresse :"];
+    report.lines().filter(|l| keep.iter().any(|k| l.starts_with(k))).collect::<Vec<_>>().join(" ; ")
 }
 
 #[cfg(windows)]

@@ -52,6 +52,8 @@ pub enum MenuCmd {
     AddHome,
     /// « Ne pas assombrir ce site » / « Assombrir ce site ».
     DarkSite,
+    /// « Aide et diagnostic » : page du journal de diagnostic.
+    Diagnostic,
 }
 
 impl MenuCmd {
@@ -150,6 +152,11 @@ pub fn with_tab_entries(mut view: MenuView, can_reopen: bool) -> MenuView {
         entry(MenuCmd::TabGrid, "Vue des onglets", true),
     ];
     view
+}
+
+/// Entrée « Aide et diagnostic » du pied (après « Paramètres »).
+pub fn help_entry() -> MenuEntry {
+    MenuEntry { cmd: MenuCmd::Diagnostic, label: "Aide et diagnostic".into(), enabled: true }
 }
 
 // ── Contenu : mode lecture, accueil, sites assombris ────────────────────
@@ -319,6 +326,8 @@ mod tests {
     fn parses_and_serializes() {
         assert_eq!(serde_json::from_str::<MenuCmd>(r#""viewSource""#).ok(), Some(MenuCmd::ViewSource));
         assert!(serde_json::from_str::<MenuCmd>(r#""installApp""#).is_err());
+        assert_eq!(serde_json::from_str::<MenuCmd>(r#""diagnostic""#).ok(), Some(MenuCmd::Diagnostic));
+        assert!(!help_entry().cmd.keeps_open() && help_entry().label == "Aide et diagnostic");
         let js = crate::ipc::js_literal(&view("https://a.b/", 1.0, None, GuardState::default()));
         assert!(js.contains(r#""zoomPercent":100"#) && js.contains(r#""cmd":"zoomIn""#), "{js}");
     }

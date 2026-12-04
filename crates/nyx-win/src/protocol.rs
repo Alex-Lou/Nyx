@@ -108,6 +108,10 @@ pub fn internal_route(host: &str, path: &str, query: &str) -> Route {
             asset.csp = Some(PAGE_CSP);
             return Route::Static(asset);
         }
+        // Journal de diagnostic (lignes déjà masquées, cf. `crate::diagnostic`).
+        (crate::diagnostic::VIEW_PATH | crate::diagnostic::EXPORT_PATH, _) => {
+            return Route::Static(Asset::page(crate::diagnostic::render(path.trim_matches('/'))));
+        }
         ("settings", _) => Dynamic::Page(Page::Settings),
         ("bookmarks", _) => Dynamic::Page(Page::Bookmarks),
         ("history", _) => Dynamic::Page(Page::History),
@@ -233,6 +237,11 @@ mod tests {
         assert_eq!(internal_route("localhost", "/lecture", "a=../x"), Route::Dynamic(Dynamic::Reader(String::new())));
         for (path, query) in [("/source", ""), ("/source", "tab=x"), ("/console", "level=all"), ("/console/clear", "tab=1")] {
             assert_eq!(body(internal_route("localhost", path, query)).status, 404, "{path}?{query}");
+        }
+        // Journal de diagnostic : rendu immédiat, CSP des pages internes.
+        for path in ["/diagnostic", "/diagnostic/export"] {
+            let asset = body(internal_route("localhost", path, ""));
+            assert_eq!((asset.status, asset.csp), (200, Some(PAGE_CSP)), "{path}");
         }
         let viewer = Asset::page_with_csp(String::new(), crate::source::SOURCE_CSP);
         assert_eq!(viewer.csp, Some(crate::source::SOURCE_CSP));

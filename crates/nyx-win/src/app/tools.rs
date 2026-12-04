@@ -22,6 +22,8 @@ impl App {
         let guard = tab.map(|t| t.view.guard_state()).unwrap_or_default();
         let mut view = menu::view(url, tab.map_or(1.0, |t| webview2::zoom_factor(&t.view)), self.updater.menu_label(), guard);
         view.items.extend(self.contenu_menu_entries(url));
+        // « Aide et diagnostic » sous « Paramètres » (journal de diagnostic).
+        view.footer.insert(1, menu::help_entry());
         // Groupe « Onglets » en tête (privé, rouvrir, vue des onglets).
         Some(menu::with_tab_entries(view, !self.onglets.closed.is_empty()))
     }
@@ -75,6 +77,8 @@ impl App {
             MenuCmd::TabGrid => return self.toggle_grid(),
             // Contenu (`app::contenu`).
             MenuCmd::Reader | MenuCmd::AddHome | MenuCmd::DarkSite => return self.on_contenu_menu(item),
+            // Journal de diagnostic (`app::diagnostic`).
+            MenuCmd::Diagnostic => return self.open_diagnostic(),
             _ => {}
         }
         let Some(tab) = self.tabs.active() else { return };
@@ -112,7 +116,8 @@ impl App {
             | MenuCmd::TabGrid
             | MenuCmd::Reader
             | MenuCmd::AddHome
-            | MenuCmd::DarkSite => {}
+            | MenuCmd::DarkSite
+            | MenuCmd::Diagnostic => {}
         }
     }
 

@@ -1162,6 +1162,11 @@ unsafe extern "system" fn native_crash_filter(info: *const EXCEPTION_POINTERS) -
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
         crate::crash::append(path, &crate::crash::native_report(version, now, code, address));
     }
+    // Journal de diagnostic : écriture directe (sans verrou ni fil).
+    if let Some(journal) = crate::journal::get() {
+        let text = format!("Exception native 0x{code:08X} ({}) à 0x{address:X}", crate::crash::code_name(code));
+        journal.append_direct(nyx_core::journal::Level::Erreur, crate::journal::area::PLANTAGE, &text);
+    }
     0 // EXCEPTION_CONTINUE_SEARCH : Windows termine le processus comme avant.
 }
 
@@ -1169,5 +1174,96 @@ unsafe extern "system" fn native_crash_filter(info: *const EXCEPTION_POINTERS) -
 pub fn error_box(text: &str) {
     unsafe {
         MessageBoxW(None, &HSTRING::from(text), w!("Nyx"), MB_OK | MB_ICONERROR);
+    }
+}
+
+// ── Journal de diagnostic (`crate::journal`) ────────────────────────────
+
+/// Version du runtime WebView2 de l'environnement de `view` (ex.
+/// « 131.0.2903.70 »), `None` si illisible.
+pub fn runtime_version(view: &WebView) -> Option<String> {
+    let env = view.environment();
+    let mut version = PWSTR::null();
+    // SAFETY : environnement vivant (wry) ; chaîne sortie libérée par
+    // `take_pwstr` ; thread UI.
+    unsafe { env.BrowserVersionString(&mut version) }.ok()?;
+    let version = take_pwstr(version);
+    (!version.is_empty()).then_some(version)
+}
+
+/// Journal d'un onglet : processus de rendu disparu (`ProcessFailed` :
+/// nature, raison, code de sortie) et échecs de navigation (statut ;
+/// certificat refusé : hôte seul ; onglet privé : adresse masquée). Une
+/// ligne par événement, jamais par requête. Gestionnaires retirés par
+/// `hooks` à la fermeture de l'onglet.
+pub fn install_diagnostic_hooks(view: &WebView, tab: TabId, private: bool, hooks: &mut Hooks) {
+    let core = view.webview();
+    let mut token = 0i64;
+    let failed = webview2_com::ProcessFailedEventHandler::create(Box::new(move |_, args| {
+        let Some(args) = args else { return Ok(()) };
+        let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
+        // SAFETY : `args` vient de l'événement en cours (vivant pendant
+        // l'appel) ; `cast` vérifié ; chaîne sortie libérée par `take_pwstr`.
+        let (reason, exit, description) = unsafe {
+            args.ProcessFailedKind(&mut kind)?;
+            match args.cast::<ICoreWebView2ProcessFailedEventArgs2>() {
+                Ok(a2) => {
+                    let mut reason = COREWEBVIEW2_PROCESS_FAILED_REASON::default();
+                    let (mut exit, mut desc) = (0i32, PWSTR::null());
+                    let _ = a2.Reason(&mut reason);
+                    let _ = a2.ExitCode(&mut exit);
+                    let desc = if a2.ProcessDescription(&mut desc).is_ok() { take_pwstr(desc) } else { String::new() };
+                    (Some(reason.0), Some(exit), desc)
+                }
+                Err(_) => (None, None, String::new()),
+            }
+        };
+        let text = crate::diagnostic::process_failed_text(tab, kind.0, reason, exit, &description);
+        crate::journal::erreur(crate::journal::area::WEBVIEW, text);
+        Ok(())
+    }));
+    // SAFETY : WebView vivante (wry) ; gestionnaire sur le thread UI, retiré
+    // par `hooks` avant la destruction de la WebView ; il ne capture rien
+    // qui retienne la WebView.
+    if unsafe { core.add_ProcessFailed(&failed, &mut token) }.is_ok() {
+        let (obj, t) = (core.clone(), token);
+        hooks.removers.push(Box::new(move || {
+            // SAFETY : interface gardée vivante par la fermeture ; jeton de l'ajout.
+            let _ = unsafe { obj.remove_ProcessFailed(t) };
+        }));
+    } else {
+        crate::journal::avert(crate::journal::area::WEBVIEW, format!("onglet {tab} : suivi ProcessFailed indisponible"));
+    }
+    let done = NavigationCompletedEventHandler::create(Box::new(move |sender, args| {
+        let Some(args) = args else { return Ok(()) };
+        let mut ok = BOOL::default();
+        let mut status = COREWEBVIEW2_WEB_ERROR_STATUS::default();
+        // SAFETY : `args` et `sender` viennent de l'événement en cours ;
+        // chaîne sortie libérée par `take_pwstr`.
+        let url = unsafe {
+            args.IsSuccess(&mut ok)?;
+            if ok.as_bool() {
+                return Ok(());
+            }
+            args.WebErrorStatus(&mut status)?;
+            let mut uri = PWSTR::null();
+            match sender {
+                Some(core) if core.Source(&mut uri).is_ok() => take_pwstr(uri),
+                _ => String::new(),
+            }
+        };
+        if let Some((level, text)) = crate::diagnostic::navigation_failed_text(tab, status.0, &url, private) {
+            crate::journal::log(level, crate::journal::area::RESEAU, text);
+        }
+        Ok(())
+    }));
+    let mut token = 0i64;
+    // SAFETY : comme ci-dessus.
+    if unsafe { core.add_NavigationCompleted(&done, &mut token) }.is_ok() {
+        let (obj, t) = (core.clone(), token);
+        hooks.removers.push(Box::new(move || {
+            // SAFETY : interface gardée vivante par la fermeture ; jeton de l'ajout.
+            let _ = unsafe { obj.remove_NavigationCompleted(t) };
+        }));
     }
 }

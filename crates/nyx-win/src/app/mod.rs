@@ -10,6 +10,8 @@
 mod coffre;
 /// Contenu : mode lecture, raccourcis de l'accueil, sites assombris.
 pub(crate) mod contenu;
+/// Journal de diagnostic : actions, menu « Aide et diagnostic », arrêt.
+mod diagnostic;
 mod guard;
 /// Onglets : session, privés, fermés récemment, suggestions, vue des onglets.
 mod onglets;
@@ -185,6 +187,8 @@ struct App {
     onglets: onglets::State,
     /// Mode lecture, raccourcis de l'accueil, sites assombris.
     contenu: contenu::State,
+    /// Journal de diagnostic : note la fermeture (détruit en dernier).
+    _journal: diagnostic::Session,
 }
 
 /// Lance Nyx. Ne rend la main qu'en cas d'erreur d'initialisation.
@@ -215,6 +219,7 @@ pub fn run() -> Result<(), String> {
 
     let mut context = WebContext::new(data_dir());
     let chrome = build_chrome(&window, &mut context, &proxy).map_err(|e| format!("WebView2 : {e}"))?;
+    diagnostic::on_chrome_ready(&chrome);
     let mut app = App {
         sync: None,
         vault_key: None,
@@ -245,6 +250,7 @@ pub fn run() -> Result<(), String> {
         guard_allow,
         onglets: onglets::State::default(),
         contenu: contenu::State::default(),
+        _journal: diagnostic::Session,
     };
     app.layout();
     app.start_vault();
@@ -408,8 +414,10 @@ impl App {
         let id = self.tabs.next_id();
         let bounds = self.content_bounds();
         let visible = activate && self.overlay.is_none();
-        let view = content::build(&self.window, &mut self.context, &self.proxy, id, url, bounds, visible, private)?;
+        let view = content::build(&self.window, &mut self.context, &self.proxy, id, url, bounds, visible, private)
+            .inspect_err(|e| crate::journal::erreur(crate::journal::area::ONGLETS, format!("Onglet {id} : création impossible : {e}")))?;
         self.tabs.open_with(view, url, private);
+        crate::journal::info(crate::journal::area::ONGLETS, format!("Onglet {id} ouvert{}", if private { " (privé)" } else { "" }));
         if activate {
             self.select(id);
         }
@@ -445,6 +453,7 @@ impl App {
         // La WebView rendue est détruite ici (gestionnaires retirés avant) :
         // processus de rendu libéré, dialogue en attente fermé.
         drop(self.tabs.close(id));
+        crate::journal::info(crate::journal::area::ONGLETS, format!("Onglet {id} fermé"));
         self.recorder.forget(id);
         self.consoles.remove(&id);
         if reopenable {
