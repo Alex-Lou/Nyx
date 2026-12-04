@@ -1,0 +1,14 @@
+#EXTM3U
+#EXT-X-VERSION:3
+#EXT-X-TARGETDURATION:6
+#EXTINF:6.0,
+https://cdn.stream.nyxtest.example/seg1.ts
+#EXT-X-DISCONTINUITY
+#EXTINF:6.0,
+https://cdn.stream.nyxtest.example/ad1.ts
+#EXTINF:6.0,
+https://cdn.stream.nyxtest.example/ad2.ts
+#EXT-X-DISCONTINUITY
+#EXTINF:6.0,
+https://cdn.stream.nyxtest.example/seg2.ts
+#EXT-X-ENDLIST

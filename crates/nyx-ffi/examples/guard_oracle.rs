@@ -7,7 +7,9 @@
 //! Requêtes : `{"op":"block","url","src","type","top"}`,
 //! `{"op":"popup","url","opener"}`, `{"op":"nav","url","from","gesture"}`,
 //! `{"op":"cosmetic","frame","top"}`, `{"op":"scriptlets","url"}`,
-//! `{"op":"generic","frame","top","msg"}`. Réponse : `{"r": …}`.
+//! `{"op":"generic","frame","top","msg"}`, `{"op":"allowed","url","opener","anchor"}`,
+//! `{"op":"tabunder","url","from","anchor","popup"}`, `{"op":"dialog","kind","frame","top","shown"}`,
+//! `{"op":"ws","url","frame","top"}`. Réponse : `{"r": …}`.
 
 use std::io::{BufRead, Write};
 
@@ -37,6 +39,15 @@ fn main() {
             "cosmetic" => json!(guard_api::cosmetic_json(&s("frame"), &s("top"))),
             "scriptlets" => json!(guard_api::scriptlet_script(&s("url"))),
             "generic" => json!(guard_api::generic_css(&s("frame"), &s("top"), &s("msg"))),
+            "allowed" => json!(guard_api::popup_allowed(&s("url"), &s("opener"), &s("anchor"))),
+            "tabunder" => json!(guard_api::tab_under(&s("url"), &s("from"), &s("anchor"), &s("popup"))),
+            "dialog" => json!(guard_api::dialog_allowed(
+                &s("kind"),
+                &s("frame"),
+                &s("top"),
+                q.get("shown").and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok()).unwrap_or(0)
+            )),
+            "ws" => json!(guard_api::websocket_blocked(&s("url"), &s("frame"), &s("top"))),
             "type" => json!(nyx_ffi::resource_type_full(&s("url"), &s("accept"), &s("dest"))),
             _ => Value::Null,
         };

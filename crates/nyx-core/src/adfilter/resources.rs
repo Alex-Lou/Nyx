@@ -72,6 +72,36 @@ g.destroySlots=n;g.companionAds=function(){return svc};g.content=function(){retu
 var b={addSize:function(){return b},build:function(){return[]}};return b};\
 g.cmd={push:function(f){try{f()}catch(e){}return 1}};window.googletag=g;for(var i=0;i<cmd.length;i++){try{cmd[i]()}catch(e){}}})();";
 
+/// Réponses VAST / VMAP vides : le lecteur conclut « aucune pub » et lance
+/// la vidéo, au lieu d'attendre une régie bloquée (écran noir, erreur).
+const VAST2: &str = r#"<?xml version="1.0" encoding="UTF-8"?><VAST version="2.0"></VAST>"#;
+const VAST3: &str = r#"<?xml version="1.0" encoding="UTF-8"?><VAST version="3.0"></VAST>"#;
+const VAST4: &str = r#"<?xml version="1.0" encoding="UTF-8"?><VAST version="4.0" xmlns="http://www.iab.com/VAST"></VAST>"#;
+const VMAP1: &str = r#"<?xml version="1.0" encoding="UTF-8"?><vmap:VMAP xmlns:vmap="http://www.iab.net/videosuite/vmap" version="1.0"></vmap:VMAP>"#;
+
+/// Substitut du SDK Google IMA (`ima3.js`) : chaque demande échoue aussitôt.
+const GOOGLE_IMA: &str = include_str!("redirects/google-ima.js");
+/// Amazon Publisher Services (enchères d'en-tête) : aucune enchère.
+const APSTAG: &str = "(function(){var n=function(){};var a={_Q:[],init:n,setDisplayBids:n,targetingKeys:function(){return[]},\
+renderImp:n,dpa:n,rpa:n,upa:n,fetchBids:function(o,cb){if(typeof cb==='function'){setTimeout(function(){try{cb([])}catch(e){}},1)}}};\
+window.apstag=a;})();";
+const AMAZON_ADS: &str = "(function(){var n=function(){};window.amznads={appendScriptTag:n,appendTargetingToAdServerUrl:n,\
+appendTargetingToQueryString:n,clearTargetingFromGPTAsync:n,doAllTasks:n,doGetAdsAsync:n,doTask:n,detectIframeAndGetURL:n,\
+getAds:n,getAdsAsync:n,getAdForSlot:n,getAdsCallback:n,getDisplayAds:n,getDisplayAdsAsync:n,getDisplayAdsCallback:n,\
+getKeys:n,getReferrerURL:n,getScriptSource:n,getTargeting:n,getTokens:n,getValidMilliseconds:n,getVideoAds:n,\
+getVideoAdsAsync:n,getVideoAdsCallback:n,handleCallBack:n,hasAds:n,renderAd:n,saveAds:n,setTargeting:n,\
+setTargetingForGPTAsync:n,setTargetingForGPTSync:n,tryGetAdsAsync:n,updateAds:n};window.amzn_ads=n;\
+window.aax_getad_mpb=n;window.aax_write=n;window.aax_render_ad=n;})();";
+const AD_STATUS: &str = "window.google_ad_status=1;";
+const COMSCORE: &str = "(function(){var n=function(){};window.COMSCORE={beacon:n,purge:function(){return[]}};})();";
+const PREBID_ADS: &str = "(function(){try{window.canRunAds=true;window.isAdBlockActive=false;}catch(e){}})();";
+const GA_LEGACY: &str = "(function(){var n=function(){};var t={_trackPageview:n,_trackEvent:n,_setAccount:n,_setDomainName:n,\
+_setAllowLinker:n,_getLinkerUrl:function(u){return u},_link:function(u){location.href=u},_setCustomVar:n,_addTrans:n,\
+_addItem:n,_trackTrans:n,_initData:n,_setCampaignTrack:n,_setSiteSpeedSampleRate:n};\
+window._gat={_getTracker:function(){return t},_createTracker:function(){return t},_getTrackerByName:function(){return t},\
+_anonymizeIp:n,_forceSSL:n};var q=window._gaq;window._gaq={push:function(c){if(typeof c==='function'){try{c()}catch(e){}}return 1}};\
+if(Array.isArray(q)){for(var i=0;i<q.length;i++){window._gaq.push(q[i])}}})();";
+
 fn redirects() -> Vec<Resource> {
     let r = |name: &str, aliases: &[&str], mime: &str, data: &[u8]| Resource {
         name: name.to_owned(),
@@ -92,6 +122,22 @@ fn redirects() -> Vec<Resource> {
         r("googlesyndication_adsbygoogle.js", &["googlesyndication.com/adsbygoogle.js"], "application/javascript", ADSBYGOOGLE.as_bytes()),
         r("google-analytics_analytics.js", &["google-analytics.com/analytics.js", "googletagmanager_gtm.js", "googletagmanager.com/gtm.js"], "application/javascript", ANALYTICS.as_bytes()),
         r("googletagservices_gpt.js", &["googletagservices.com/gpt.js"], "application/javascript", GPT.as_bytes()),
+        r("google-analytics_ga.js", &["google-analytics.com/ga.js"], "application/javascript", GA_LEGACY.as_bytes()),
+        r("google-ima.js", &["google-ima3", "ima3.js"], "application/javascript", GOOGLE_IMA.as_bytes()),
+        r("amazon_apstag.js", &["amazon-apstag"], "application/javascript", APSTAG.as_bytes()),
+        r("amazon_ads.js", &["amazon-adsystem.com/aax2/amzn_ads.js"], "application/javascript", AMAZON_ADS.as_bytes()),
+        r("doubleclick_instream_ad_status.js", &["doubleclick.net/instream/ad_status.js"], "application/javascript", AD_STATUS.as_bytes()),
+        r("scorecardresearch_beacon.js", &["scorecardresearch.com/beacon.js"], "application/javascript", COMSCORE.as_bytes()),
+        r("prebid-ads.js", &[], "application/javascript", PREBID_ADS.as_bytes()),
+        r("noop-vast2.xml", &["noopvast-2.0"], "text/xml", VAST2.as_bytes()),
+        r("noop-vast3.xml", &["noopvast-3.0"], "text/xml", VAST3.as_bytes()),
+        r("noop-vast4.xml", &["noopvast-4.0"], "text/xml", VAST4.as_bytes()),
+        r("noop-vmap1.xml", &["noop-vmap1.0.xml", "noopvmap-1.0"], "text/xml", VMAP1.as_bytes()),
+        r("noop-0.1s.mp3", &["noopmp3-0.1s", "abp-resource:blank-mp3"], "audio/mp3", include_bytes!("redirects/noop-0.1s.mp3")),
+        r("noop-1s.mp4", &["noopmp4-1s"], "video/mp4", include_bytes!("redirects/noop-1s.mp4")),
+        r("2x2.png", &["2x2-transparent.png"], "image/png", include_bytes!("redirects/2x2.png")),
+        r("3x2.png", &["3x2-transparent.png"], "image/png", include_bytes!("redirects/3x2.png")),
+        r("32x32.png", &["32x32-transparent.png"], "image/png", include_bytes!("redirects/32x32.png")),
     ]
 }
 
@@ -126,7 +172,7 @@ mod tests {
     #[test]
     fn scriptlets_parse() {
         let list = scriptlets();
-        assert!(list.len() >= 30, "{} scriptlets", list.len());
+        assert!(list.len() >= 55, "{} scriptlets", list.len());
         let aopr = list.iter().find(|r| r.name == "abort-on-property-read.js").expect("aopr");
         assert_eq!(aopr.aliases, ["aopr.js"]);
         assert_eq!(aopr.dependencies, ["nyx-chain.fn"]);
@@ -136,9 +182,10 @@ mod tests {
                 assert!(list.iter().any(|x| &x.name == d), "{} → {d} manquant", r.name);
             }
         }
-        // Aucun nom/alias en double (le moteur rejetterait la ressource).
+        // Aucun nom/alias en double (le moteur rejetterait la ressource),
+        // redirections comprises.
         let mut seen = std::collections::HashSet::new();
-        for r in &list {
+        for r in list.iter().chain(&redirects()) {
             for n in std::iter::once(&r.name).chain(&r.aliases) {
                 assert!(seen.insert(n.clone()), "doublon {n}");
             }

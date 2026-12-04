@@ -167,6 +167,44 @@ fn redirects_and_decisions() {
     assert_eq!(f.check("https://news.example/a.js", "https://news.example/", "script"), Decision::Allow);
 }
 
+/// Ressources réclamées par les listes uBO / AdGuard des sites de
+/// streaming : présentes, donc exécutées (un `+js` inconnu serait ignoré).
+#[test]
+fn list_resources_available() {
+    let f = AdFilter::from_lists(["\
+tube.example##+js(m3u-prune, /ad-segment/, .m3u8)
+tube.example##+js(xml-prune, xpath(//Period[@id=\"ad\"]), Period, .mpd)
+tube.example##+js(json-prune-fetch-response, adPlacements, , propsToMatch, url:/player)
+tube.example##+js(json-prune-xhr-response, playerAds)
+tube.example##+js(spoof-css, .adsbox, display, block)
+tube.example##+js(adjust-setTimeout, countdown, 1000, 0.02)
+tube.example##+js(prevent-innerHTML, #player, /vast/)
+tube.example##+js(prevent-navigation, /casino/)
+tube.example##+js(window.name-defuser)
+tube.example##+js(prevent-dialog)
+||imasdk.googleapis.com/js/sdkloader/ima3.js$script,redirect=google-ima.js
+||vast.example^$xmlhttprequest,redirect=noop-vast4.xml
+||media.example/pre.mp4$media,redirect=noop-1s.mp4
+"]);
+    let s = f.cosmetic("https://tube.example/watch").scriptlets;
+    for name in [
+        "function m3uPrune(", "function xmlPrune(", "function jsonPruneFetchResponse(", "function jsonPruneXhrResponse(",
+        "function nyxJsonRewrite(", "function nyxRewrite(", "function nyxPruner(", "function spoofCss(",
+        "function nanoSetTimeoutBooster(", "function preventInnerHTML(", "function preventNavigation(",
+        "function windowNameDefuser(", "function preventDialog(", "function nyxOnDom(",
+    ] {
+        assert!(s.contains(name), "{name} absent");
+    }
+    let page = "https://tube.example/";
+    let data = |url: &str, ty: &str| match f.check(url, page, ty) {
+        Decision::Redirect(d) => d,
+        other => panic!("{url} : {other:?}"),
+    };
+    assert!(data("https://imasdk.googleapis.com/js/sdkloader/ima3.js", "script").starts_with("data:application/javascript;base64,"));
+    assert!(data("https://vast.example/v", "xmlhttprequest").starts_with("data:text/xml;base64,"));
+    assert!(data("https://media.example/pre.mp4", "media").starts_with("data:video/mp4;base64,"));
+}
+
 #[test]
 fn serialize_roundtrip() {
     let f = rich();

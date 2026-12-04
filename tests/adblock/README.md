@@ -1,36 +1,81 @@
 # Banc NyxGuard (pubs, popups, redirections, anti-bloqueur)
 
-`stream.html` imite un site de streaming agressif : popunder au clic,
-redirection automatique sans geste, iframe de régie, iframe tierce qui
-tente `window.open`, bannières (classe/id génériques, règle du site,
-`:has-text`, insertion tardive), mur anti-bloqueur et configuration de
-popunder lue en ligne. `filters.txt` contient les règles correspondantes
-(syntaxe uBlock Origin).
+`stream.html` imite un site de streaming agressif. Scénarios offensifs
+(détail en tête du fichier) : popunder au clic, redirection sans geste,
+iframe de régie, iframe tierce qui tente `window.open`, bannières
+(classe/id génériques, règle du site, `:has-text`, insertion tardive),
+mur anti-bloqueur, popunder piloté par une config en ligne, stickers
+(iframe tierce, lien-image, iframe `srcdoc`), clics synthétiques
+(`a.click()` / `dispatchEvent` d'un lien détaché, `form.submit()` en
+`_blank`, lien caché), tab-under, pièges à clic (lien invisible plein
+écran, calque vide sur la vidéo, iframe tierce invisible), historique
+bourré, ClickFix, boucle d'alertes, notifications et vibrations,
+WebSocket de régie, segments pub HLS, SDK IMA, appât lu par
+`getComputedStyle`, pub dans une racine d'ombre fermée.
+
+Cas légitimes qui doivent continuer de marcher : lien externe touché,
+fenêtre de connexion du même site, destination d'un raccourcisseur de
+liens (pub en fenêtre, vraie page dans l'onglet), lien relayé par
+FastClick, lien-carte d'un agrégateur, calque de contrôle d'un lecteur,
+fond transparent d'un menu au-dessus de la vidéo, commande de
+documentation copiée, historique sur geste, premières alertes, WebSocket
+du site, deuxième toucher sur la vidéo.
+
+`filters.txt` contient les règles correspondantes (syntaxe uBlock Origin).
 
 `run.mjs` charge la page dans Chrome via Playwright, trois fois :
 sans protection, réseau seul (NyxGuard ≤ 0.5) et NyxGuard renforcé. Les
 décisions viennent du **vrai code Rust** (`nyx_ffi::guard_api`, exemple
-`guard_oracle`) ; `assets/nyxguard/content.js` est injecté en début de
-document avec un pont `nyxguard` simulé (comme `addWebMessageListener`),
-et les scriptlets du cadre principal sont amorcés avant la page (comme
-`addDocumentStartJavaScript` par hôte).
+`guard_oracle`) : `block_response` (avec réponses `$redirect`),
+`check_navigation` puis `tab_under`, `popup_allowed` (avec le lien
+réellement touché, comme `HitTestResult`), `dialog_allowed`,
+`websocket_blocked`, cosmétique et scriptlets. `assets/nyxguard/content.js`
+est injecté en début de document avec un pont `nyxguard` simulé (comme
+`addWebMessageListener`), et les scriptlets du cadre principal sont
+amorcés avant la page (comme `addDocumentStartJavaScript` par hôte). Les
+touchers sont de vrais clics (`page.mouse`).
+
+Les canaux du banc (pont, harnais) passent par des requêtes interceptées
+(`https://*.nyx.invalid`) et non par `exposeBinding` / `routeWebSocket` :
+Playwright rejoue leurs réponses dans la page avec un « geste » fictif
+(activation utilisateur) qui fausserait popups et historique.
 
 ```sh
-NODE_PATH=$(npm root -g) node tests/adblock/run.mjs   # CHROME_PATH=… si besoin
+NODE_PATH=$(npm root -g) node tests/adblock/run.mjs   # CHROME_PATH=… si besoin ; NYX_DEBUG=1 : console des pages
 ```
 
-Code de sortie 0 si toutes les défenses tiennent. Résultat de référence :
+Code de sortie 0 si toutes les défenses tiennent ET qu'aucun cas légitime
+ne casse. Résultat de référence :
 
 | Mesure | Sans protection | NyxGuard 0.5 (réseau seul) | NyxGuard renforcé |
 |---|---|---|---|
 | Requêtes publicitaires chargées | 5 | 3 | 0 |
-| Popups chargés / refusés | 2 / 0 | 2 / 0 | 0 / 1 |
-| Redirections suivies / bloquées | 1 / 0 | 1 / 0 | 0 / 1 |
+| Requêtes bloquées / substituées (réseau) | 0 | 3 | 3 |
+| Fenêtres de pub tentées / chargées | 8 / 8 | 5 / 5 | 2 / 0 |
+| Clics synthétiques arrivés au navigateur | 3 | 0 | 0 |
+| Navigations vers une pub suivies / bloquées | 3 / 0 | 1 / 0 | 0 / 2 |
 | `window.open` d'iframe | ouvert | ouvert | refusé |
-| Bannières visibles (dont 2 stickers inconnus des listes) | 8 / 8 | 8 / 8 | 0 / 8 |
-| Contenu légitime intact | oui | oui | oui |
-| Mur anti-bloqueur | non | **oui** | non |
+| Bannières visibles (stickers, srcdoc, ombre fermée) | 10 / 10 | 10 / 10 | 0 / 10 |
+| Pièges à clic neutralisés (lien plein écran, calque sur la vidéo, iframe invisible) | 0 / 3 | 0 / 3 | 3 / 3 |
+| Clics captés par le calque piège | 2 | 2 | 0 |
+| Mur anti-bloqueur (`ads.js` / appât `getComputedStyle`) | non / non | **oui** / non | non / non |
 | Config popunder (popMagic) | armée | armée | neutralisée |
+| Historique après 10 `pushState` sans geste | 12 | 12 | 2 |
+| Commande ClickFix copiée | oui | non¹ | non |
+| Dialogues montrés / tus (boucle de 6) | 6 / 0 | 6 / 0 | 3 / 3 |
+| Notifications / vibration | en attente / vibre | en attente / —¹ | refusées / refusée |
+| Messages WebSocket de la régie | 1 | 1 | 0 |
+| Segments pub HLS (fetch / XHR) | 2 / 2 | 2 / 2 | 0 / 0 |
+| Lecteur IMA | pub | vidéo | vidéo |
+| Légitime : fenêtres ouvertes (connexion, liens touchés, FastClick, carte, contenu HD) | 5 / 5 | 0 / 5¹ | 5 / 5 |
+| Légitime : destination d'un raccourcisseur suivie | oui | non¹ | oui |
+| Légitime : copie de doc / historique sur geste / WebSocket du site / 2ᵉ toucher vidéo | oui / non² / oui / non² | non¹ / non¹ / oui / non¹ | oui / oui / oui / oui |
+| Contenu légitime intact | oui | non¹ | oui |
+| URL finale | casino | casino | page d'origine |
+
+¹ NyxGuard 0.5 : le mur anti-bloqueur recouvre la page, les touchers
+suivants ne l'atteignent plus. ² Sans protection : touchers perturbés
+par les pubs de la page (calque piège, popunders), mesure non pertinente.
 
 Ouverture manuelle (sans les hôtes `*.example`) : `python3 -m http.server`
 dans ce dossier puis `http://<ip>:8000/stream.html` depuis Nyx Android.

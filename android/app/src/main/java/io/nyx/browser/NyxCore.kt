@@ -41,6 +41,14 @@ object NyxCore {
     /** `""`, `"ads"` ou `"malware"`. */
     @JvmStatic external fun guardCheckNavigation(url: String, from: String, gesture: Boolean): String?
     @JvmStatic external fun guardCheckTyped(url: String): String?
+    /** Navigation qui suit de près une tentative de popup : `true` = tab-under, annuler. */
+    @JvmStatic external fun guardTabUnder(url: String, from: String, anchor: String, popup: String): Boolean
+    /** Dialogue JS (`alert`, `confirm`, `prompt`, `beforeunload`) : `true` = le montrer. */
+    @JvmStatic external fun guardDialogAllowed(kind: String, frameUrl: String, topUrl: String, shown: Int): Boolean
+    /** WebSocket ouvert par un cadre : `true` = le fermer. */
+    @JvmStatic external fun guardWebSocketBlocked(url: String, frameUrl: String, topUrl: String): Boolean
+    /** Requête d'un service worker : `null` = laisser passer, `""` = bloquer, `data:…` = réponse neutre. */
+    @JvmStatic external fun guardWorkerResponse(url: String, referer: String, accept: String, secFetchDest: String): String?
     @JvmStatic external fun guardCosmetic(frameUrl: String, topUrl: String): String?
     @JvmStatic external fun guardScriptlets(url: String): String?
     @JvmStatic external fun guardGenericCss(frameUrl: String, topUrl: String, message: String): String?
