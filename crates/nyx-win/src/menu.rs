@@ -52,7 +52,7 @@ pub enum MenuCmd {
     AddHome,
     /// « Ne pas assombrir ce site » / « Assombrir ce site ».
     DarkSite,
-    // ── Vidéo (`app::guard`, `media`) ──
+    // ── Vidéo (`app::bouclier`, `media`) ──
     /// « Vidéo en incrustation » (picture-in-picture).
     Pip,
 }
