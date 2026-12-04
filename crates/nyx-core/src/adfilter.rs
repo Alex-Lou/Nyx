@@ -119,6 +119,17 @@ pub struct Cosmetic {
     pub exceptions: HashSet<String>,
 }
 
+/// Règles propres à Nyx, toujours chargées en plus des listes : petits
+/// désagréments que les listes publiques laissent passer.
+/// DuckDuckGo : promotions « Essayez le navigateur / l'appli DuckDuckGo »
+/// (bandeaux, badges, fenêtres) — un toucher par erreur emmène ailleurs.
+pub const NYX_RULES: &str = "\
+! Nyx — désagréments
+duckduckgo.com##.js-atb-banner
+duckduckgo.com##.atb-banner
+duckduckgo.com##:is(aside,[role=\"dialog\"],[class*=\"romo\"],[class*=\"anner\"],[class*=\"adge\"],[class*=\"ooltip\"]):has-text(/navigateur DuckDuckGo|appli DuckDuckGo|DuckDuckGo [Bb]rowser|DuckDuckGo [Aa]pp|Essayez DuckDuckGo|Try DuckDuckGo/)
+";
+
 /// Moteurs prêts à interroger.
 pub struct AdFilter {
     engine: Engine,
@@ -129,7 +140,7 @@ pub struct AdFilter {
 
 /// En-tête du format sérialisé (version incluse : changer de format ou de
 /// version d'`adblock` invalide simplement le cache).
-const MAGIC: &[u8] = b"NYXGUARD\x03";
+const MAGIC: &[u8] = b"NYXGUARD\x04";
 
 impl AdFilter {
     /// Construit le moteur depuis des listes au format texte ABP (publicité).
@@ -146,6 +157,7 @@ impl AdFilter {
         let mut malware = FilterSet::new(false);
         let mut phishing = FilterSet::new(false);
         let network = ParseOptions { rule_types: RuleTypes::NetworkOnly, ..ParseOptions::default() };
+        main.add_filters(NYX_RULES.lines(), ParseOptions::default());
         for src in sources {
             let text = preprocess(src.text, true);
             let (rules, popups) = split_popup(&text);

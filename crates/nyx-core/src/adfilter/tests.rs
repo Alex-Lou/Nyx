@@ -276,3 +276,14 @@ fn redirect_parts_decode() {
     assert_eq!(redirect_parts("data:text/plain,abc"), None);
     assert_eq!(redirect_parts("https://x/"), None);
 }
+
+#[test]
+fn nyx_rules_hide_duckduckgo_browser_promo() {
+    // Règles Nyx toujours chargées, même sans aucune liste.
+    let f = AdFilter::from_lists(std::iter::empty::<&str>());
+    let c = f.cosmetic("https://duckduckgo.com/?q=rust");
+    assert!(c.css.contains(".js-atb-banner"), "{}", c.css);
+    assert!(!c.procedural.is_empty(), "filtre :has-text de la promo attendu");
+    // Ailleurs : rien.
+    assert!(!f.cosmetic("https://example.org/").css.contains("atb-banner"));
+}

@@ -113,7 +113,7 @@ object NyxCore {
         val t = text.trim()
         if (t.isEmpty()) return ""
         if (t.startsWith("https://") || t.startsWith("http://")) return t
-        return "https://duckduckgo.com/?q=" + android.net.Uri.encode(t)
+        return "https://duckduckgo.com/?q=" + android.net.Uri.encode(t) + "&kak=-1&kax=-1&kaq=-1&kap=-1&kao=-1&kau=-1"
     }
 
     /** Décision de blocage d'une sous-ressource (jamais le document principal). */

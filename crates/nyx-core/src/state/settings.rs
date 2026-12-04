@@ -55,6 +55,10 @@ pub fn new() -> Settings {
 
 // ── Moteurs de recherche (privés par défaut — jamais Google/Bing) ──────────
 
+/// Paramètres d'URL DuckDuckGo qui coupent ses rappels promotionnels
+/// (installation du navigateur, de l'extension, lettre d'information…).
+pub const DDG_QUIET: &str = "kak=-1&kax=-1&kaq=-1&kap=-1&kao=-1&kau=-1";
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum SearchEngine { DuckDuckGo, Brave, Ecosia }
 
@@ -62,7 +66,9 @@ impl SearchEngine {
     pub fn search_url(&self, query: &str) -> String {
         let q = form_encode(query);
         match self {
-            Self::DuckDuckGo => format!("https://duckduckgo.com/?q={q}"),
+            // Rappels « installez notre navigateur / extension / appli »,
+            // lettre d'information et astuces : coupés (paramètres officiels).
+            Self::DuckDuckGo => format!("https://duckduckgo.com/?q={q}&{DDG_QUIET}"),
             Self::Brave      => format!("https://search.brave.com/search?q={q}"),
             Self::Ecosia     => format!("https://www.ecosia.org/search?q={q}"),
         }
@@ -330,5 +336,16 @@ mod tests {
                 apply_from_url(w, &s, &b); // ne doit pas paniquer
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod ddg_tests {
+    use super::*;
+    #[test]
+    fn ddg_search_url_silences_promos() {
+        let u = SearchEngine::DuckDuckGo.search_url("rust async");
+        assert!(u.starts_with("https://duckduckgo.com/?q=rust"));
+        assert!(u.contains("kak=-1") && u.contains("kax=-1"));
     }
 }
