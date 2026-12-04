@@ -12,6 +12,7 @@ pub mod hsts_policy;
 pub mod import;
 pub mod magic_bytes;
 pub mod mode;
+pub mod newtab_assets;
 pub mod nyxguard;
 pub mod pages;
 pub mod permissions;
