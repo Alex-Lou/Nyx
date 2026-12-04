@@ -12,6 +12,9 @@ on:
       - "crates/nyx-update/**"
       - "assets/update-pubkey.txt"
       - "assets/newtab.html"
+      - "assets/newtab/**"
+      - "assets/nyxguard/**"
+      - "assets/reader/**"
       - "assets/password_capture.js"
       - "assets/filterlists/**"
       - ".github/workflows/android.yml"
@@ -111,3 +114,53 @@ jobs:
           path: ${{ runner.temp }}/Nyx.apk
           if-no-files-found: error
           retention-days: 30
+
+  # Démarrage réel sur un Android virtuel : une version qui plante à
+  # l'ouverture ne peut plus être publiée (release.yml dépend de ce
+  # workflow). Lancement à froid, deux fois (la seconde relit la session
+  # d'onglets), puis vérification qu'aucun plantage n'est journalisé.
+  smoke:
+    name: Démarrage sur Android virtuel
+    needs: apk
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: nyx-android
+          path: ${{ runner.temp }}/apk
+
+      - name: Accélération KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Lancer Nyx et guetter un plantage
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect
+          script: |
+            adb install -r "${{ runner.temp }}/apk/Nyx.apk"
+            adb logcat -c
+            adb shell monkey -p io.nyx.browser -c android.intent.category.LAUNCHER 1
+            sleep 20
+            adb shell am force-stop io.nyx.browser
+            adb shell monkey -p io.nyx.browser -c android.intent.category.LAUNCHER 1
+            sleep 20
+            adb logcat -d > "${{ runner.temp }}/logcat.txt"
+            if grep -E "FATAL EXCEPTION|Process: io\.nyx\.browser|ANR in io\.nyx\.browser" "${{ runner.temp }}/logcat.txt"; then echo "Nyx plante au démarrage"; grep -A40 "FATAL EXCEPTION" "${{ runner.temp }}/logcat.txt" | head -80; exit 1; fi
+            adb shell pidof io.nyx.browser || { echo "Nyx ne tourne plus"; exit 1; }
+            echo "Démarrage OK"
+
+      - name: Journal en cas d'échec
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logcat-smoke
+          path: ${{ runner.temp }}/logcat.txt
+          if-no-files-found: ignore
