@@ -465,11 +465,11 @@ impl App {
         let asset = match (&self.vault, page) {
             (None, _) => Asset::not_found(),
             (Some(v), Page::Settings) => {
-                let user_data = paths::chrome_user_data(std::env::var("LOCALAPPDATA").ok().as_deref());
-                let profiles = import_chrome::profiles(user_data.as_deref());
+                // Importer depuis un autre navigateur : pastilles des navigateurs détectés.
+                let browsers = nyx_core::import::browsers::detect(&crate::browser_import::env_roots());
                 Asset::page(pages::settings_html(
                     &self.settings.borrow(),
-                    &profiles,
+                    &browsers,
                     v.has_master_password(),
                     &self.devices,
                     &self.about_html(),
@@ -531,6 +531,7 @@ impl App {
                 self.probe_capsule_again();
             }
             Action::ImportPasswords => self.open_password_import(),
+            Action::ImportBrowsers => self.open_browser_import(),
             Action::MasterPassword(op) => {
                 if let Some(mode) = MasterMode::for_op(op, vault.has_master_password()) {
                     self.set_overlay(Some(Overlay::Master { mode, error: String::new() }));

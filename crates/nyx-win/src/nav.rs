@@ -56,6 +56,9 @@ pub enum Action {
     /// Ouvrir le panneau d'import des mots de passe (CSV de Chrome ou
     /// Brave). Décidé ici (propre à Windows), même règle : émetteur interne.
     ImportPasswords,
+    /// Ouvrir l'écran « Importer depuis un autre navigateur »
+    /// (`nyx://import/browsers`). Même règle : émetteur interne.
+    ImportBrowsers,
     /// Ouvrir le panneau du mot de passe principal (saisie dans le chrome).
     MasterPassword(MasterOp),
     /// Appareils liés (`nyx://devices/…`, analysé par `devices::DeviceOp`).
@@ -94,6 +97,8 @@ const CONSOLE_CLEAR_PATH: &str = "console/clear";
 const UPDATE_PREFIX: &str = "update/";
 /// Réglages › Importer › mots de passe (CSV de Chrome ou Brave).
 const IMPORT_PASSWORDS_PATH: &str = "import/passwords";
+/// Réglages › Importer depuis un autre navigateur.
+const IMPORT_BROWSERS_PATH: &str = "import/browsers";
 /// Page d'alerte NyxGuard et ses deux liens.
 const BLOCKED_PATH: &str = "nyxguard/blocked";
 const PROCEED_PATH: &str = "nyxguard/proceed";
@@ -171,6 +176,13 @@ fn local_decide(target: &str, current: &str) -> Option<Nav> {
                 return Some(Nav::Deny);
             }
             Some(Nav::Action(Action::ImportPasswords))
+        }
+        IMPORT_BROWSERS_PATH => {
+            if !is_trusted(current) {
+                nyx_core::sec_log::emit(nyx_core::sec_log::Level::Block, "nyx://import/browsers from remote page");
+                return Some(Nav::Deny);
+            }
+            Some(Nav::Action(Action::ImportBrowsers))
         }
         p if p.starts_with(crate::coffre::PREFIX) => {
             if !is_trusted(current) {
@@ -520,6 +532,18 @@ mod tests {
         // Le reste est inchangé.
         assert_eq!(decide_main("https://a.org/", HISTORY_URL, "https://evil.example/", &g()), Nav::Allow);
         assert_eq!(decide_main("nyx://settings", "", "", &g()), Nav::Redirect(SETTINGS_URL));
+    }
+
+    #[test]
+    fn import_browsers_is_internal_only() {
+        let url = format!("{INTERNAL_ORIGIN}import/browsers");
+        assert_eq!(decide(&url, SETTINGS_URL, &g()), Nav::Action(Action::ImportBrowsers));
+        assert_eq!(internal_action("nyx://import/browsers", SETTINGS_URL, &g()), Some(Action::ImportBrowsers));
+        let reader = "https://nyx.localhost/lecture?a=0123456789abcdef0123456789abcdef";
+        for from in ["https://evil.example/", reader, ""] {
+            assert_eq!(decide(&url, from, &g()), Nav::Deny, "{from}");
+            assert_eq!(internal_action("nyx://import/browsers", from, &g()), None, "{from}");
+        }
     }
 
     #[test]

@@ -6,7 +6,9 @@
 {{TOKENS}}
 <link rel="stylesheet" href="chrome.css">
 <link rel="stylesheet" href="onglets.css">
+<link rel="stylesheet" href="import.css">
 <script src="onglets.js" defer></script>
+<script src="import.js" defer></script>
 <script src="chrome.js" defer></script>
 </head>
 <body>
@@ -128,10 +130,11 @@
     <h1 id="pwimp-title"></h1>
     <p id="pwimp-sub" class="sub"></p>
     <ol id="pwimp-steps" class="pwimp-steps">
-      <li>Dans Chrome ou Brave, ouvrez <code>chrome://password-manager/settings</code>
-        (Brave : <code>brave://password-manager/settings</code>).</li>
-      <li>« Exporter les mots de passe » › Télécharger le fichier.</li>
-      <li>Revenez ici : « Choisir le fichier… ».</li>
+      <li>Exportez vos mots de passe en CSV : Chrome <code>chrome://password-manager/settings</code>,
+        Brave <code>brave://password-manager/settings</code>, Edge <code>edge://settings/passwords</code>,
+        Opera <code>opera://settings/passwords</code>, Firefox <code>about:logins</code> › ⋯ › Exporter.</li>
+      <li>Safari, Bitwarden, 1Password, KeePass : leur export CSV convient aussi.</li>
+      <li>Revenez ici : « Choisir le fichier… », ou déposez-le sur cette fenêtre.</li>
     </ol>
     <div id="pwimp-progress" class="pwimp-progress">
       <div id="pwimp-bar" class="pwimp-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100"
@@ -151,6 +154,25 @@
       <button id="pwimp-close" type="button" class="pill">Fermer</button>
       <button id="pwimp-alt" type="button" class="pill"></button>
       <button id="pwimp-ok" type="button" class="pill primary"></button>
+    </div>
+  </div>
+</section>
+
+<!-- Importer depuis un autre navigateur (import.js, src/browser_import.rs) :
+     choix, favoris + historique, guides des mots de passe, résumé. -->
+<section id="bimp" hidden>
+  <div class="card" role="dialog" aria-modal="true" aria-labelledby="bimp-title">
+    <div class="bi-head">
+      <span id="bimp-badge" class="bi-badge" aria-hidden="true" hidden></span>
+      <h1 id="bimp-title"></h1>
+      <span id="bimp-step" class="bi-step"></span>
+    </div>
+    <div id="bimp-body" class="bi-body" aria-live="polite"></div>
+    <p id="bimp-error" class="error" role="alert"></p>
+    <div class="actions">
+      <button id="bimp-close" type="button" class="pill"></button>
+      <button id="bimp-alt" type="button" class="pill"></button>
+      <button id="bimp-ok" type="button" class="pill primary"></button>
     </div>
   </div>
 </section>

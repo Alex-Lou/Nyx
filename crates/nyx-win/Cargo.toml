@@ -67,6 +67,9 @@ ureq         = { version = "=3.5.2", default-features = false, features = ["rust
 # source (`source::SOURCE_CSP`), recalculée et comparée. Déjà dans l'arbre.
 [dev-dependencies]
 sha2   = "0.10"
+# Import depuis un autre navigateur : faux `History` / `places.sqlite` des
+# tests (`browser_import`). Même crate que le coffre (features unifiées).
+rusqlite = { version = "0.31", default-features = false }
 
 [target.'cfg(windows)'.build-dependencies]
 winresource = "=0.1.34"

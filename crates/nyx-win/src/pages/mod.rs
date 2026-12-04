@@ -3,15 +3,14 @@
 //! réutilisent les rendus partagés de `nyx_core::pages` ; les réglages ont un
 //! gabarit Windows (options réellement implémentées ici + imports).
 
-use nyx_core::import::chrome::ChromeProfile;
+use nyx_core::import::browsers::Detected;
 use nyx_core::pages::history::{self, Item};
 use nyx_core::state::settings::AppSettings;
 use nyx_core::theme;
-use nyx_core::url::{form_encode, html_escape};
+use nyx_core::url::html_escape;
 use vault::HistoryEntry;
 
 use crate::devices::{self, DevicesUi};
-use crate::import_chrome;
 use crate::nav::HISTORY_CLEAR_URL;
 
 const SETTINGS_TEMPLATE: &str = include_str!("settings.html");
@@ -33,14 +32,14 @@ pub fn history_html(entries: &[HistoryEntry]) -> String {
     history::html(&items, HISTORY_CLEAR_URL)
 }
 
-/// Page réglages avec les valeurs courantes, les profils Chrome détectés,
-/// l'état du mot de passe principal (`has_master`), les appareils liés et
+/// Page réglages avec les valeurs courantes, les navigateurs détectés
+/// (Importer depuis un autre navigateur), l'état du mot de passe principal (`has_master`), les appareils liés et
 /// la section « À propos » (`about`, déjà rendue par `update::section_html`).
 /// `sections` : sections hors formulaire, déjà rendues (Onglets, puis
 /// Raccourcis de l'accueil et exceptions d'assombrissement).
 pub fn settings_html(
     s: &AppSettings,
-    profiles: &[ChromeProfile],
+    browsers: &[Detected],
     has_master: bool,
     devices: &DevicesUi,
     about: &str,
@@ -52,21 +51,6 @@ pub fn settings_html(
     // Option du desktop sans interrupteur ici : renvoyée telle quelle,
     // sinon `apply_from_url` (case absente = false) l'effacerait.
     let keep = if s.reject_cookies { "<input type=\"hidden\" name=\"rejectcookies\" value=\"true\">" } else { "" };
-    let chrome = if profiles.is_empty() {
-        "<span class=\"none\">Aucun profil Chrome détecté</span>".to_string()
-    } else {
-        profiles
-            .iter()
-            .map(|p| {
-                let action = format!("nyx://import/chrome?profile={}", form_encode(&import_chrome::dir_name(p)));
-                format!(
-                    "<button type=\"button\" class=\"preset\" data-action=\"{}\">{}</button>",
-                    html_escape(&action),
-                    html_escape(&p.label)
-                )
-            })
-            .collect()
-    };
     SETTINGS_TEMPLATE
         .replace("{{TOKENS}}", theme::ROOT)
         .replace("{{ENGINE_DDG}}", chk(engine == "ddg"))
@@ -79,7 +63,7 @@ pub fn settings_html(
         .replace("{{PRIVATE}}", chk(s.private_mode))
         .replace("{{KEEP}}", keep)
         .replace("{{DARK}}", &crate::darken::settings_row(s.dark_websites))
-        .replace("{{CHROME_PROFILES}}", &chrome)
+        .replace("{{IMPORT_BROWSERS}}", &crate::browser_import::settings_chips(browsers))
         .replace("{{MASTER}}", &nyx_core::pages::master::section(has_master, "Windows"))
         .replace("{{DEVICES}}", &devices::section_html(devices))
         .replace("{{COFFRE}}", coffre)
@@ -153,7 +137,8 @@ mod tests {
         let form_end = html.find("</form>").unwrap();
         assert!(html.find("name=\"dark\"").unwrap() < form_end && html.find("id=\"contenu\"").unwrap() > form_end);
         assert!(!html.contains("\"><script>"));
-        assert!(html.contains("Aucun profil Chrome"));
+        assert!(html.contains("Aucun navigateur détecté"));
+        assert!(html.contains("data-action=\"nyx://import/browsers\""));
         assert!(html.contains("nyx://import/capsule"));
         assert!(html.contains("data-action=\"nyx://import/passwords\""));
         assert!(html.contains("Protection : session Windows"));
@@ -176,16 +161,12 @@ mod tests {
     }
 
     #[test]
-    fn chrome_profiles_are_escaped_buttons() {
-        let p = ChromeProfile {
-            label: "<i>Profile 1</i> (Chrome)".into(),
-            dir: PathBuf::from("/u").join("Profile 1"),
-            has_bookmarks: true,
-            has_history: true,
-        };
-        let html = settings_html(&AppSettings::default(), &[p], true, &DevicesUi::default(), "", "", "");
-        assert!(html.contains("data-action=\"nyx://import/chrome?profile=Profile+1\""), "{html}");
-        assert!(html.contains("&lt;i&gt;Profile 1"));
+    fn detected_browsers_are_chips() {
+        let kind = nyx_core::import::browsers::kind("opera-gx").expect("kind");
+        let d = Detected { kind, profiles: Vec::new(), exe: Some(PathBuf::from("/x/opera.exe")) };
+        let html = settings_html(&AppSettings::default(), &[d], true, &DevicesUi::default(), "", "", "");
+        assert!(html.contains("<span class=\"bdot\" style=\"background:#fa1e4e\">GX</span>Opera GX"), "{html}");
+        assert!(!html.contains("Aucun navigateur détecté"));
         assert!(html.contains("data-action=\"nyx://master/remove\""));
     }
 

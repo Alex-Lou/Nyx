@@ -41,6 +41,9 @@ const FILES = {
   'chrome.js': ['text/javascript; charset=utf-8', readFileSync(join(chromeDir, 'chrome.js'), 'utf8')],
   'onglets.css': ['text/css; charset=utf-8', readFileSync(join(chromeDir, 'onglets.css'), 'utf8')],
   'onglets.js': ['text/javascript; charset=utf-8', readFileSync(join(chromeDir, 'onglets.js'), 'utf8')],
+  // Importer depuis un autre navigateur (banc dédié : tests/chrome/import.mjs).
+  'import.css': ['text/css; charset=utf-8', readFileSync(join(chromeDir, 'import.css'), 'utf8')],
+  'import.js': ['text/javascript; charset=utf-8', readFileSync(join(chromeDir, 'import.js'), 'utf8')],
 };
 
 let failures = 0;

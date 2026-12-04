@@ -95,8 +95,16 @@ pub enum ChromeMsg {
     MenuItem { item: MenuCmd },
     /// Bouton du bandeau de mise à jour.
     Update { action: UpdateCmd },
-    /// Panneau d'import des mots de passe (CSV de Chrome ou Brave).
+    /// Panneau d'import des mots de passe (fichier CSV).
     PwImport { action: PwAction },
+    // ── Import depuis un autre navigateur (`app::browser_import`) ───────
+    /// Bouton de l'écran ; `items` : éléments cochés (action `start`).
+    BrowserImport {
+        action: crate::browser_import::Action,
+        #[serde(default)]
+        items: Vec<crate::browser_import::Choice>,
+    },
+    // ────────────────────────────────────────────────────────────────────
     /// Sauvegarde du coffre : phrase de passe (export : + confirmation).
     BackupPassphrase {
         passphrase: Secret,
@@ -244,8 +252,10 @@ pub enum Overlay {
     },
     /// Appareils liés : confirmer le retrait de `name`.
     Revoke { id: String, name: String, error: String },
-    /// Réglages › Importer : mots de passe exportés de Chrome ou Brave.
+    /// Réglages › Importer : mots de passe exportés (fichier CSV).
     PasswordImport { stage: PwStage, view: PwView, error: String },
+    /// Réglages › Importer depuis un autre navigateur (`app::browser_import`).
+    BrowserImport { view: Box<crate::browser_import::View>, error: String },
     /// Réglages › Sauvegarde du coffre : phrase de passe d'export (avec
     /// confirmation) ou de restauration.
     Backup { mode: BackupMode, error: String },
@@ -276,6 +286,7 @@ impl Overlay {
         | Self::Pairing { error, .. }
         | Self::Revoke { error, .. }
         | Self::PasswordImport { error, .. }
+        | Self::BrowserImport { error, .. }
         | Self::Backup { error, .. } = self
         {
             *error = message.to_string();
@@ -496,6 +507,34 @@ mod tests {
         let json = serde_json::to_value(&o).expect("json");
         assert_eq!((json["kind"].as_str(), json["stage"].as_str(), json["error"].as_str()), (Some("passwordImport"), Some("choose"), Some("oups")));
         assert!(!o.is_locked_screen());
+    }
+
+    #[test]
+    fn browser_import_messages() {
+        use crate::browser_import::{Action, Choice, Session};
+        let start = r#"{"cmd":"browserImport","action":"start","items":[{"browser":"firefox","profile":0,"bookmarks":true,"history":false,"passwords":true}]}"#;
+        assert_eq!(
+            ChromeMsg::parse(start),
+            Some(ChromeMsg::BrowserImport {
+                action: Action::Start,
+                items: vec![Choice { browser: "firefox".into(), profile: 0, bookmarks: true, history: false, passwords: true }],
+            })
+        );
+        assert_eq!(
+            ChromeMsg::parse(r#"{"cmd":"browserImport","action":"open"}"#),
+            Some(ChromeMsg::BrowserImport { action: Action::Open, items: Vec::new() })
+        );
+        // Aucun chemin ne peut entrer par ce canal.
+        assert_eq!(ChromeMsg::parse(r#"{"cmd":"browserImport","action":"pick","path":"C:\\x"}"#), None);
+        assert_eq!(
+            ChromeMsg::parse(r#"{"cmd":"browserImport","action":"start","items":[{"browser":"x","dir":"C:\\"}]}"#),
+            None
+        );
+        assert!(!ChromeMsg::BrowserImport { action: Action::Cancel, items: Vec::new() }.allowed_while_locked());
+        let mut o = Overlay::BrowserImport { view: Box::new(Session::new(Vec::new()).view()), error: String::new() };
+        o.set_error("oups");
+        let json = serde_json::to_value(&o).expect("json");
+        assert_eq!((json["kind"].as_str(), json["view"]["stage"].as_str(), json["error"].as_str()), (Some("browserImport"), Some("choose"), Some("oups")));
     }
 
     #[test]

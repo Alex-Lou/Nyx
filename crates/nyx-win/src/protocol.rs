@@ -133,6 +133,9 @@ pub fn chrome_asset(host: &str, path: &str) -> Asset {
         // Onglets : suggestions, vue des onglets, onglets privés, annonce.
         "/onglets.css" => Asset::ok("text/css; charset=utf-8", chrome::ONGLETS_CSS),
         "/onglets.js" => Asset::ok("text/javascript; charset=utf-8", chrome::ONGLETS_JS),
+        // Importer depuis un autre navigateur.
+        "/import.css" => Asset::ok("text/css; charset=utf-8", chrome::IMPORT_CSS),
+        "/import.js" => Asset::ok("text/javascript; charset=utf-8", chrome::IMPORT_JS),
         _ => return Asset::not_found(),
     };
     asset.csp = Some(CHROME_CSP);
@@ -248,6 +251,8 @@ mod tests {
         assert!(index.csp.is_some_and(|c| c.contains("default-src 'none'")));
         assert_eq!(chrome_asset("localhost", "/chrome.js").mime, "text/javascript; charset=utf-8");
         assert_eq!(chrome_asset("localhost", "/chrome.css").status, 200);
+        assert_eq!(chrome_asset("localhost", "/import.js").csp, Some(CHROME_CSP));
+        assert_eq!(chrome_asset("localhost", "/import.css").status, 200);
         assert_eq!(chrome_asset("localhost", "/newtab").status, 404);
         assert_eq!(chrome_asset("localhost.evil", "/").status, 404);
     }

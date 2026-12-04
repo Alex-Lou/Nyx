@@ -1,5 +1,5 @@
-//! Panneau « Importer des mots de passe (CSV de Chrome ou Brave) » :
-//! sélecteur natif, un lot par `UserEvent::PwImportStep` (la boucle UI
+//! Panneau « Importer des mots de passe (fichier CSV) » : sélecteur natif
+//! ou fichier déposé sur la fenêtre, un lot par `UserEvent::PwImportStep` (la boucle UI
 //! redessine la barre et traite « Annuler » entre deux lots), résumé, puis
 //! suppression du fichier exporté après confirmation. Logique dans
 //! `crate::pw_import` (pure, testée).
@@ -32,6 +32,21 @@ impl App {
         self.set_overlay(Some(Overlay::PasswordImport { stage, view, error }));
     }
 
+    /// Fichier choisi (sélecteur) ou déposé sur la fenêtre : import lancé.
+    pub(super) fn open_password_file(&mut self, path: std::path::PathBuf) {
+        match Job::open(path) {
+            Ok(job) => {
+                self.pw_job = Some(job);
+                self.show_password_import(None, String::new());
+                let _ = self.proxy.send_event(UserEvent::PwImportStep);
+            }
+            Err(e) => {
+                self.pw_job = None;
+                self.show_password_import(Some(PwStage::Choose), e);
+            }
+        }
+    }
+
     /// Bouton du panneau (accepté seulement panneau ouvert, coffre ouvert).
     pub(super) fn on_password_import(&mut self, action: PwAction) {
         let Some(stage) = self.password_import_stage() else { return };
@@ -41,17 +56,7 @@ impl App {
                     return;
                 }
                 let Some(path) = crate::file_dialog::pick_csv(&self.window) else { return };
-                match Job::open(path) {
-                    Ok(job) => {
-                        self.pw_job = Some(job);
-                        self.show_password_import(None, String::new());
-                        let _ = self.proxy.send_event(UserEvent::PwImportStep);
-                    }
-                    Err(e) => {
-                        self.pw_job = None;
-                        self.show_password_import(Some(PwStage::Choose), e);
-                    }
-                }
+                self.open_password_file(path);
             }
             PwAction::Cancel => {
                 if let Some(job) = &mut self.pw_job {

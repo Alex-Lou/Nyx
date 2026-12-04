@@ -115,6 +115,12 @@ const YANDEX_STEPS: &[&str] = &[
     "Importez-les d'abord dans Chrome ou Firefox, puis exportez-les depuis celui-ci.",
 ];
 
+/// « Autre gestionnaire » : Safari, Bitwarden, 1Password, KeePass… (CSV).
+pub const OTHER_STEPS: &[&str] = &[
+    "Exportez vos mots de passe en fichier CSV depuis votre gestionnaire : Safari (Fichier → Exporter → Mots de passe), Mots de passe iCloud, Bitwarden (Outils → Exporter le coffre → .csv), 1Password (Fichier → Exporter → CSV), KeePass ou KeePassXC (Fichier → Exporter → CSV).",
+    "Revenez dans Nyx : « Choisir le fichier CSV », ou déposez le fichier sur cette fenêtre. Le format est reconnu tout seul.",
+];
+
 /// Catalogue, dans l'ordre d'affichage.
 pub const BROWSERS: &[BrowserKind] = &[
     BrowserKind {
@@ -183,7 +189,11 @@ pub const BROWSERS: &[BrowserKind] = &[
         color: "#ff1b2d",
         engine: Engine::Chromium,
         data: (Root::Roaming, "Opera Software/Opera Stable"),
-        exes: &[(Root::Local, "Programs/Opera/opera.exe"), (Root::ProgramFiles, "Opera/opera.exe")],
+        exes: &[
+            (Root::Local, "Programs/Opera/launcher.exe"),
+            (Root::Local, "Programs/Opera/opera.exe"),
+            (Root::ProgramFiles, "Opera/launcher.exe"),
+        ],
         passwords_url: Some("opera://settings/passwords"),
         steps: OPERA_STEPS,
     },
@@ -194,7 +204,11 @@ pub const BROWSERS: &[BrowserKind] = &[
         color: "#fa1e4e",
         engine: Engine::Chromium,
         data: (Root::Roaming, "Opera Software/Opera GX Stable"),
-        exes: &[(Root::Local, "Programs/Opera GX/opera.exe"), (Root::ProgramFiles, "Opera GX/opera.exe")],
+        exes: &[
+            (Root::Local, "Programs/Opera GX/launcher.exe"),
+            (Root::Local, "Programs/Opera GX/opera.exe"),
+            (Root::ProgramFiles, "Opera GX/launcher.exe"),
+        ],
         passwords_url: Some("opera://settings/passwords"),
         steps: OPERA_STEPS,
     },

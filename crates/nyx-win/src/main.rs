@@ -27,8 +27,10 @@
 //! d'onglet), `webview2`, `dpapi` et `file_dialog` (seuls modules
 //! `unsafe` : COM WebView2, scellement DPAPI de la clé d'appareil du
 //! coffre, sélecteur de fichier natif).
-//! Import des mots de passe exportés de Chrome/Brave (testé partout) :
-//! `pw_import`.
+//! Import depuis les autres navigateurs (testé partout) : `pw_import`
+//! (fichier CSV de mots de passe), `browser_import` (écran « Importer depuis
+//! un autre navigateur » : favoris, historique, guides des mots de passe) ;
+//! exécution dans `app::browser_import`.
 //! Contenu, parité avec Android (testés partout) : `reader` (mode
 //! lecture), `darken` (sites assombris), `home` (raccourcis de l'accueil),
 //! `confort` (actions des Paramètres) ; exécution dans `app::contenu`.
@@ -39,6 +41,8 @@
 
 mod adblock;
 mod autofill;
+/// Import depuis un autre navigateur (favoris, historique, guides CSV).
+mod browser_import;
 mod capture;
 mod chrome;
 /// Adresses, sauvegarde du coffre, envoi d'onglets (actions, sections, textes).

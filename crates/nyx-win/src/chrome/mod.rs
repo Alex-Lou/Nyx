@@ -16,3 +16,6 @@ pub const JS: &str = include_str!("chrome.js");
 /// fermé ») : fichiers à part, chargés avant `chrome.js`.
 pub const ONGLETS_CSS: &str = include_str!("onglets.css");
 pub const ONGLETS_JS: &str = include_str!("onglets.js");
+/// « Importer depuis un autre navigateur » (écran plein, `browser_import`).
+pub const IMPORT_CSS: &str = include_str!("import.css");
+pub const IMPORT_JS: &str = include_str!("import.js");
