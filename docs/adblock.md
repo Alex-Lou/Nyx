@@ -16,7 +16,18 @@ que la plomberie.
 | `window.open` dans une iframe | neutralisé par `assets/nyxguard/content.js` | Android |
 | Redirection sans geste (`location = …`, redirection serveur) vers un autre site | `check_navigation` : règles `$document`/`$popup`, toute règle réseau visant ce document, domaines publicitaires entiers ; navigation **annulée sur place** (la page et la vidéo restent, l'historique ne bouge pas) ; malveillance : fenêtre par-dessus la page « Rester ici / Continuer quand même » | Android |
 | Lien cliqué (geste) vers un autre site | `$popup`, `$document`, `$all` explicites, domaines publicitaires entiers (toucher détourné par un lecteur piégé) et malveillance ; annulé sur place | Android |
-| Stickers (bandeau / vignette collés à l'écran, croix cachée) inconnus des listes | `content.js` (cadre principal) : élément `fixed`/`sticky` < ½ écran portant une iframe d'un autre site au format pub (≤ 420 × 320) ou un lien vers un autre site autour d'une image avec peu de texte → masqué ; jamais le plein écran, les champs de saisie, `header`/`nav`/`footer` | Android |
+| Stickers (bandeau / vignette collés à l'écran, croix cachée) inconnus des listes | `content.js` (cadre principal) : élément `fixed`/`sticky` < ½ écran portant une iframe d'un autre site (ou `srcdoc` / `blob:` / `data:`) au format pub (≤ 420 × 320) ou un lien vers un autre site autour d'une image avec peu de texte → masqué ; jamais le plein écran, les champs de saisie, `header`/`nav`/`footer` | Android |
+| Tab-under (fenêtre = suite du contenu sur ce site, l'onglet part vers la pub) | `tab_under` : dans les 1,5 s qui suivent une fenêtre ouverte sur un geste, navigation vers un autre site alors que la fenêtre visait ce site-ci et que le lien touché ne mène pas là → annulée sur place ; tant que la cible de la fenêtre n'est pas lue, la navigation est retenue puis rejouée ou annulée. Jamais quand la fenêtre visait un autre site (raccourcisseur, repli de paiement) | Android |
+| Clics synthétiques (`a.click()`, `dispatchEvent`, `form.submit()` en `_blank`) | `content.js` (tous les cadres) : clic non fiable vers un autre site sur un lien détaché, caché ou en nouvelle fenêtre → refusé ; sauf relais d'un vrai toucher sur ce même lien (FastClick). Iframes `about:blank` empruntées par la page (`contentWindow`) armées à leur tour | Android |
+| Pièges à clic | `content.js` : au toucher (`pointerdown`), lien invisible vers un autre site couvrant l'écran (fixe) ou un lecteur, ou calque vide taillé sur une vidéo / iframe de lecteur hors de la boîte du lecteur → retiré avant le relâcher ; iframe tierce invisible (opacité ≤ 0,1) couvrant ≥ 15 % de l'écran → masquée | Android |
+| Dialogues JS (`alert`/`confirm`/`prompt`, « Quitter la page ? ») | `dialog_allowed` (`onJsAlert`…) : jamais depuis une iframe d'un autre site ; au plus 3 en 10 s ; « Quitter la page ? » une fois par page ; sinon tus (alerte acquittée, confirmation annulée, départ accepté) | Android |
+| Historique bourré, Retour piégé | `content.js` (cadre principal) : `pushState` sans geste vers la même page → `replaceState` ; au-delà de 5 sans geste, tous | Android |
+| Presse-papiers (ClickFix) | `content.js` : commande d'exécution (PowerShell, `mshta`, `curl … \| sh`…) copiée par script (`writeText`, `execCommand('copy')`, `setData`) et absente du texte affiché → refusée | Android |
+| Notifications, vibrations | la WebView n'affiche pas de notifications web ; `content.js` répond `denied` tout de suite, `PushManager.subscribe` rejeté, `navigator.vibrate` refusé | Android |
+| WebSocket | invisibles pour `shouldInterceptRequest` : `content.js` soumet chaque ouverture (`websocket_blocked`), fermée si régie | Android |
+| Requêtes des service workers | invisibles pour `shouldInterceptRequest` : `ServiceWorkerClient` → `worker_response` (mêmes règles, `Referer` = page source) | Android |
+| Racines d'ombre fermées | `content.js` : feuilles de masquage adoptées dans chaque racine `closed` (300 max) | Android |
+| Lecteurs vidéo (IMA, VAST) | substituts `$redirect` : SDK IMA qui répond « aucune pub », VAST / VMAP vides, mp4 / mp3 muets — la vidéo démarre au lieu d'un écran noir | Android |
 | `intent:` / `market:` | jamais vers un autre navigateur : cible web ouverte dans l'onglet après NyxGuard ; sans geste ou depuis une iframe sans geste : supprimé | Android |
 | Adresse tapée, favori, lien externe | jamais bloqué, sauf liste de malveillance (page NyxGuard, « Continuer quand même ») | Android |
 | Bannières | filtrage cosmétique : règles du site + génériques complexes livrées d'office, règles génériques par classe/id envoyées au fil de la page (MutationObserver, lots anti-rebond), `$generichide`, filtres procéduraux (`:has-text`, `:upward`, `:matches-css`, `:xpath`…), actions (`:remove()`, `:style()`, `:remove-attr()`, `:remove-class()`) | Android |
@@ -35,9 +46,26 @@ compatibles avec les noms et alias de uBlock Origin : `abort-on-property-read`
 `remove-attr` (`ra`), `remove-class` (`rc`), `set-attr`, `remove-node-text`
 (`rmnt`), `href-sanitizer`, `refresh-defuser`, `nowebrtc`, `nobab`/`nofab`,
 `popads-dummy`, `popads.net`, `set-cookie`, `remove-cookie`,
-`set-local-storage-item`, `set-session-storage-item`.
+`set-local-storage-item`, `set-session-storage-item`,
+`json-prune-fetch-response`, `json-prune-xhr-response`, `m3u-prune`,
+`xml-prune`, `spoof-css`, `prevent-innerHTML`, `prevent-navigation`,
+`call-nothrow`, `disable-newtab-links`, `window-close-if`
+(`close-window`), `window.name-defuser`, `alert-buster`, `prevent-dialog`,
+`prevent-canvas`, `evaldata-prune`, `set-cookie-reload`, `fingerprint2`,
+`fingerprint3`, alias `adjust-setTimeout` / `adjust-setInterval`.
 Volontairement absents : les `trusted-*` (écriture de contenu arbitraire).
 Un `+js(…)` inconnu est ignoré par le moteur.
+
+Substituts `$redirect=` (`crates/nyx-core/src/adfilter/resources.rs`,
+fichiers binaires dans `adfilter/redirects/`) : `noop.js`, `noop.txt`,
+`noop.html`, `noop.css`, `noop.json`, `empty`, `1x1.gif`, `2x2.png`,
+`3x2.png`, `32x32.png`, `noop-0.1s.mp3`, `noop-1s.mp4`, `noop-vast2.xml`,
+`noop-vast3.xml`, `noop-vast4.xml`, `noop-vmap1.xml`, `google-ima.js`,
+`googlesyndication_adsbygoogle.js`, `googletagservices_gpt.js`,
+`google-analytics_analytics.js`, `google-analytics_ga.js`,
+`amazon_apstag.js`, `amazon_ads.js`, `doubleclick_instream_ad_status.js`,
+`scorecardresearch_beacon.js`, `prebid-ads.js`. Les médias muets sont
+générés pour Nyx (ffmpeg, silence / image noire), sans contenu tiers.
 
 ### Livraison dans la page (Android)
 
@@ -66,7 +94,9 @@ Téléchargées à l'exécution par l'app Android (jamais redistribuées dans le
 dépôt ni l'APK) — HTTPS uniquement, 6 Mio max par fichier (12 Mio avec ses
 `!#include`, résolus dans le même dossier, 24 max), une fois par semaine sur
 réseau non facturé à l'usage (tout réseau si jamais téléchargées), ou via
-« Mettre à jour les listes ». Analyse sur un fil d'arrière-plan ; en cas
+« Mettre à jour les listes ». Une liste ajoutée au catalogue par une
+mise à jour de Nyx est récupérée sans attendre la semaine (un essai par
+jour, mêmes conditions de réseau). Analyse sur un fil d'arrière-plan ; en cas
 d'échec, le moteur précédent reste en place. Directives `!#if` évaluées
 pour Chromium mobile.
 
@@ -78,6 +108,8 @@ pour Chromium mobile.
 | uBlock quick fixes | `…/filters/quick-fixes.txt` | GPLv3 |
 | uBlock unbreak | `…/filters/unbreak.txt` | GPLv3 |
 | Peter Lowe's Ad and tracking server list (format ABP) | `https://pgl.yoyo.org/adservers/serverlist.php?hostformat=adblockplus&showintro=0&mimetype=plaintext` | conditions de pgl.yoyo.org (usage libre non commercial ; usage commercial sur autorisation de l'auteur) |
+| AdGuard Mobile Ads (variante syntaxe uBO) | `https://filters.adtidy.org/extension/ublock/filters/11.txt` | GPLv3 (dépôt AdguardTeam/AdguardFilters) |
+| AdGuard Popups (popups, popunders, pages de redirection ; variante syntaxe uBO) | `https://filters.adtidy.org/extension/ublock/filters/19.txt` | GPLv3 (dépôt AdguardTeam/AdguardFilters) |
 | Online Malicious URL Blocklist (URLhaus, malveillance) | `https://malware-filter.gitlab.io/urlhaus-filter/urlhaus-filter-online.txt` (`urlhaus-filter.pages.dev`) | données URLhaus (abuse.ch) CC0 ; liste malware-filter MIT/CC0 |
 | *Strict* : Fanboy's Annoyance List (bandeaux cookies, social, désagréments) | `https://secure.fanboy.co.nz/fanboy-annoyance.txt` (`easylist.to/easylist/fanboy-annoyance.txt`) | GPLv3 / CC BY-SA 3.0 (EasyList) |
 | *Strict* : uBlock annoyances — cookies, autres | `…/filters/annoyances-cookies.txt`, `…/filters/annoyances-others.txt` | GPLv3 |
@@ -117,10 +149,15 @@ sont plus filtrés (sauf la malveillance).
 ## Tests
 
 - Rust : `crates/nyx-core/src/adfilter/tests.rs` (popup, document,
-  cosmétique, scriptlets, générique, redirections, cache),
-  `crates/nyx-ffi/src/guard_api.rs` (bout en bout, liste d'autorisation, LRU).
+  cosmétique, scriptlets, générique, redirections, ressources réclamées
+  par les listes, cache), `crates/nyx-ffi/src/guard_api.rs` (bout en
+  bout, tab-under, dialogues, WebSocket, service workers, liste
+  d'autorisation, LRU).
 - Navigateur : `tests/adblock/` (page « streaming » hostile + Playwright,
-  décisions du vrai code Rust), cf. son README.
+  décisions du vrai code Rust, 19 scénarios offensifs et 11 cas
+  légitimes), cf. son README.
+- Catalogue des techniques et de leur couverture :
+  [`adblock-techniques.md`](adblock-techniques.md).
 
 ## Windows
 
@@ -146,3 +183,18 @@ catalogue qu'Android à porter (aujourd'hui EasyList/EasyPrivacy intégrées).
 - Listes tierces : leur contenu change sans revue de Nyx ; les règles CSS
   sont assainies (`{}`, `url(`, `@import` refusés) et les scriptlets
   « trusted » jamais exécutés.
+- Défenses en page (`content.js`) : heuristiques volontairement étroites,
+  chacune couverte par un cas légitime au banc. Cas limites connus : un
+  lien externe invisible posé sur un lecteur est retiré (un lien « Voir
+  sur … » visible ne l'est pas) ; un site qui, sans geste, ajoute plus de
+  5 entrées d'historique les voit devenir des remplacements ; une
+  bibliothèque qui « clique » par script un lien externe caché est
+  refusée ; une confirmation JS répétée plus de 3 fois en 10 s est tue ;
+  « Quitter la page ? » n'est montré qu'une fois par page.
+- Les iframes ne peuvent toujours pas ouvrir de fenêtre (`window.open`
+  neutralisé dans les sous-cadres) : un bouton de connexion tierce en
+  iframe qui ouvre une fenêtre (certains « Se connecter avec … ») ne
+  s'ouvre pas — « Autoriser ce site » le rétablit.
+- Navigation retenue (tab-under) : rejouée par `loadUrl` une fois la
+  cible de la fenêtre lue (au pire 4 s) ; le `Referer` d'origine est
+  perdu pour cette seule navigation.
