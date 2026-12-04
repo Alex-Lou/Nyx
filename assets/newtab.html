@@ -18,7 +18,10 @@ body {
     color: var(--nyx-text, #dde4ff);
     font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
     -webkit-font-smoothing: antialiased;
-    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 38px;
+    display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 38px;
+    /* Titre + recherche dans le tiers haut : le centre de l'écran reste à
+       l'animation (planètes, fleur, galaxie…), qui ne les recouvre plus. */
+    padding-top: max(9vh, 56px);
 }
 
 /* Le shader plein écran = le fond animé */
@@ -75,6 +78,15 @@ main * { pointer-events: auto; }
     flex: 1; background: none; border: 0; outline: 0; color: var(--nyx-text,#dde4ff);
     font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 14.5px; caret-color: var(--nyx-aurora,#4af2c8);
 }
+/* Lisibilité sur n'importe quel fond animé : halo sombre autour des lettres
+   (ne change pas le dessin du mot), verre de recherche plus opaque. */
+.brand { position: relative; }
+.brand::before {
+    content: ""; position: absolute; inset: -18% -14%; z-index: -1; pointer-events: none;
+    background: radial-gradient(closest-side, var(--nyx-veil, color-mix(in srgb, var(--nyx-bg, #05070b) 55%, transparent)), transparent);
+}
+.tagline { text-shadow: 0 1px 6px var(--nyx-bg, #05070b); }
+.search { background: var(--nyx-glass-solid, var(--nyx-glass, rgba(8,10,18,.72))); }
 .search input::placeholder { color: var(--nyx-placeholder, rgba(112,120,168,.55)); }
 
 .hint { position: fixed; top: 24px; right: 26px; z-index: 20; color: var(--nyx-hint, rgba(112,120,168,.5)); font-size: 11px; user-select: none; }
@@ -84,7 +96,8 @@ main * { pointer-events: auto; }
 @media (pointer: coarse) { .hint { display: none; } }
 @media (max-width: 600px) {
     body { gap: 24px; padding: env(safe-area-inset-top, 0px) 18px env(safe-area-inset-bottom, 0px); }
-    main { gap: 26px; width: 100%; margin-top: -10vh; }
+    body { padding-top: calc(env(safe-area-inset-top, 0px) + max(6vh, 32px)); }
+    main { gap: 22px; width: 100%; }
     .wordmark { font-size: clamp(58px, 21vw, 100px); letter-spacing: .14em; }
     .wordmark:hover { letter-spacing: .14em; }
     .tagline { font-size: 11px; }

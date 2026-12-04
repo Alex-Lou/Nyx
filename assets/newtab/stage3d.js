@@ -143,6 +143,9 @@ void main(){
         const w = Math.max(2, Math.round(W * dpr)), h = Math.max(2, Math.round(H * dpr));
         if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
         S.W = S.M.W = W; S.H = S.M.H = H; S.dpr = w / W; S.portrait = H > W; S.density = L.dens;
+        // Sujet sous le bloc titre + recherche (en haut) : ~13 % plus bas en
+        // portrait, ~6 % en paysage.
+        S.M.lens = S.portrait ? .26 : .12;
         gl.viewport(0, 0, w, h);
     }
 

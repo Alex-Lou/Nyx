@@ -87,10 +87,14 @@
     // `size` = taille CSS de la vue (pour project()).
     NT.mat = function () {
         const M = { proj: new Float32Array(16), view: new Float32Array(16), vp: new Float32Array(16),
-            eye: new Float32Array(3), scr: new Float32Array(3), W: 1, H: 1 };
+            eye: new Float32Array(3), scr: new Float32Array(3), W: 1, H: 1, lens: 0 };
         M.perspective = function (fov, asp, n, f) {
             const o = M.proj, t = 1 / Math.tan(fov / 2); o.fill(0);
             o[0] = t / asp; o[5] = t; o[10] = (f + n) / (n - f); o[11] = -1; o[14] = 2 * f * n / (n - f);
+            // Décentrement optique vertical (M.lens, en unités NDC) : le sujet
+            // de la scène descend sous le titre et la recherche, sans toucher
+            // à la caméra ; project() en tient compte (même matrice).
+            o[9] = M.lens;
         };
         // Caméra « lacet / tangage » autour de l'origine.
         M.viewYP = function (yaw, pitch, dist, dy) {
