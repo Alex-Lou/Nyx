@@ -391,8 +391,13 @@ class MainActivity : AppCompatActivity() {
         menu.add(MENU_DESKTOP, R.string.menu_desktop, GROUP_PAGE)
             .checkable(tab?.desktop == true)
             .enabled(tab != null)
-        // Mode lecture (cf. ReaderMode).
+        // Mode lecture et « Ne pas assombrir ce site » (cf. ReaderMode, SiteDarkening).
         menu.add(MENU_READER, R.string.reader_menu, GROUP_PAGE).enabled(tab != null && ReaderMode.canRead(url))
+        if (SiteDarkening.menuVisible(this, url)) {
+            menu.add(MENU_NO_DARKEN, R.string.darken_menu_skip, GROUP_PAGE)
+                .checkable(SiteDarkening.isSkipped(this, tab?.webViewOrNull, url))
+                .enabled(tab != null)
+        }
         menu.add(MENU_INSTALL, R.string.menu_install, GROUP_TOOLS)
             .enabled(tab != null && NyxCore.safeCanInstall(url))
         menu.add(MENU_SOURCE, R.string.menu_source, GROUP_TOOLS).enabled(tab != null && bookmarkable(url))
@@ -415,6 +420,7 @@ class MainActivity : AppCompatActivity() {
                 MENU_FIND -> openFindBar()
                 MENU_DESKTOP -> toggleDesktop()
                 MENU_READER -> tab?.let { ReaderMode.open(this, it) }
+                MENU_NO_DARKEN -> tab?.let { SiteDarkening.toggleSite(this, it.webView, it.pageUrl, it.isPrivate) }
                 MENU_INSTALL -> tab?.let { WebAppInstaller.start(this, it.webView, it.pageUrl) }
                 MENU_SOURCE -> tab?.let { PageTools.viewSource(this, it.webView, it.pageUrl) }
                 MENU_CONSOLE -> tab?.let { PageTools.showConsole(this, it.console, tabLabel(it)) }
@@ -1145,6 +1151,7 @@ class MainActivity : AppCompatActivity() {
             tab.pageUrl = url ?: ""
             tab.title = ""
             pip.reset(view)
+            SiteDarkening.follow(view, url)
             if (tab === current) {
                 refreshAddress()
                 refreshNav()
@@ -1210,6 +1217,7 @@ class MainActivity : AppCompatActivity() {
         const val MENU_UPDATE = 13
         const val MENU_PRIVATE_TAB = 14
         const val MENU_READER = 15
+        const val MENU_NO_DARKEN = 16
 
         // Groupes du menu principal (séparateur entre deux groupes).
         const val GROUP_UPDATE = 0

@@ -128,7 +128,8 @@ class WebViewSetup(
         DesktopMode.apply(activity, webView, tab.desktop)
         // Safe Browsing : laissé à sa valeur par défaut (activé).
         if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
-            WebSettingsCompat.setAlgorithmicDarkeningAllowed(s, true)
+            // « Sites en sombre » : réglage, palette et exceptions par site (cf. SiteDarkening).
+            SiteDarkening.attach(activity, webView, initialUrl.orEmpty(), tab.isPrivate)
         }
         // Même magasin de cookies pour toutes les WebView de l'app : une appli
         // installée reste connectée comme dans le navigateur. Onglet privé :

@@ -1,4 +1,4 @@
-# Mode lecture (Android)
+# Mode lecture et sites en sombre (Android)
 
 ## Mode lecture
 
@@ -44,3 +44,19 @@ Mise à jour : remplacer le fichier par celui d'une version publiée, mettre
 à jour la version et l'empreinte ci-dessus. `extract.js` n'utilise que
 `new Readability(doc, options).parse()`.
 
+## Sites en sombre
+
+Réglages → Apparence → **Assombrir les sites sans thème sombre** (coupé par
+défaut). `SiteDarkening.kt` pilote
+`WebSettingsCompat.setAlgorithmicDarkeningAllowed` (fonction
+`ALGORITHMIC_DARKENING` d'androidx.webkit, effective avec targetSdk ≥ 33
+quand le thème de l'appli est sombre) : seulement quand la palette Nyx est
+sombre, jamais sur un site exclu. Les pages qui ont leur propre thème sombre
+ne sont pas retouchées.
+
+- Exception par site : menu ⋮ → **Ne pas assombrir ce site** (hôte sans
+  `www.`, 500 sites au plus, préférences locales jamais synchronisées).
+  Onglet privé : l'exception ne vaut que pour cet onglet, en mémoire.
+- Appliqué aux onglets ouverts sans rechargement (réglage, exception,
+  palette changée), puis à chaque navigation.
+- WebView sans `ALGORITHMIC_DARKENING` : interrupteur grisé et expliqué.
