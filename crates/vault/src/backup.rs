@@ -303,15 +303,19 @@ fn unseal(file: &[u8], passphrase: &str, limits: Limits) -> Result<Zeroizing<Vec
 
 // ── API ───────────────────────────────────────────────────────────────────
 
-/// Sauvegarde chiffrée de `vault` (octets du fichier `.nyxbak`).
-/// `passphrase`/`confirm` sont contrôlées ici ; `history` : inclure
-/// l'historique.
-pub fn export(vault: &Vault, passphrase: &str, confirm: &str, history: bool) -> Result<(Vec<u8>, ExportSummary), BackupError> {
-    check_passphrase(passphrase, confirm)?;
-    export_with(vault, passphrase, history, KdfParams::DEFAULT)
+// Deux temps, pour les coquilles : la lecture du coffre (rapide, sous le
+// verrou du coffre) d'un côté, Argon2id (≈ 1 s, hors verrou, hors fil
+// d'interface) de l'autre.
+
+/// Contenu lu dans le coffre, pas encore chiffré (texte clair effacé à la
+/// destruction).
+pub struct Prepared {
+    plain: Zeroizing<Vec<u8>>,
+    pub summary: ExportSummary,
 }
 
-fn export_with(vault: &Vault, passphrase: &str, history: bool, k: KdfParams) -> Result<(Vec<u8>, ExportSummary), BackupError> {
+/// Étape 1 de l'export : lit le coffre.
+pub fn prepare(vault: &Vault, history: bool) -> Result<Prepared, BackupError> {
     let (records, summary) = collect(vault, history)?;
     let records = records.iter().map(serde_json::to_value).collect::<Result<Vec<_>, _>>().map_err(failed)?;
     let content = Content {
@@ -322,8 +326,26 @@ fn export_with(vault: &Vault, passphrase: &str, history: bool, k: KdfParams) -> 
         records,
     };
     let plain = Zeroizing::new(serde_json::to_vec(&content).map_err(failed)?);
-    drop(content);
-    Ok((seal(&plain, passphrase, k)?, summary))
+    Ok(Prepared { plain, summary })
+}
+
+/// Étape 2 de l'export : contrôle la phrase de passe et chiffre (lent).
+pub fn seal_prepared(prepared: Prepared, passphrase: &str, confirm: &str) -> Result<Vec<u8>, BackupError> {
+    check_passphrase(passphrase, confirm)?;
+    seal(&prepared.plain, passphrase, KdfParams::DEFAULT)
+}
+
+/// Sauvegarde chiffrée de `vault` (octets du fichier `.nyxbak`), en une
+/// fois. `passphrase`/`confirm` sont contrôlées ici ; `history` : inclure
+/// l'historique.
+pub fn export(vault: &Vault, passphrase: &str, confirm: &str, history: bool) -> Result<(Vec<u8>, ExportSummary), BackupError> {
+    check_passphrase(passphrase, confirm)?;
+    export_with(vault, passphrase, history, KdfParams::DEFAULT)
+}
+
+fn export_with(vault: &Vault, passphrase: &str, history: bool, k: KdfParams) -> Result<(Vec<u8>, ExportSummary), BackupError> {
+    let p = prepare(vault, history)?;
+    Ok((seal(&p.plain, passphrase, k)?, p.summary))
 }
 
 /// Bilan d'une restauration, par table.
@@ -377,7 +399,17 @@ pub fn restore(vault: &Vault, file: &[u8], passphrase: &str) -> Result<RestoreRe
     restore_with(vault, file, passphrase, Limits::PROD)
 }
 
-fn restore_with(vault: &Vault, file: &[u8], passphrase: &str, limits: Limits) -> Result<RestoreReport, BackupError> {
+/// Sauvegarde déchiffrée et vérifiée, pas encore appliquée.
+pub struct Opened {
+    content: Content,
+}
+
+/// Étape 1 de la restauration : déchiffre et vérifie (lent, sans coffre).
+pub fn open(file: &[u8], passphrase: &str) -> Result<Opened, BackupError> {
+    open_with(file, passphrase, Limits::PROD)
+}
+
+fn open_with(file: &[u8], passphrase: &str, limits: Limits) -> Result<Opened, BackupError> {
     let plain = unseal(file, passphrase, limits)?;
     let content: Content = serde_json::from_slice(&plain).map_err(|_| BackupError::Corrupt)?;
     drop(plain);
@@ -387,6 +419,16 @@ fn restore_with(vault: &Vault, file: &[u8], passphrase: &str, limits: Limits) ->
     if content.version != FORMAT_VERSION {
         return Err(BackupError::UnsupportedVersion(content.version));
     }
+    Ok(Opened { content })
+}
+
+fn restore_with(vault: &Vault, file: &[u8], passphrase: &str, limits: Limits) -> Result<RestoreReport, BackupError> {
+    apply(vault, open_with(file, passphrase, limits)?)
+}
+
+/// Étape 2 de la restauration : fusion dans le coffre (rapide).
+pub fn apply(vault: &Vault, opened: Opened) -> Result<RestoreReport, BackupError> {
+    let content = opened.content;
     let mut report = RestoreReport { history: content.history, created_ms: content.created_ms, ..Default::default() };
     let mut by_table: BTreeMap<Table, Vec<Record>> = BTreeMap::new();
     for v in content.records {
@@ -635,6 +677,21 @@ mod tests {
         let t = Tmp::new("weak");
         assert!(export(&t.open(), "court", "court", false).is_err());
         assert!(ct_eq(b"abc", b"abc") && !ct_eq(b"abc", b"abd") && !ct_eq(b"abc", b"ab"));
+    }
+
+    #[test]
+    fn en_deux_temps() {
+        let (ta, tb) = (Tmp::new("two_a"), Tmp::new("two_b"));
+        let a = ta.open();
+        filled(&a);
+        let p = prepare(&a, false).unwrap();
+        assert_eq!(p.summary.passwords, 1);
+        assert!(matches!(seal_prepared(prepare(&a, false).unwrap(), "court", "court"), Err(BackupError::WeakPassphrase(_))));
+        let file = seal_prepared(p, PASS, PASS).unwrap();
+        let opened = open(&file, PASS).unwrap();
+        let r = apply(&tb.open(), opened).unwrap();
+        assert_eq!(r.tables[&Table::Passwords].applied, 1);
+        assert!(matches!(open(&file, "mauvaise phrase de passe"), Err(BackupError::WrongPassphraseOrTampered)));
     }
 
     #[test]
