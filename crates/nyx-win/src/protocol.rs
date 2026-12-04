@@ -26,6 +26,8 @@ const BLOCKED_TEMPLATE: &str = include_str!("../../../assets/nyxguard/blocked.ht
 
 static NEWTAB: LazyLock<String> = LazyLock::new(|| theme::render_page(NEWTAB_TEMPLATE));
 static BLOCKED: LazyLock<String> = LazyLock::new(|| theme::render_page(BLOCKED_TEMPLATE));
+/// Note « Signaler un problème » (NyxGuard, Windows).
+static REPORT: LazyLock<String> = LazyLock::new(|| theme::render_page(crate::bouclier::REPORT_HTML));
 static CHROME_INDEX: LazyLock<String> = LazyLock::new(|| theme::render_page(chrome::INDEX_HTML));
 
 /// CSP du chrome : uniquement ses propres fichiers (+ la palette inline).
@@ -108,6 +110,12 @@ pub fn internal_route(host: &str, path: &str, query: &str) -> Route {
             asset.csp = Some(PAGE_CSP);
             return Route::Static(asset);
         }
+        // Note « Signaler un problème » : même modèle (texte seulement).
+        (crate::bouclier::REPORT_PATH, _) => {
+            let mut asset = Asset::ok("text/html; charset=utf-8", REPORT.as_str());
+            asset.csp = Some(PAGE_CSP);
+            return Route::Static(asset);
+        }
         ("settings", _) => Dynamic::Page(Page::Settings),
         ("bookmarks", _) => Dynamic::Page(Page::Bookmarks),
         ("history", _) => Dynamic::Page(Page::History),
@@ -133,6 +141,9 @@ pub fn chrome_asset(host: &str, path: &str) -> Asset {
         // Onglets : suggestions, vue des onglets, onglets privés, annonce.
         "/onglets.css" => Asset::ok("text/css; charset=utf-8", chrome::ONGLETS_CSS),
         "/onglets.js" => Asset::ok("text/javascript; charset=utf-8", chrome::ONGLETS_JS),
+        // NyxGuard : bouclier de la barre d'adresse et sa bulle.
+        "/bouclier.css" => Asset::ok("text/css; charset=utf-8", chrome::BOUCLIER_CSS),
+        "/bouclier.js" => Asset::ok("text/javascript; charset=utf-8", chrome::BOUCLIER_JS),
         _ => return Asset::not_found(),
     };
     asset.csp = Some(CHROME_CSP);
@@ -250,5 +261,15 @@ mod tests {
         assert_eq!(chrome_asset("localhost", "/chrome.css").status, 200);
         assert_eq!(chrome_asset("localhost", "/newtab").status, 404);
         assert_eq!(chrome_asset("localhost.evil", "/").status, 404);
+        assert_eq!(chrome_asset("localhost", "/bouclier.js").mime, "text/javascript; charset=utf-8");
+        assert_eq!(chrome_asset("localhost", "/bouclier.css").status, 200);
+        assert!(index.body.contains("src=\"bouclier.js\"") && index.body.contains("href=\"bouclier.css\""));
+    }
+
+    #[test]
+    fn report_note_is_static_text() {
+        let a = body(internal_route("localhost", "/nyxguard/report", "u=https%3A%2F%2Fa.example%2F&n=3"));
+        assert_eq!((a.status, a.csp), (200, Some(PAGE_CSP)));
+        assert!(a.body.contains("Signaler un problème") && !a.body.contains("{{TOKENS}}"));
     }
 }

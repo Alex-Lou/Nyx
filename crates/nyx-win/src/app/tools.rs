@@ -22,6 +22,8 @@ impl App {
         let guard = tab.map(|t| t.view.guard_state()).unwrap_or_default();
         let mut view = menu::view(url, tab.map_or(1.0, |t| webview2::zoom_factor(&t.view)), self.updater.menu_label(), guard);
         view.items.extend(self.contenu_menu_entries(url));
+        // Vidéo : « Vidéo en incrustation » (`app::bouclier`).
+        view.items.extend(menu::media_entries(url));
         // Groupe « Onglets » en tête (privé, rouvrir, vue des onglets).
         Some(menu::with_tab_entries(view, !self.onglets.closed.is_empty()))
     }
@@ -43,6 +45,8 @@ impl App {
         let size = self.window_size();
         let extra = match self.menu_view() {
             Some(view) => Some(menu::rect(&view, size.width, chrome::HEIGHT)),
+            // Bulle du bouclier NyxGuard (`app::bouclier`).
+            None if self.shield_open() => self.shield_rect(size.width),
             None if self.overlay.is_none() => self.onglets.dropdown.rect(size.width, chrome::HEIGHT),
             None => None,
         };
@@ -75,6 +79,8 @@ impl App {
             MenuCmd::TabGrid => return self.toggle_grid(),
             // Contenu (`app::contenu`).
             MenuCmd::Reader | MenuCmd::AddHome | MenuCmd::DarkSite => return self.on_contenu_menu(item),
+            // Vidéo (`app::bouclier`).
+            MenuCmd::Pip => return self.on_pip(),
             _ => {}
         }
         let Some(tab) = self.tabs.active() else { return };
@@ -112,7 +118,8 @@ impl App {
             | MenuCmd::TabGrid
             | MenuCmd::Reader
             | MenuCmd::AddHome
-            | MenuCmd::DarkSite => {}
+            | MenuCmd::DarkSite
+            | MenuCmd::Pip => {}
         }
     }
 

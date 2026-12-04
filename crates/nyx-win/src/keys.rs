@@ -19,10 +19,21 @@ pub enum Shortcut {
     TabGrid,
     /// F9 : mode lecture (comme Edge / Firefox).
     Reader,
+    /// Échap : sortie du plein écran d'une vidéo. Jamais retenue : la page
+    /// (et WebView2) la reçoivent aussi.
+    Escape,
+}
+
+impl Shortcut {
+    /// La touche est retenue par Nyx (la page ne la voit pas).
+    pub fn handled(self) -> bool {
+        self != Self::Escape
+    }
 }
 
 // Codes de touches virtuelles Win32 (`VK_*`).
 const VK_TAB: u32 = 0x09;
+const VK_ESCAPE: u32 = 0x1B;
 const VK_PRIOR: u32 = 0x21; // Page préc.
 const VK_NEXT: u32 = 0x22; // Page suiv.
 const VK_F6: u32 = 0x75;
@@ -46,6 +57,7 @@ pub fn shortcut(vk: u32, ctrl: bool, shift: bool) -> Option<Shortcut> {
         (VK_T, true, true) => Some(Shortcut::ReopenClosed),
         (VK_A, true, true) => Some(Shortcut::TabGrid),
         (VK_F9, false, false) => Some(Shortcut::Reader),
+        (VK_ESCAPE, false, false) => Some(Shortcut::Escape),
         _ => None,
     }
 }
@@ -69,6 +81,8 @@ mod tests {
         assert_eq!(shortcut(VK_A, true, true), Some(Shortcut::TabGrid));
         assert_eq!(shortcut(VK_F9, false, false), Some(Shortcut::Reader));
         assert_eq!(shortcut(VK_F9, true, false), None);
+        assert_eq!(shortcut(VK_ESCAPE, false, false), Some(Shortcut::Escape));
+        assert!(!Shortcut::Escape.handled() && Shortcut::NewTab.handled());
     }
 
     #[test]

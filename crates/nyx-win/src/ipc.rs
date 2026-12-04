@@ -117,6 +117,15 @@ pub enum ChromeMsg {
     Suggest { text: String, seq: u32, left: u32, width: u32 },
     /// Liste des suggestions fermée (Échap, perte du focus, choix fait).
     SuggestClose,
+    // ── NyxGuard : bouclier de la barre d'adresse (`app::guard`) ─────────
+    /// Bulle du bouclier ouverte / fermée (`left` : position du bouclier, px CSS).
+    Shield {
+        open: bool,
+        #[serde(default)]
+        left: u32,
+    },
+    /// Commande de la bulle.
+    ShieldAction { action: crate::bouclier::ShieldCmd },
 }
 
 impl ChromeMsg {
@@ -329,6 +338,8 @@ pub struct ChromeState {
     pub private: bool,
     /// « Rouvrir l'onglet fermé » possible (Ctrl+Maj+T).
     pub can_reopen: bool,
+    /// NyxGuard : bouclier de la barre d'adresse (`None` : page interne).
+    pub shield: Option<crate::bouclier::ShieldView>,
 }
 
 /// Script de mise à jour du chrome.
@@ -556,6 +567,24 @@ mod tests {
         assert!(!grid.is_locked_screen());
         let js = update_script(&ChromeState { private: true, can_reopen: true, ..ChromeState::default() });
         assert!(js.contains(r#""private":true,"canReopen":true"#), "{js}");
+    }
+
+    #[test]
+    fn parses_shield_commands() {
+        use crate::bouclier::{ShieldCmd, ShieldView};
+        assert_eq!(ChromeMsg::parse(r#"{"cmd":"shield","open":true,"left":96}"#), Some(ChromeMsg::Shield { open: true, left: 96 }));
+        assert_eq!(ChromeMsg::parse(r#"{"cmd":"shield","open":false}"#), Some(ChromeMsg::Shield { open: false, left: 0 }));
+        assert_eq!(
+            ChromeMsg::parse(r#"{"cmd":"shieldAction","action":"allowSite"}"#),
+            Some(ChromeMsg::ShieldAction { action: ShieldCmd::AllowSite })
+        );
+        for bad in [r#"{"cmd":"shield"}"#, r#"{"cmd":"shield","open":true,"left":-1}"#, r#"{"cmd":"shieldAction","action":"send"}"#] {
+            assert_eq!(ChromeMsg::parse(bad), None, "{bad}");
+        }
+        assert!(!ChromeMsg::Shield { open: true, left: 0 }.allowed_while_locked());
+        let shield = ShieldView { blocked: 3, allowed: false, host: "a.example".into(), open: true };
+        let js = update_script(&ChromeState { shield: Some(shield), ..ChromeState::default() });
+        assert!(js.contains(r#""shield":{"blocked":3,"allowed":false,"host":"a.example","open":true}"#), "{js}");
     }
 
     #[test]

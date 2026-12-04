@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Signaler un problème — NyxGuard</title>
+{{TOKENS}}
+<style>
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { background: var(--nyx-void); color: var(--nyx-text); }
+body { font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; padding: 0 0 64px; min-height: 100vh; }
+.wrap { max-width: 640px; margin: 0 auto; padding: 56px 28px 0; }
+h1 { font-size: 24px; font-weight: 300; letter-spacing: .06em; color: var(--nyx-star); }
+.sub { color: var(--nyx-dim); font-size: 13px; margin-top: 8px; line-height: 1.5; }
+textarea {
+    width: 100%; min-height: 320px; margin-top: 22px; padding: 14px; border-radius: 12px; resize: vertical;
+    background: var(--nyx-raised); border: 1px solid var(--nyx-border); color: var(--nyx-text); outline: none;
+    font-family: "Cascadia Mono", Consolas, monospace; font-size: 13px; line-height: 1.5;
+}
+textarea:focus { border-color: color-mix(in srgb, var(--nyx-aurora) 40%, transparent); }
+.actions { display: flex; gap: 10px; margin-top: 14px; align-items: center; }
+button {
+    padding: 8px 16px; border-radius: 10px; cursor: pointer; font: inherit; font-size: 13px;
+    background: color-mix(in srgb, var(--nyx-aurora) 12%, transparent); color: var(--nyx-aurora);
+    border: 1px solid color-mix(in srgb, var(--nyx-aurora) 40%, transparent);
+}
+#done { color: var(--nyx-dim); font-size: 12.5px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+    <h1>Signaler un problème</h1>
+    <p class="sub">Note préparée sur cet ordinateur : rien n'est envoyé. Complétez-la, copiez-la, puis gardez-la ou
+        transmettez-la vous-même si vous le souhaitez.</p>
+    <textarea id="note" spellcheck="false" aria-label="Note"></textarea>
+    <div class="actions">
+        <button type="button" id="copy">Copier la note</button>
+        <span id="done" role="status" aria-live="polite"></span>
+    </div>
+</div>
+<script>
+(function () {
+    'use strict';
+    // Paramètres posés par Nyx (bouclier::report_url) : lus en texte seulement.
+    var q = new URLSearchParams(location.search);
+    var get = function (k, max) { return String(q.get(k) || '').slice(0, max || 200); };
+    var page = get('u', 2000);
+    var host = '';
+    try { host = new URL(page).hostname; } catch (e) { host = ''; }
+    var level = get('l') === 'strict' ? 'Strict' : 'Standard';
+    var lines = [
+        'Signaler un problème — NyxGuard (Windows)',
+        '',
+        'Adresse : ' + page,
+        'Site : ' + host,
+        'Éléments bloqués sur la page : ' + (parseInt(get('n'), 10) || 0),
+        'Niveau : ' + level,
+        'Site autorisé : ' + (get('a') === '1' ? 'oui' : 'non'),
+        'Listes : ' + (get('d') || 'intégrées seulement'),
+        'Version de Nyx : ' + get('v', 40),
+        '',
+        'Ce qui ne marche pas :',
+        '(contenu manquant, vidéo qui ne démarre pas, bouton sans effet, pub qui passe…)',
+        '',
+    ];
+    var note = document.getElementById('note');
+    note.value = lines.join('\n');
+    var done = document.getElementById('done');
+    document.getElementById('copy').addEventListener('click', function () {
+        var ok = function () { done.textContent = 'Note copiée.'; };
+        var fallback = function () { note.select(); done.textContent = 'Texte sélectionné : Ctrl+C pour le copier.'; };
+        if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(note.value).then(ok, fallback);
+        else fallback();
+    });
+    note.focus();
+    note.setSelectionRange(note.value.length, note.value.length);
+})();
+</script>
+</body>
+</html>

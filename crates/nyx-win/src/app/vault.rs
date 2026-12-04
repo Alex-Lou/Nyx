@@ -474,7 +474,8 @@ impl App {
                     &self.devices,
                     &self.about_html(),
                     &self.coffre_section(),
-                    &format!("{}{}", self.onglets_section(), self.contenu_settings_html()),
+                    // Onglets, contenu, puis NyxGuard (`app::bouclier`), juste avant « Pays bloqués ».
+                    &format!("{}{}{}", self.onglets_section(), self.contenu_settings_html(), self.bouclier_settings_html()),
                 ))
             }
             (Some(_), Page::Bookmarks) => Asset::page(nyx_core::pages::bookmarks::page_html(&self.bookmarks.borrow())),
@@ -544,6 +545,7 @@ impl App {
             Action::Coffre(op) => self.on_coffre_action(op),
             Action::Onglets(op) => self.on_tabs_op(op),
             Action::Confort(op) => self.on_confort_action(op),
+            Action::Bouclier(op) => self.on_bouclier_action(op),
             Action::BlockedTldsReset => {
                 self.set_blocked_tld(None);
                 if let Some(t) = self.tabs.get(tab) {

@@ -20,6 +20,7 @@
 //! Le câblage COM (événements WebView2) vit dans `webview2.rs`.
 
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use nyx_core::guard_api;
@@ -46,6 +47,43 @@ pub const DIALOG_WINDOW: Duration = Duration::from_secs(10);
 const APP_NAV_WINDOW: Duration = Duration::from_secs(30);
 /// Dialogues mémorisés au plus (au-delà, les plus anciens sont oubliés).
 const MAX_DIALOG_TIMES: usize = 8;
+/// Bouclier de la barre d'adresse : compteur rafraîchi au plus toutes les…
+pub const NOTIFY_EVERY: Duration = Duration::from_millis(500);
+
+/// Éléments bloqués depuis l'installation, tous onglets (compteur des
+/// Paramètres ; relu et écrit par `app::guard`).
+static TOTAL: AtomicU64 = AtomicU64::new(0);
+
+/// Compteur total courant.
+pub fn total() -> u64 {
+    TOTAL.load(Ordering::Relaxed)
+}
+
+/// Compteur total relu des préférences au démarrage.
+pub fn set_total(n: u64) {
+    TOTAL.store(n, Ordering::Relaxed);
+}
+
+/// Économie de données : script partagé avec Android (cadres d'images à
+/// cliquer, médias sans lecture automatique), posé seulement si le réglage
+/// est actif. Les images sont refusées par `webview2` (filtre réseau).
+pub const DATASAVER_JS: &str = include_str!("../../../assets/datasaver/datasaver.js");
+
+static DATASAVER: AtomicBool = AtomicBool::new(false);
+
+/// Réglage « Économie de données » (préférence locale).
+pub fn datasaver_enabled() -> bool {
+    DATASAVER.load(Ordering::Relaxed)
+}
+
+pub fn set_datasaver(on: bool) {
+    DATASAVER.store(on, Ordering::Relaxed);
+}
+
+/// Script de début de document de l'économie de données, si actif.
+pub fn datasaver_script() -> Option<String> {
+    datasaver_enabled().then(|| DATASAVER_JS.to_owned())
+}
 
 // ── Script de page et canal ──────────────────────────────────────────────
 
@@ -89,6 +127,17 @@ impl Secrets {
     /// Corps d'un message de la page, s'il vient bien du pont.
     pub fn inbound<'a>(&self, raw: &'a str) -> Option<&'a str> {
         raw.strip_prefix(self.inbound.as_str())
+    }
+
+    /// Message de l'économie de données (`nyxdatasaver` du pont : corps
+    /// préfixé de `D`), s'il vient bien du pont.
+    pub fn datasaver<'a>(&self, raw: &'a str) -> Option<&'a str> {
+        self.inbound(raw)?.strip_prefix('D')
+    }
+
+    /// Réponse de l'économie de données adressée au document `frame_url`.
+    pub fn outbound_datasaver(&self, frame_url: &str, payload: &str) -> Option<String> {
+        self.outbound(frame_url, &format!("D{payload}"))
     }
 
     /// Réponse `payload` adressée au document d'origine `frame_url`.
@@ -216,6 +265,10 @@ impl DialogKind {
 pub struct TabGuard {
     /// Éléments bloqués sur la page en cours (requêtes, fenêtres, stickers…).
     pub blocked: u32,
+    /// Compteur de la page précédente (Paramètres ouverts dans l'onglet).
+    pub previous: u32,
+    /// Dernier compteur signalé au chrome (bouclier) et quand.
+    notified: Option<(u32, Instant)>,
     tap: Option<(String, Instant)>,
     popup: Option<(String, Instant)>,
     dialogs: VecDeque<Instant>,
@@ -236,13 +289,29 @@ pub struct TabGuard {
 impl TabGuard {
     /// Nouveau document principal : compteurs de la page remis à zéro.
     pub fn new_document(&mut self) {
+        self.previous = self.blocked;
         self.blocked = 0;
+        self.notified = None;
         self.unload_dialogs = 0;
         self.dialogs.clear();
     }
 
     pub fn count(&mut self) {
         self.blocked = self.blocked.saturating_add(1);
+        TOTAL.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Compteur changé depuis le dernier signal, et pas plus d'un signal
+    /// par [`NOTIFY_EVERY`] : prévenir l'app (bouclier de la barre).
+    pub fn take_notify(&mut self, now: Instant) -> bool {
+        let due = match self.notified {
+            Some((n, at)) => n != self.blocked && now.saturating_duration_since(at) >= NOTIFY_EVERY,
+            None => self.blocked > 0,
+        };
+        if due {
+            self.notified = Some((self.blocked, now));
+        }
+        due
     }
 
     /// Chargement décidé par l'app (barre d'adresse, favori, Accueil,
@@ -616,6 +685,37 @@ mod tests {
         assert!(js.contains("taps: true"));
         assert_ne!(Secrets::random(), Secrets::random());
         assert_eq!(format!("{s:?}"), "Secrets(…)");
+    }
+
+    #[test]
+    fn counters_and_notifications() {
+        let before = total();
+        let mut g = TabGuard::default();
+        let now = Instant::now();
+        assert!(!g.take_notify(now), "rien de bloqué");
+        g.count();
+        g.count();
+        assert!(total() >= before + 2);
+        assert!(g.take_notify(now));
+        assert!(!g.take_notify(now), "déjà signalé");
+        g.count();
+        assert!(!g.take_notify(now + Duration::from_millis(100)), "trop tôt");
+        assert!(g.take_notify(now + NOTIFY_EVERY));
+        g.new_document();
+        assert_eq!((g.blocked, g.previous), (0, 3));
+        assert!(!g.take_notify(now + NOTIFY_EVERY * 4));
+    }
+
+    #[test]
+    fn datasaver_channel() {
+        let s = secrets();
+        assert_eq!(s.datasaver(&format!("{}D{}", s.inbound, r#"{"t":"hello"}"#)), Some(r#"{"t":"hello"}"#));
+        assert_eq!(s.datasaver(&format!("{}{}", s.inbound, r#"{"t":"init"}"#)), None, "message NyxGuard");
+        assert_eq!(s.datasaver(r#"D{"t":"img","u":"https://x.example/a.png"}"#), None, "sans le secret");
+        assert_eq!(
+            s.outbound_datasaver("https://a.example/x", "{}").as_deref(),
+            Some(format!("{}https://a.example\nD{{}}", s.outbound).as_str())
+        );
     }
 
     #[test]

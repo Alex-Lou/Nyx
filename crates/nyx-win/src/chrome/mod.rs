@@ -16,3 +16,7 @@ pub const JS: &str = include_str!("chrome.js");
 /// fermé ») : fichiers à part, chargés avant `chrome.js`.
 pub const ONGLETS_CSS: &str = include_str!("onglets.css");
 pub const ONGLETS_JS: &str = include_str!("onglets.js");
+/// NyxGuard : bouclier de la barre d'adresse (compteur, bulle). Chargé
+/// avant `chrome.js`.
+pub const BOUCLIER_CSS: &str = include_str!("bouclier.css");
+pub const BOUCLIER_JS: &str = include_str!("bouclier.js");

@@ -52,6 +52,9 @@ pub enum MenuCmd {
     AddHome,
     /// « Ne pas assombrir ce site » / « Assombrir ce site ».
     DarkSite,
+    // ── Vidéo (`app::guard`, `media`) ──
+    /// « Vidéo en incrustation » (picture-in-picture).
+    Pip,
 }
 
 impl MenuCmd {
@@ -170,6 +173,13 @@ pub fn content_entries(url: &str, dark: Option<bool>) -> Vec<MenuEntry> {
     out
 }
 
+// ── Vidéo ───────────────────────────────────────────────────────────────
+
+/// Entrée « Vidéo en incrustation » (pages web seulement).
+pub fn media_entries(url: &str) -> Vec<MenuEntry> {
+    vec![MenuEntry { cmd: MenuCmd::Pip, label: "Vidéo en incrustation".into(), enabled: can_inspect(url) }]
+}
+
 /// Hauteur logique du menu : [onglets + séparateur] + entrées + ligne zoom
 /// + séparateur + pied.
 pub fn height(view: &MenuView) -> f64 {
@@ -285,6 +295,15 @@ mod tests {
         let base = height(&v);
         v.items.extend(content_entries("https://a.b/", Some(true)));
         assert_eq!(height(&v), base + 3.0 * ITEM_HEIGHT);
+    }
+
+    #[test]
+    fn media_entry_follows_the_page() {
+        let web = media_entries("https://video.example/watch");
+        assert_eq!((web[0].cmd, web[0].label.as_ref(), web[0].enabled), (MenuCmd::Pip, "Vidéo en incrustation", true));
+        assert!(!media_entries(nav::NEWTAB_URL)[0].enabled && !media_entries("")[0].enabled);
+        assert_eq!(serde_json::from_str::<MenuCmd>(r#""pip""#).ok(), Some(MenuCmd::Pip));
+        assert!(!MenuCmd::Pip.keeps_open());
     }
 
     #[test]
