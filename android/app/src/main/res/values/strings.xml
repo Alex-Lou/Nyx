@@ -194,6 +194,8 @@
     <!-- Réglages : navigation, applis -->
     <string name="settings_browsing">Navigation</string>
     <string name="settings_appearance">Apparence</string>
+    <string name="settings_restore_tabs">Rouvrir les onglets au démarrage</string>
+    <string name="settings_restore_tabs_desc">Vos onglets (hors navigation privée) reviennent après un arrêt de Nyx par Android ou une mise à jour. Ils sont enregistrés chiffrés sur ce téléphone ; seul l\'onglet affiché se recharge, les autres au premier passage.</string>
     <string name="settings_video_pip">Miniature automatique des vidéos</string>
     <string name="settings_video_pip_desc">Une vidéo regardée (son actif) continue dans une miniature quand vous quittez Nyx avec le bouton d\'accueil. Fermer la miniature met la vidéo en pause.</string>
     <string name="settings_follow_wuos">Suivre le thème de WuOS</string>

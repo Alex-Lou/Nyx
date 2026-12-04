@@ -84,6 +84,15 @@ class MainActivity : AppCompatActivity() {
      */
     private val setup = WebViewSetup(this) { it in tabs }
 
+    /** Onglets enregistrés (chiffrés) pour les retrouver au prochain lancement. */
+    private val session = TabSession(this) { sessionSnapshot() }
+
+    /** Restauration en cours : splash maintenu, rien n'est enregistré. */
+    private var restoring = false
+
+    /** Dernier onglet affiché (onglet actif enregistré par [session]). */
+    private var lastShown: BrowserTab? = null
+
     /** Favoris / Historique / Mots de passe : l'URL choisie s'ouvre dans l'onglet courant. */
     private val libraryLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -143,7 +152,7 @@ class MainActivity : AppCompatActivity() {
             override fun handleOnBackPressed() = onBack()
         })
 
-        openTab(viewIntentUrl(intent))
+        startSession(splash)
         // Coffre : ouverture silencieuse (clé d'appareil), sinon bienvenue
         // ou mot de passe principal. La navigation n'attend pas.
         VaultDialogs.start(this) {
@@ -222,7 +231,7 @@ class MainActivity : AppCompatActivity() {
         findBar.setBackgroundColor(p.surface)
         findCount.setTextColor(p.text2)
         progress.progressTintList = ColorStateList.valueOf(p.accent)
-        for (tab in tabs) tab.webView.setBackgroundColor(p.canvas)
+        for (tab in tabs) tab.webViewOrNull?.setBackgroundColor(p.canvas)
     }
 
     /**
@@ -231,7 +240,10 @@ class MainActivity : AppCompatActivity() {
      */
     private fun onPaletteChanged() {
         applyPalette()
-        for (tab in tabs) if (NewTabPage.isNewTab(tab.pageUrl)) NewTabPage.applyLive(this, tab.webView)
+        for (tab in tabs) {
+            val webView = tab.webViewOrNull ?: continue
+            if (NewTabPage.isNewTab(tab.pageUrl)) NewTabPage.applyLive(this, webView)
+        }
     }
 
     // ── Barre d'outils ─────────────────────────────────────────────────────
@@ -417,6 +429,7 @@ class MainActivity : AppCompatActivity() {
         val on = !tab.desktop
         DesktopMode.remember(this, tab.pageUrl, on)
         setup.setDesktop(tab, on, reload = true)
+        session.scheduleSave()
         NyxToast.show(this, if (on) R.string.desktop_on else R.string.desktop_off)
     }
 
@@ -565,22 +578,71 @@ class MainActivity : AppCompatActivity() {
         refreshTabCount()
     }
 
+    // ── Session (« Retrouver ses onglets », cf. TabSession) ──────────────
+
+    /**
+     * Démarrage : un lien reçu d'une autre appli s'ouvre aussitôt ; les
+     * onglets enregistrés sont relus hors du thread UI (splash maintenu le
+     * temps de cette lecture) puis rangés derrière lui.
+     */
+    private fun startSession(splash: SplashScreen) {
+        val incoming = viewIntentUrl(intent)
+        if (!TabSession.enabled(this)) {
+            TabSession.discard(this)
+            session.skipRestore()
+            openTab(incoming)
+            return
+        }
+        if (incoming != null) openTab(incoming)
+        restoring = true
+        splash.setKeepOnScreenCondition { restoring }
+        session.restore { onRestored(it) }
+    }
+
+    /**
+     * Onglets relus : recréés en sommeil (aucune WebView), dans l'ordre,
+     * avant ceux ouverts entre-temps. Seul l'onglet actif est chargé — et
+     * seulement si aucun lien entrant n'est déjà au premier plan.
+     */
+    private fun onRestored(saved: TabSession.Snapshot?) {
+        restoring = false
+        if (isFinishing || isDestroyed) return
+        val restored = saved?.tabs.orEmpty().map { s ->
+            BrowserTab().apply {
+                pageUrl = s.url.ifEmpty { NewTabPage.URL }
+                title = s.title
+                desktop = s.desktop
+            }
+        }
+        tabs.addAll(0, restored)
+        when {
+            current != null -> refreshTabCount()
+            restored.isNotEmpty() -> switchTo(restored[(saved?.active ?: 0).coerceIn(restored.indices)])
+            else -> openTab(null)
+        }
+        session.scheduleSave()
+    }
+
+    /** Instantané enregistré par [session] (thread UI). */
+    private fun sessionSnapshot(): TabSession.Snapshot {
+        val saved = ArrayList<TabSession.Saved>(tabs.size)
+        var active = 0
+        for (tab in tabs) {
+            val entry = TabSession.entry(tab.pageUrl, tab.title, tab.desktop)
+            if (entry != null) saved.add(entry)
+            // Onglet actif non enregistrable (page NyxGuard) : son voisin.
+            if (tab === lastShown) active = (saved.size - 1).coerceAtLeast(0)
+        }
+        return TabSession.Snapshot(saved, active)
+    }
+
     // ── Onglets ────────────────────────────────────────────────────────────
 
     /** `foreground = false` : popup autorisé par NyxGuard, ouvert sans quitter la page. */
     private fun openTab(url: String?, foreground: Boolean = true) {
-        // Contexte thématisé : prefers-color-scheme suit le `light` de WuOS.
-        val webView = WebView(NyxTheme.ui(this))
-        val tab = BrowserTab(webView)
+        val tab = BrowserTab()
         val target = url ?: VaultRepo.homeUrl().ifEmpty { NewTabPage.URL }
-        setup.configure(tab, target)
-        webView.webViewClient = TabClient(tab)
-        webView.webChromeClient = TabChromeClient(tab)
-        webView.setFindListener { activeMatchOrdinal, numberOfMatches, _ ->
-            onFindResult(tab, activeMatchOrdinal, numberOfMatches)
-        }
-        capture.attach(webView)
-        pip.attach(webView)
+        val webView = createWebView(tab, target)
         tabs.add(tab)
         if (foreground) {
             switchTo(tab)
@@ -590,17 +652,49 @@ class MainActivity : AppCompatActivity() {
             NyxToast.show(this, R.string.guard_popup_tab)
         }
         load(tab, target)
+        session.scheduleSave()
+    }
+
+    /** WebView de [tab] (neuf ou en sommeil), configurée pour [initialUrl]. */
+    private fun createWebView(tab: BrowserTab, initialUrl: String): WebView {
+        // Contexte thématisé : prefers-color-scheme suit le `light` de WuOS.
+        val webView = WebView(NyxTheme.ui(this))
+        tab.wake(webView)
+        setup.configure(tab, initialUrl)
+        webView.webViewClient = TabClient(tab)
+        webView.webChromeClient = TabChromeClient(tab)
+        webView.setFindListener { activeMatchOrdinal, numberOfMatches, _ ->
+            onFindResult(tab, activeMatchOrdinal, numberOfMatches)
+        }
+        capture.attach(webView)
+        pip.attach(webView)
+        return webView
+    }
+
+    /**
+     * Onglet restauré affiché pour la première fois : WebView créée, mode
+     * ordinateur enregistré repris, page rechargée (NyxGuard compris).
+     */
+    private fun wake(tab: BrowserTab) {
+        val url = tab.pageUrl.ifEmpty { NewTabPage.URL }
+        val desktop = tab.desktop
+        createWebView(tab, url)
+        setup.setDesktop(tab, desktop, reload = false)
+        tab.webView.loadUrl(setup.guardLoad(tab, url))
     }
 
     private fun switchTo(tab: BrowserTab) {
         val previous = current
         setup.fullscreenTab?.let { if (it !== tab) setup.exitFullscreen(notifyPage = true) }
         if (previous !== tab) closeFindBar()
-        if (previous != null && previous !== tab) {
-            previous.webView.onPause()
-            container.removeView(previous.webView)
+        previous?.webViewOrNull?.takeIf { previous !== tab }?.let {
+            it.onPause()
+            container.removeView(it)
         }
+        if (tab.isDormant) wake(tab)
         current = tab
+        lastShown = tab
+        session.scheduleSave()
         if (tab.webView.parent == null) {
             container.addView(
                 tab.webView,
@@ -621,19 +715,21 @@ class MainActivity : AppCompatActivity() {
         tabs.removeAt(index)
         releaseTab(tab)
         if (current === tab) current = null
-        setup.destroyWebView(tab.webView)
+        if (lastShown === tab) lastShown = null
+        tab.webViewOrNull?.let { setup.destroyWebView(it) }
         when {
             tabs.isEmpty() -> openTab(null)
             current == null -> switchTo(tabs[minOf(index, tabs.size - 1)])
             else -> refreshTabCount()
         }
+        session.scheduleSave()
     }
 
     /** Rend la main à la page : aucun callback WebView ne survit à l'onglet. */
     private fun releaseTab(tab: BrowserTab) {
         if (tab === current) closeFindBar()
         setup.releaseTab(tab)
-        pip.detach(tab.webView)
+        tab.webViewOrNull?.let { pip.detach(it) }
     }
 
     // ── Sélecteur d'onglets ────────────────────────────────────────────────
@@ -793,10 +889,12 @@ class MainActivity : AppCompatActivity() {
         if (!isInPictureInPictureMode) current?.webView?.onPause()
         CookieManager.getInstance().flush()
         NyxGuardAndroid.flush()
+        session.flush()
         super.onPause()
     }
 
     override fun onStop() {
+        session.flush()
         // Miniature fermée : vidéo en pause, WebView mise au repos.
         if (pipSession) {
             pipSession = false
@@ -831,12 +929,14 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         UpdateChecker.removeListener(onUpdateState)
         capture.release()
+        session.release()
         for (tab in tabs) {
             releaseTab(tab)
-            setup.destroyWebView(tab.webView)
+            tab.webViewOrNull?.let { setup.destroyWebView(it) }
         }
         tabs.clear()
         current = null
+        lastShown = null
         super.onDestroy()
     }
 
@@ -861,6 +961,7 @@ class MainActivity : AppCompatActivity() {
                 refreshAddress()
                 refreshNav()
             }
+            session.scheduleSave()
         }
 
         override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
@@ -872,6 +973,8 @@ class MainActivity : AppCompatActivity() {
                 refreshAddress()
                 refreshNav()
             }
+            // Navigations internes à la page (history.pushState) : pas de onPageFinished.
+            session.scheduleSave()
         }
 
         /** Renderer mort : la WebView est inutilisable, on la remplace. */
@@ -887,6 +990,7 @@ class MainActivity : AppCompatActivity() {
         override fun onReceivedTitle(view: WebView, title: String?) {
             tab.title = title ?: ""
             VaultRepo.retitle(tab, tab.pageUrl, tab.title)
+            session.scheduleSave()
         }
     }
 

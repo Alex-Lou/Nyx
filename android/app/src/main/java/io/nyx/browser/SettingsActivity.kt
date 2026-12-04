@@ -38,6 +38,7 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var home: EditText
     private lateinit var adblock: SwitchCompat
     private lateinit var savePasswords: SwitchCompat
+    private lateinit var restoreTabs: SwitchCompat
     private lateinit var desktopDefault: SwitchCompat
     private lateinit var videoPip: SwitchCompat
     private lateinit var guard: GuardSettings
@@ -163,6 +164,21 @@ class SettingsActivity : AppCompatActivity() {
         buildAppearance()
 
         content.addView(NyxUi.section(this, getString(R.string.settings_browsing)))
+        // « Retrouver ses onglets » (TabSession) : actif par défaut.
+        restoreTabs = SwitchCompat(this).apply {
+            text = getString(R.string.settings_restore_tabs)
+            textSize = 15f
+            setTextColor(NyxUi.color(this@SettingsActivity, R.color.nyx_text))
+            val pad = NyxUi.dp(this@SettingsActivity, 16)
+            setPadding(pad, pad / 2, pad, 0)
+            NyxTheme.tint(this, NyxTheme.of(this@SettingsActivity))
+            setOnCheckedChangeListener { _, checked ->
+                if (!applying) TabSession.setEnabled(this@SettingsActivity, checked)
+            }
+        }
+        content.addView(restoreTabs, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        content.addView(noteView(getString(R.string.settings_restore_tabs_desc)))
+
         desktopDefault = SwitchCompat(this).apply {
             text = getString(R.string.settings_desktop_default)
             textSize = 15f
@@ -284,6 +300,15 @@ class SettingsActivity : AppCompatActivity() {
         })
     }
 
+    /** Explication atténuée sous un réglage. */
+    private fun noteView(text: String): TextView = TextView(this).apply {
+        this.text = text
+        textSize = 13f
+        setTextColor(NyxUi.color(this@SettingsActivity, R.color.nyx_dim))
+        val pad = NyxUi.dp(this@SettingsActivity, 16)
+        setPadding(pad, 0, pad, pad / 2)
+    }
+
     private fun addSwitch(label: String): SwitchCompat {
         val s = SwitchCompat(this).apply {
             text = label
@@ -314,6 +339,7 @@ class SettingsActivity : AppCompatActivity() {
         adblock.isEnabled = open
         savePasswords.isChecked = s.savePasswords
         savePasswords.isEnabled = open
+        restoreTabs.isChecked = TabSession.enabled(this)
         desktopDefault.isChecked = DesktopMode.defaultOn(this)
         videoPip.isChecked = VideoPip.enabled(this)
         applying = false

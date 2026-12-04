@@ -8,8 +8,31 @@ import android.webkit.WebView
 import androidx.webkit.ScriptHandler
 import java.util.concurrent.atomic.AtomicInteger
 
-/** Un onglet = une WebView + l'état affiché dans la barre et le sélecteur. */
-class BrowserTab(val webView: WebView) {
+/**
+ * Un onglet = une WebView + l'état affiché dans la barre et le sélecteur.
+ *
+ * Onglet restauré ([TabSession]) : « en sommeil », sans WebView, jusqu'à
+ * son premier affichage ([wake]) — seuls [pageUrl], [title] et [desktop]
+ * sont connus. Hors [MainActivity], un onglet a toujours sa WebView.
+ */
+class BrowserTab(webView: WebView? = null) {
+
+    /** WebView de l'onglet, `null` tant qu'il est en sommeil. */
+    var webViewOrNull: WebView? = webView
+        private set
+
+    /** WebView de l'onglet ; à n'appeler que sur un onglet réveillé. */
+    val webView: WebView
+        get() = checkNotNull(webViewOrNull) { "Onglet en sommeil" }
+
+    val isDormant: Boolean get() = webViewOrNull == null
+
+    /** Premier affichage d'un onglet en sommeil : sa WebView, une seule fois. */
+    fun wake(view: WebView) {
+        check(webViewOrNull == null) { "Onglet déjà réveillé" }
+        webViewOrNull = view
+    }
+
     /**
      * URL du document principal, lue depuis les threads réseau
      * (`shouldInterceptRequest`) — les méthodes de WebView, elles, ne sont
