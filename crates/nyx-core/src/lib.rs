@@ -12,6 +12,7 @@ pub mod downloads;
 pub mod filter_lists;
 pub mod guard_api;
 pub mod hsts_policy;
+pub mod home_shortcuts;
 pub mod https_first;
 pub mod import;
 pub mod magic_bytes;
