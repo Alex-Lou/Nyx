@@ -9,7 +9,8 @@
 //! `{"op":"cosmetic","frame","top"}`, `{"op":"scriptlets","url"}`,
 //! `{"op":"generic","frame","top","msg"}`, `{"op":"allowed","url","opener","anchor"}`,
 //! `{"op":"tabunder","url","from","anchor","popup"}`, `{"op":"dialog","kind","frame","top","shown"}`,
-//! `{"op":"ws","url","frame","top"}`. Réponse : `{"r": …}`.
+//! `{"op":"ws","url","frame","top"}`, `{"op":"page","frame","top","msg"}`
+//! (message du script de page, comme le pont Windows). Réponse : `{"r": …}`.
 
 use std::io::{BufRead, Write};
 
@@ -48,6 +49,10 @@ fn main() {
                 q.get("shown").and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok()).unwrap_or(0)
             )),
             "ws" => json!(guard_api::websocket_blocked(&s("url"), &s("frame"), &s("top"))),
+            "page" => {
+                let p = guard_api::page_message(&s("frame"), &s("top"), &s("msg"));
+                json!({ "reply": p.reply, "blocked": p.blocked, "tap": p.tap })
+            }
             "type" => json!(nyx_ffi::resource_type_full(&s("url"), &s("accept"), &s("dest"))),
             _ => Value::Null,
         };

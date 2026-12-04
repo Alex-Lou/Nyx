@@ -33,6 +33,16 @@ mod resources;
 
 pub use preprocess::{preprocess, split_popup};
 
+/// Réponse neutre `data:<mime>;base64,<…>` ([`Decision::Redirect`]) →
+/// `(mime, octets)`, pour les coquilles qui servent la réponse elles-mêmes
+/// (WebView2). `None` si ce n'est pas une telle URL.
+pub fn redirect_parts(data: &str) -> Option<(&str, Vec<u8>)> {
+    let (head, body) = data.strip_prefix("data:")?.split_once(',')?;
+    let mime = head.strip_suffix(";base64")?;
+    let mime = mime.split(';').next().filter(|m| !m.is_empty()).unwrap_or("application/octet-stream");
+    Some((mime, resources::base64_decode(body)?))
+}
+
 /// Nature d'une liste : décide des moteurs qui la reçoivent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ListKind {

@@ -25,7 +25,7 @@
 //! Mises à jour intégrées : module [`update_api`] + `jni_exports::update`
 //! (`Java_io_nyx_browser_NyxUpdate_*`) ; confiance dans `nyx-update`.
 
-use std::sync::{OnceLock, RwLock};
+use std::sync::RwLock;
 
 use nyx_core::adfilter;
 use nyx_core::download_policy;
@@ -41,7 +41,6 @@ pub mod update_api;
 pub mod vault_api;
 pub mod webapp_api;
 
-static GUARD: OnceLock<NyxGuard> = OnceLock::new();
 /// Réglages courants (coffre ouvert) ; `None` = défauts.
 static SETTINGS: RwLock<Option<AppSettings>> = RwLock::new(None);
 
@@ -60,8 +59,9 @@ pub fn set_app_settings(s: AppSettings) {
     }
 }
 
+/// Garde intégrée, partagée avec [`guard_api`] (une seule par processus).
 pub(crate) fn guard() -> &'static NyxGuard {
-    GUARD.get_or_init(NyxGuard::new)
+    guard_api::guard()
 }
 
 /// Construit le moteur depuis les listes gzippées intégrées, seulement si

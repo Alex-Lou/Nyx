@@ -8,6 +8,7 @@ pub mod cookie_policy;
 pub mod domain_risk;
 pub mod download_policy;
 pub mod downloads;
+pub mod guard_api;
 pub mod hsts_policy;
 pub mod import;
 pub mod magic_bytes;
