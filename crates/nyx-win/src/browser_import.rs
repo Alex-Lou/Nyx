@@ -385,6 +385,8 @@ impl Session {
             return;
         };
         if cancel {
+            // « Annuler » arrête tout : pas de guide des mots de passe ensuite.
+            self.queue.clear();
             for t in self.tasks.iter_mut().skip(i) {
                 if matches!(t.state, TaskState::Pending | TaskState::Running { .. }) {
                     t.pending.clear();
@@ -896,7 +898,7 @@ mod tests {
         let vault = Vault::open(&t.path("v.db"), "pw").expect("vault");
         let bm = bookmarks::new();
         let mut s = Session::new(detect(&t.roots()));
-        s.start(&[choice("chrome", true, true, false), choice("firefox", true, true, false)]).expect("start");
+        s.start(&[choice("chrome", true, true, true), choice("firefox", true, true, false)]).expect("start");
         s.step(&bm, &vault);
         s.step(&bm, &vault);
         assert!(matches!(s.view().tasks[1].state, TaskState::Failed { .. }));
