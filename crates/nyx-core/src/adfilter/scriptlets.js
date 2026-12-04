@@ -193,12 +193,12 @@ function nyxDefuseTimer(name, pattern, delay) {
   });
 }
 
-/// nano-setInterval-booster.js nano-sib.js deps=nyx-pattern.fn,nyx-boost.fn
+/// nano-setInterval-booster.js nano-sib.js adjust-setInterval.js deps=nyx-pattern.fn,nyx-boost.fn
 function nanoSetIntervalBooster(needle, delay, boost) {
   nyxBoostTimer('setInterval', needle, delay, boost);
 }
 
-/// nano-setTimeout-booster.js nano-stb.js deps=nyx-pattern.fn,nyx-boost.fn
+/// nano-setTimeout-booster.js nano-stb.js adjust-setTimeout.js deps=nyx-pattern.fn,nyx-boost.fn
 function nanoSetTimeoutBooster(needle, delay, boost) {
   nyxBoostTimer('setTimeout', needle, delay, boost);
 }
@@ -524,4 +524,314 @@ function nyxStorage(where, key, value) {
     const s = window[where];
     if (v === null || v === undefined) s.removeItem(key); else s.setItem(key, v);
   } catch (e) { }
+}
+
+/// nyx-rewrite.fn deps=nyx-pattern.fn
+function nyxRewrite(urlPattern, transform) {
+  // Réécrit le texte des réponses fetch / XHR dont l'URL correspond.
+  // `transform(texte, url)` rend le nouveau texte, ou `null` (inchangé).
+  const urlPat = nyxPattern(urlPattern);
+  if (window.fetch) {
+    window.fetch = new Proxy(window.fetch, {
+      apply(target, self, args) {
+        const p = Reflect.apply(target, self, args);
+        let url = '';
+        try { url = args[0] instanceof Request ? args[0].url : String(args[0]); } catch (e) { }
+        if (!urlPat.test(url)) return p;
+        return p.then((res) => res.clone().text().then((text) => {
+          const out = transform(text, url);
+          if (out === null || out === text) return res;
+          return new Response(out, { status: res.status, statusText: res.statusText, headers: res.headers });
+        }).catch(() => res));
+      },
+    });
+  }
+  const proto = XMLHttpRequest.prototype;
+  const urls = new WeakMap();
+  const done = new WeakMap();
+  proto.open = new Proxy(proto.open, {
+    apply(target, self, args) {
+      try { urls.set(self, String(args[1])); done.delete(self); } catch (e) { }
+      return Reflect.apply(target, self, args);
+    },
+  });
+  const hook = (prop) => {
+    const desc = Object.getOwnPropertyDescriptor(proto, prop);
+    if (!desc || !desc.get) return;
+    Object.defineProperty(proto, prop, {
+      configurable: true,
+      enumerable: desc.enumerable,
+      get() {
+        const v = desc.get.call(this);
+        if (this.readyState !== 4 || typeof v !== 'string') return v;
+        const url = urls.get(this);
+        if (url === undefined || !urlPat.test(url)) return v;
+        let c = done.get(this);
+        if (!c || c.src !== v) {
+          let out = null;
+          try { out = transform(v, url); } catch (e) { }
+          c = { src: v, out: out === null ? v : out };
+          done.set(this, c);
+        }
+        return c.out;
+      },
+    });
+  };
+  hook('responseText');
+  hook('response');
+}
+
+/// json-prune-fetch-response.js deps=nyx-json-rewrite.fn
+function jsonPruneFetchResponse(props, required, key, value) {
+  nyxJsonRewrite(props, required, key, value);
+}
+
+/// json-prune-xhr-response.js deps=nyx-json-rewrite.fn
+function jsonPruneXhrResponse(props, required, key, value) {
+  nyxJsonRewrite(props, required, key, value);
+}
+
+/// nyx-json-rewrite.fn deps=nyx-prune.fn,nyx-rewrite.fn,nyx-pattern.fn
+function nyxJsonRewrite(props, required, key, value) {
+  const prune = nyxPruner(props, required);
+  if (!prune) return;
+  // `propsToMatch, url:…` : seules les réponses de ces URL sont visées.
+  const url = key === 'propsToMatch' && value ? String(value).replace(/^url:/, '') : '';
+  nyxRewrite(url, (text) => {
+    const t = text.trimStart();
+    if (t[0] !== '{' && t[0] !== '[') return null;
+    let obj;
+    try { obj = JSON.parse(text); } catch (e) { return null; }
+    return JSON.stringify(prune(obj));
+  });
+}
+
+/// m3u-prune.js deps=nyx-rewrite.fn,nyx-pattern.fn
+function m3uPrune(pattern, urlPattern) {
+  // Segments publicitaires d'une liste HLS (.m3u8) : la ligne visée et son
+  // #EXTINF (ou l'URI qui suit un #EXTINF visé) disparaissent. Une regex
+  // multiligne (drapeaux s / m) s'applique au texte entier.
+  if (!pattern) return;
+  const m = /^\/(.+)\/([gimsu]*)$/.exec(String(pattern));
+  let whole = null;
+  if (m && (m[2].includes('s') || m[2].includes('m') || m[1].includes('\\n'))) {
+    try { whole = new RegExp(m[1], m[2].includes('g') ? m[2] : m[2] + 'g'); } catch (e) { return; }
+  }
+  const line = nyxPattern(pattern);
+  nyxRewrite(urlPattern, (text) => {
+    if (!text.startsWith('#EXTM3U')) return null;
+    if (whole) return text.replace(whole, '');
+    const lines = text.split('\n');
+    const out = [];
+    for (let i = 0; i < lines.length; i++) {
+      const l = lines[i];
+      if (l === '' || !line.test(l)) { out.push(l); continue; }
+      if (l.startsWith('#EXTINF')) { i++; continue; }
+      if (!l.startsWith('#') && out.length && out[out.length - 1].startsWith('#EXTINF')) out.pop();
+    }
+    return out.join('\n');
+  });
+}
+
+/// xml-prune.js deps=nyx-rewrite.fn,nyx-pattern.fn
+function xmlPrune(selector, needle, urlPattern) {
+  // VAST / VMAP / MPD : éléments publicitaires retirés de la réponse XML.
+  // `needle` : sélecteur (ou texte) qui doit être présent pour agir.
+  if (!selector) return;
+  const xpath = /^xpath\((.+)\)$/.exec(selector);
+  const need = needle ? String(needle) : '';
+  nyxRewrite(urlPattern, (text) => {
+    if (!/^\s*</.test(text)) return null;
+    const doc = new DOMParser().parseFromString(text, 'text/xml');
+    if (doc.getElementsByTagName('parsererror').length) return null;
+    if (need) {
+      let hit = null;
+      try { hit = doc.querySelector(need); } catch (e) { }
+      if (!hit && !text.includes(need)) return null;
+    }
+    let nodes = [];
+    if (xpath) {
+      const r = doc.evaluate(xpath[1], doc, null, 7, null);
+      for (let i = 0; i < r.snapshotLength; i++) nodes.push(r.snapshotItem(i));
+    } else {
+      nodes = Array.from(doc.querySelectorAll(selector));
+    }
+    if (!nodes.length) return null;
+    for (const n of nodes) {
+      if (n.nodeType === 2) { if (n.ownerElement) n.ownerElement.removeAttribute(n.name); }
+      else if (n.parentNode) n.parentNode.removeChild(n);
+    }
+    return new XMLSerializer().serializeToString(doc);
+  });
+}
+
+/// spoof-css.js
+function spoofCss(selector) {
+  // getComputedStyle ment pour les éléments visés (appâts anti-bloqueur
+  // masqués : « display », « visibility », « height »…).
+  if (!selector) return;
+  const pairs = Array.prototype.slice.call(arguments, 1);
+  const table = Object.create(null);
+  for (let i = 0; i + 1 < pairs.length; i += 2) {
+    const k = String(pairs[i]).trim();
+    if (k && k[0] !== '_') {
+      table[k] = String(pairs[i + 1]);
+      table[k.replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = String(pairs[i + 1]);
+    }
+  }
+  window.getComputedStyle = new Proxy(window.getComputedStyle, {
+    apply(target, self, args) {
+      const style = Reflect.apply(target, self, args);
+      let hit = false;
+      try { hit = args[0] instanceof Element && args[0].matches(selector); } catch (e) { }
+      if (!hit) return style;
+      return new Proxy(style, {
+        get(t, prop) {
+          if (prop === 'getPropertyValue') {
+            return (name) => (Object.prototype.hasOwnProperty.call(table, name) ? table[name] : t.getPropertyValue(name));
+          }
+          if (typeof prop === 'string' && Object.prototype.hasOwnProperty.call(table, prop)) return table[prop];
+          const v = t[prop];
+          return typeof v === 'function' ? v.bind(t) : v;
+        },
+      });
+    },
+  });
+}
+
+/// prevent-innerHTML.js deps=nyx-pattern.fn
+function preventInnerHTML(selector, pattern) {
+  const p = nyxPattern(pattern);
+  const desc = Object.getOwnPropertyDescriptor(Element.prototype, 'innerHTML');
+  if (!desc || !desc.set) return;
+  Object.defineProperty(Element.prototype, 'innerHTML', {
+    configurable: true,
+    enumerable: desc.enumerable,
+    get: desc.get,
+    set(v) {
+      let hit = false;
+      try { hit = (!selector || this.matches(selector)) && p.test(v); } catch (e) { }
+      if (!hit) desc.set.call(this, v);
+    },
+  });
+}
+
+/// call-nothrow.js deps=nyx-chain.fn
+function callNothrow(chain) {
+  if (!chain) return;
+  const wrap = (fn) => (typeof fn !== 'function' ? fn : new Proxy(fn, {
+    apply(target, self, args) { try { return Reflect.apply(target, self, args); } catch (e) { return undefined; } },
+  }));
+  nyxChain(chain, (owner, prop) => {
+    let value = wrap(owner[prop]);
+    try {
+      Object.defineProperty(owner, prop, { configurable: true, get() { return value; }, set(v) { value = wrap(v); } });
+    } catch (e) { }
+  });
+}
+
+/// disable-newtab-links.js
+function disableNewtabLinks() {
+  document.addEventListener('click', (ev) => {
+    const a = ev.target && ev.target.closest ? ev.target.closest('a[target]') : null;
+    if (!a) return;
+    const t = (a.getAttribute('target') || '').toLowerCase();
+    if (t === '' || t === '_self' || t === '_top' || t === '_parent') return;
+    ev.preventDefault();
+    ev.stopPropagation();
+  }, true);
+}
+
+/// window-close-if.js close-window.js window.close-if.js deps=nyx-pattern.fn
+function windowCloseIf(pattern) {
+  const s = String(pattern || '');
+  const full = /^\/.+\/[gimsu]*$/.test(s);
+  const target = full ? location.href : location.pathname + location.search;
+  if (s === '' || nyxPattern(s).test(target)) { try { window.close(); } catch (e) { } }
+}
+
+/// window.name-defuser.js
+function windowNameDefuser() {
+  if (window === window.top) { try { window.name = ''; } catch (e) { } }
+}
+
+/// alert-buster.js
+function alertBuster() {
+  window.alert = new Proxy(window.alert, { apply(t, self, args) { try { console.info(args[0]); } catch (e) { } } });
+}
+
+/// prevent-dialog.js deps=nyx-dom.fn
+function preventDialog(selector) {
+  const sel = selector ? 'dialog:is(' + selector + ')' : 'dialog';
+  nyxOnDom(() => {
+    for (const d of document.querySelectorAll(sel)) { try { if (d.open) d.close(); } catch (e) { } }
+  });
+}
+
+/// prevent-canvas.js deps=nyx-pattern.fn
+function preventCanvas(contextType) {
+  const p = nyxPattern(contextType);
+  const proto = HTMLCanvasElement.prototype;
+  proto.getContext = new Proxy(proto.getContext, {
+    apply(target, self, args) { return p.test(args[0]) ? null : Reflect.apply(target, self, args); },
+  });
+}
+
+/// evaldata-prune.js deps=nyx-prune.fn
+function evaldataPrune(props, required) {
+  const prune = nyxPruner(props, required);
+  if (!prune) return;
+  window.eval = new Proxy(window.eval, {
+    apply(target, self, args) {
+      const r = Reflect.apply(target, self, args);
+      return r !== null && typeof r === 'object' ? prune(r) : r;
+    },
+  });
+}
+
+/// prevent-navigation.js deps=nyx-pattern.fn
+function preventNavigation(pattern) {
+  // API Navigation (Chromium 102+) : navigations de la page vers une URL
+  // visée annulées. « location.href » = la page elle-même (rechargement).
+  if (!window.navigation || !pattern) return;
+  const s = String(pattern);
+  const here = location.href;
+  const p = nyxPattern(s);
+  window.navigation.addEventListener('navigate', (ev) => {
+    if (!ev.cancelable) return;
+    const url = ev.destination && ev.destination.url;
+    if (s === 'location.href' ? url === here : p.test(url)) ev.preventDefault();
+  });
+}
+
+/// set-cookie-reload.js deps=nyx-cookie.fn
+function setCookieReload(name, value, path) {
+  const ok = /^(true|false|yes|no|y|n|ok|accept|reject|allow|deny|on|off|necessary|required|essential|nonessential|hide|-?\d{1,5})$/i;
+  if (!name || !ok.test(String(value))) return;
+  const key = encodeURIComponent(name) + '=';
+  const had = document.cookie.split(';').some((c) => c.trim().startsWith(key));
+  nyxCookie(name, value, path);
+  // Une seule fois : au rechargement, le cookie est déjà là.
+  if (!had && document.cookie.split(';').some((c) => c.trim().startsWith(key))) {
+    try { location.reload(); } catch (e) { }
+  }
+}
+
+/// fingerprint2.js
+function fingerprint2() {
+  // Substitut de fingerprintjs2 : rien n'est calculé.
+  const later = (f, ...a) => setTimeout(() => { try { f(...a); } catch (e) { } }, 1);
+  const Fake = function () { };
+  Fake.get = function (o, cb) { later(typeof o === 'function' ? o : cb, []); };
+  Fake.getV18 = Fake.get;
+  Fake.getPromise = () => Promise.resolve([]);
+  Fake.x64hash128 = () => '';
+  Fake.prototype = { get(cb) { later(cb, '', []); } };
+  try { Object.defineProperty(window, 'Fingerprint2', { value: Fake }); } catch (e) { }
+}
+
+/// fingerprint3.js
+function fingerprint3() {
+  const agent = { get: () => Promise.resolve({ visitorId: '', components: {}, confidence: { score: 0 } }) };
+  try { Object.defineProperty(window, 'FingerprintJS', { value: { load: () => Promise.resolve(agent), hashComponents: () => '' } }); } catch (e) { }
 }
