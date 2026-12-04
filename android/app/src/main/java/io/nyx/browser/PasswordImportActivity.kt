@@ -23,9 +23,13 @@ import com.google.android.material.button.MaterialButton
 import com.google.android.material.progressindicator.LinearProgressIndicator
 
 /**
- * « Importer des mots de passe (Chrome, Brave) » : explications + accès
- * direct aux navigateurs installés, choix du fichier (sélecteur système),
- * ou réception du fichier partagé par Chrome/Brave (« Partager › Nyx »).
+ * « Importer depuis un autre navigateur » : guide par navigateur (Chrome,
+ * Brave, Opera, Opera GX, Edge, Firefox, Samsung Internet) avec « Ouvrir
+ * <navigateur> » s'il est installé, choix du fichier (sélecteur système),
+ * ou réception du fichier partagé (« Partager › Nyx »). Tous les exports
+ * CSV reconnus par Rust sont acceptés (Chromium, Firefox, Safari/iCloud,
+ * Bitwarden, 1Password, KeePass). Favoris et historique : Android ne les
+ * expose pas aux autres applis — l'écran le dit et renvoie vers le PC.
  *
  * L'import lui-même vit dans [PasswordImportJob] (survit à la rotation ;
  * cet écran ne fait que s'abonner). Le fichier n'est jamais copié : lu via
@@ -67,7 +71,7 @@ class PasswordImportActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         NyxTheme.track(this)
         val root = NyxUi.root(this)
-        root.addView(NyxUi.header(this, getString(R.string.pwimport_title)))
+        root.addView(NyxUi.header(this, getString(R.string.pwimport_screen_title)))
         content = NyxUi.MaxWidthLinearLayout(this, resources.getDimensionPixelSize(R.dimen.content_max_width)).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(0, 0, 0, NyxUi.dp(this@PasswordImportActivity, 24))
@@ -258,32 +262,101 @@ class PasswordImportActivity : AppCompatActivity() {
             ).apply { topMargin = dp(8) }
         }
 
+    /** Pastille d'un navigateur : initiale(s) blanches sur sa couleur. */
+    private fun badge(browser: Browser): TextView = TextView(this).apply {
+        text = browser.initial
+        textSize = 13f
+        gravity = Gravity.CENTER
+        setTextColor(0xFFFFFFFF.toInt())
+        NyxTheme.font(this, palette, bold = true)
+        background = NyxTheme.rounded(this@PasswordImportActivity, browser.color, browser.color, 10f)
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(12) }
+    }
+
+    /** Ligne « pastille + nom (+ mention) ». */
+    private fun browserHead(browser: Browser, note: String?): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        addView(badge(browser))
+        addView(text(browser.name, 16f, bold = true))
+        if (note != null) {
+            addView(text("  ·  $note", 13f, R.color.nyx_dim))
+        }
+    }
+
+    private fun launchIntent(pkg: String): Intent? = try {
+        packageManager.getLaunchIntentForPackage(pkg)
+    } catch (e: Exception) {
+        null
+    }
+
     private fun renderIntro() {
         val intro = card()
         intro.addView(text(getString(R.string.pwimport_intro)))
         content.addView(intro)
 
-        val steps = card()
-        steps.addView(text(getString(R.string.pwimport_steps_title), 15f, R.color.nyx_moon, bold = true))
-        for (id in intArrayOf(R.string.pwimport_step1, R.string.pwimport_step2, R.string.pwimport_step3)) {
-            steps.addView(text(getString(id)))
+        // Navigateurs installés : étapes + « Ouvrir <navigateur> ».
+        val installed = BROWSERS.mapNotNull { b -> launchIntent(b.pkg)?.let { b to it } }
+        content.addView(NyxUi.section(this, getString(R.string.pwimport_installed_title)))
+        if (installed.isEmpty()) {
+            content.addView(card().apply { addView(text(getString(R.string.pwimport_none_installed), 13f, R.color.nyx_dim)) })
         }
-        for ((pkg, label) in BROWSERS) {
-            val launch = packageManager.getLaunchIntentForPackage(pkg) ?: continue
-            steps.addView(button(getString(label)) {
+        for ((browser, launch) in installed) {
+            val box = card()
+            box.addView(browserHead(browser, null))
+            box.addView(text(getString(browser.steps)).apply { setPadding(0, dp(8), 0, dp(4)) })
+            box.addView(button(getString(R.string.pwimport_open, browser.name)) {
                 try {
                     startActivity(launch)
                 } catch (e: Exception) {
-                    NyxToast.show(this, e.message ?: pkg)
+                    NyxToast.show(this, e.message ?: browser.pkg)
                 }
             })
+            content.addView(box)
         }
-        content.addView(steps)
+
+        // Les autres : étapes dépliées au toucher (export souvent fait ailleurs).
+        val missing = BROWSERS.filter { b -> installed.none { it.first.pkg == b.pkg } }
+        if (missing.isNotEmpty()) {
+            val others = card()
+            others.addView(text(getString(R.string.pwimport_others_title), 15f, R.color.nyx_moon, bold = true))
+            others.addView(text(getString(R.string.pwimport_others_hint), 13f, R.color.nyx_dim))
+            for (browser in missing) {
+                val steps = text(getString(browser.steps), 13f).apply {
+                    visibility = View.GONE
+                    setPadding(dp(48), 0, 0, dp(8))
+                }
+                val head = browserHead(browser, getString(R.string.pwimport_not_installed)).apply {
+                    setPadding(0, dp(8), 0, dp(8))
+                    isClickable = true
+                    isFocusable = true
+                    contentDescription = browser.name
+                    setOnClickListener {
+                        steps.visibility = if (steps.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+                    }
+                }
+                others.addView(head)
+                others.addView(steps)
+            }
+            content.addView(others)
+        }
+
+        val managers = card()
+        managers.addView(text(getString(R.string.pwimport_managers_title), 15f, R.color.nyx_moon, bold = true))
+        managers.addView(text(getString(R.string.pwimport_managers), 13f))
+        content.addView(managers)
 
         val file = card()
         file.addView(text(getString(R.string.pwimport_or_file), 13f, R.color.nyx_dim))
         file.addView(button(getString(R.string.pwimport_choose)) { pick.launch(MIME_TYPES) })
         content.addView(file)
+
+        // Honnêteté : Android n'expose pas les favoris des autres applis.
+        val bookmarks = card()
+        bookmarks.addView(text(getString(R.string.pwimport_bookmarks_title), 15f, R.color.nyx_moon, bold = true))
+        bookmarks.addView(text(getString(R.string.pwimport_bookmarks), 13f, R.color.nyx_dim))
+        content.addView(bookmarks)
     }
 
     private fun renderConfirm(uri: Uri) {
@@ -319,6 +392,9 @@ class PasswordImportActivity : AppCompatActivity() {
             ).apply { setMargins(0, dp(10), 0, dp(10)) }
         }.also { box.addView(it) }
         barCounts = text("", 13f, R.color.nyx_dim).also { box.addView(it) }
+        if (initial != null && initial.format.isNotEmpty()) {
+            box.addView(text(getString(R.string.pwimport_format, initial.format), 13f, R.color.nyx_dim))
+        }
         if (initial != null) {
             cancelButton = NyxUi.textButton(this, getString(R.string.pwimport_cancel)) {
                 PasswordImportJob.cancel()
@@ -358,6 +434,13 @@ class PasswordImportActivity : AppCompatActivity() {
             ).apply { gravity = android.view.Gravity.CENTER_HORIZONTAL },
         )
         if (state.cancelled) box.addView(text(getString(R.string.pwimport_cancelled_note), 13f, R.color.nyx_dim))
+        if (p.format.isNotEmpty()) {
+            box.addView(
+                text(getString(R.string.pwimport_format, p.format), 13f, R.color.nyx_dim).apply {
+                    gravity = Gravity.CENTER_HORIZONTAL
+                },
+            )
+        }
         for ((label, n) in listOf(
             R.string.pwimport_count_imported to p.imported,
             R.string.pwimport_count_duplicates to p.duplicates,
@@ -380,6 +463,7 @@ class PasswordImportActivity : AppCompatActivity() {
         warn.addView(text(getString(R.string.pwimport_delete_title), 15f, R.color.nyx_error, bold = true))
         warn.addView(text(getString(R.string.pwimport_delete_warning)))
         if (state.deletable) {
+            warn.addView(text(getString(R.string.pwimport_delete_overwrite), 13f, R.color.nyx_dim))
             warn.addView(button(getString(R.string.pwimport_delete), danger = true) { confirmDelete(state.source) })
         } else {
             warn.addView(text(getString(R.string.pwimport_delete_manual), 13f, R.color.nyx_dim))
@@ -436,13 +520,36 @@ class PasswordImportActivity : AppCompatActivity() {
         content.addView(box)
     }
 
+    /** Navigateur guidé : paquet, nom, pastille (initiale(s), couleur), étapes. */
+    private data class Browser(
+        val pkg: String,
+        val name: String,
+        val initial: String,
+        val color: Int,
+        val steps: Int,
+    )
+
     companion object {
         private const val KEY_PENDING = "pending"
 
-        /** Navigateurs proposés (seulement s'ils sont installés). */
+        /**
+         * Navigateurs guidés, dans l'ordre d'affichage (paquets déclarés dans
+         * les `<queries>` du manifeste, sinon invisibles depuis Android 11).
+         */
         private val BROWSERS = listOf(
-            "com.android.chrome" to R.string.pwimport_open_chrome,
-            "com.brave.browser" to R.string.pwimport_open_brave,
+            Browser("com.android.chrome", "Chrome", "C", 0xFF4285F4.toInt(), R.string.pwimport_steps_chrome),
+            Browser("com.brave.browser", "Brave", "B", 0xFFFB542B.toInt(), R.string.pwimport_steps_brave),
+            Browser("com.opera.browser", "Opera", "O", 0xFFFF1B2D.toInt(), R.string.pwimport_steps_opera),
+            Browser("com.opera.gx", "Opera GX", "GX", 0xFFFA1E4E.toInt(), R.string.pwimport_steps_opera),
+            Browser("com.microsoft.emmx", "Edge", "E", 0xFF0C8484.toInt(), R.string.pwimport_steps_edge),
+            Browser("org.mozilla.firefox", "Firefox", "F", 0xFFFF7139.toInt(), R.string.pwimport_steps_firefox),
+            Browser(
+                "com.sec.android.app.sbrowser",
+                "Samsung Internet",
+                "S",
+                0xFF6F4BE8.toInt(),
+                R.string.pwimport_steps_samsung,
+            ),
         )
 
         /** Types proposés au sélecteur (certains gestionnaires étiquettent mal le CSV). */

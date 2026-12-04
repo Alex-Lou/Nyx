@@ -17,10 +17,15 @@
          Android 11+ cache le lanceur WuOS (thème + mise à jour de secours). -->
     <queries>
         <package android:name="app.wuos" />
-        <!-- Import des mots de passe : boutons « Ouvrir Chrome / Brave »
+        <!-- Importer depuis un autre navigateur : boutons « Ouvrir Chrome, Opera… »
              affichés seulement si le navigateur est installé. -->
         <package android:name="com.android.chrome" />
         <package android:name="com.brave.browser" />
+        <package android:name="com.opera.browser" />
+        <package android:name="com.opera.gx" />
+        <package android:name="com.microsoft.emmx" />
+        <package android:name="org.mozilla.firefox" />
+        <package android:name="com.sec.android.app.sbrowser" />
         <!-- NyxGuard : reconnaître les navigateurs installés pour ne JAMAIS
              leur passer la main (intent: de pub → ouvert dans Nyx). -->
         <intent>

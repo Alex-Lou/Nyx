@@ -9,6 +9,7 @@ import android.provider.OpenableColumns
 import android.util.Log
 import org.json.JSONException
 import org.json.JSONObject
+import java.io.FileOutputStream
 import java.io.IOException
 import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.ExecutorService
@@ -16,7 +17,9 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Pont JNI de l'import des mots de passe exportés de Chrome ou Brave
+ * Pont JNI de l'import des mots de passe exportés d'un autre navigateur ou
+ * gestionnaire — Chrome, Brave, Opera, Edge, Firefox, Safari, Bitwarden,
+ * 1Password, KeePass ; format reconnu par Rust à l'en-tête
  * (`crates/nyx-ffi`, modules `import_api` et `jni_exports::import`).
  * Réponses JSON ; `{"error": "…"}` en cas d'échec. Ne jamais appeler si
  * [NyxCore.loaded] est faux, ni sur le thread UI : passer par
@@ -59,6 +62,8 @@ object PasswordImportJob {
         val duplicates: Int = 0,
         val conflicts: Int = 0,
         val invalid: Int = 0,
+        /** Format reconnu (« Firefox », « Bitwarden »…), vide si inconnu. */
+        val format: String = "",
     ) {
         /** Avancement 0..1000 (barre déterminée). */
         val perMille: Int get() = if (total <= 0) 1000 else ((done.toLong() * 1000) / total).toInt()
@@ -151,21 +156,22 @@ object PasswordImportJob {
             bytes.fill(0)
         }
         start.optString("error").takeIf { it.isNotEmpty() }?.let { return State.Failed(it) }
-        var progress = progressOf(start)
+        val format = start.optString("formatLabel")
+        var progress = progressOf(start, format)
         publish(State.Running(progress))
         try {
             while (!start.optBoolean("finished") && progress.done < progress.total) {
                 if (cancelled.get()) break
                 val step = parse(NyxImport.step())
                 step.optString("error").takeIf { it.isNotEmpty() }?.let { return State.Failed(it) }
-                progress = progressOf(step)
+                progress = progressOf(step, format)
                 publish(State.Running(progress))
                 if (step.optBoolean("finished")) break
             }
             val summary = parse(NyxImport.summary())
             val hosts = summary.optJSONArray("conflictHosts")
             return State.Done(
-                progress = progressOf(summary).takeIf { summary.optString("error").isEmpty() } ?: progress,
+                progress = progressOf(summary, format).takeIf { summary.optString("error").isEmpty() } ?: progress,
                 conflictHosts = hosts?.let { a -> (0 until a.length()).map { a.optString(it) } } ?: emptyList(),
                 conflictHostCount = summary.optInt("conflictHostCount"),
                 cancelled = cancelled.get() && progress.done < progress.total,
@@ -230,10 +236,16 @@ object PasswordImportJob {
         false
     }
 
-    /** Supprime le fichier exporté ; `done(true)` si c'est fait. */
+    /**
+     * Supprime le fichier exporté ; `done(true)` si c'est fait. Son contenu
+     * est d'abord écrasé par des zéros (mode « rw » : sans troncature, les
+     * mêmes blocs sont réécrits) quand le fournisseur le permet — effacement
+     * « au mieux » : la mémoire flash peut garder d'anciennes copies.
+     */
     fun deleteSource(context: Context, uri: Uri, done: (Boolean) -> Unit) {
         val app = context.applicationContext
         io.execute {
+            overwrite(app, uri)
             val ok = try {
                 DocumentsContract.deleteDocument(app.contentResolver, uri)
             } catch (e: Exception) {
@@ -244,18 +256,42 @@ object PasswordImportJob {
         }
     }
 
+    /** Écrase le contenu de [uri] par des zéros (même longueur). Échec ignoré. */
+    private fun overwrite(context: Context, uri: Uri) {
+        try {
+            context.contentResolver.openFileDescriptor(uri, "rw")?.use { pfd ->
+                val size = pfd.statSize
+                if (size <= 0 || size > MAX_BYTES) return
+                FileOutputStream(pfd.fileDescriptor).use { out ->
+                    val zeros = ByteArray(64 * 1024)
+                    var left = size
+                    while (left > 0) {
+                        val n = minOf(left, zeros.size.toLong()).toInt()
+                        out.write(zeros, 0, n)
+                        left -= n
+                    }
+                    out.flush()
+                    out.fd.sync()
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Écrasement du fichier exporté impossible (suppression seule)", e)
+        }
+    }
+
     private fun parse(json: String?): JSONObject = try {
         JSONObject(json ?: "{}")
     } catch (e: JSONException) {
         JSONObject().put("error", "Réponse illisible")
     }
 
-    private fun progressOf(o: JSONObject) = Progress(
+    private fun progressOf(o: JSONObject, format: String) = Progress(
         done = o.optInt("done"),
         total = o.optInt("total"),
         imported = o.optInt("imported"),
         duplicates = o.optInt("duplicates"),
         conflicts = o.optInt("conflicts"),
         invalid = o.optInt("invalid"),
+        format = format,
     )
 }
