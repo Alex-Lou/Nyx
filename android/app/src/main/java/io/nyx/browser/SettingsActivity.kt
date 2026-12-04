@@ -230,6 +230,8 @@ class SettingsActivity : AppCompatActivity() {
             val pad = NyxUi.dp(this@SettingsActivity, 16)
             setPadding(pad, 0, pad, 0)
         })
+        // Économie de données : images au toucher (cf. DataSaver).
+        content.addView(DataSaver.settingsView(this))
 
         content.addView(NyxUi.section(this, getString(R.string.settings_webapps)))
         content.addView(LinearLayout(this).apply {

@@ -152,6 +152,8 @@ class WebViewSetup(
         }
         // NyxGuard : cosmétique + scriptlets dans tous les cadres.
         NyxGuardAndroid.attach(webView, tab)
+        // Économie de données : images au toucher (cf. DataSaver).
+        DataSaver.attach(activity, tab)
     }
 
     /** Magasin de cookies de [webView] : celui du profil privé pour un onglet privé. */
@@ -576,6 +578,7 @@ class WebViewSetup(
         if (fileCallbackTab === tab) cancelFileChooser()
         if (customViewTab === tab) exitFullscreen(notifyPage = true)
         settlePagePermissions(tab)
+        DataSaver.detach(tab)
     }
 
     /** Aucune fuite : détachée du parent, chargement arrêté, puis détruite. */
@@ -630,7 +633,7 @@ class WebViewSetup(
         cookies: CookieManager,
     ) {
         if (url == null || !NyxCore.loaded) {
-            startDownload(url, userAgent, contentDisposition, mimeType, cookies)
+            startDownload(tab, url, userAgent, contentDisposition, mimeType, cookies)
             return
         }
         val name = NyxCore.safeSanitizeFilename(URLUtil.guessFileName(url, contentDisposition, mimeType))
@@ -640,13 +643,13 @@ class WebViewSetup(
             return
         }
         if (verdict.isEmpty()) {
-            startDownload(url, userAgent, contentDisposition, mimeType, cookies)
+            startDownload(tab, url, userAgent, contentDisposition, mimeType, cookies)
             return
         }
         val alert = try {
             JSONObject(verdict)
         } catch (e: JSONException) {
-            startDownload(url, userAgent, contentDisposition, mimeType, cookies)
+            startDownload(tab, url, userAgent, contentDisposition, mimeType, cookies)
             return
         }
         if (activity.isFinishing || activity.isDestroyed) return
@@ -662,7 +665,7 @@ class WebViewSetup(
             .setMessage(text)
             .setPositiveButton(R.string.download_alert_cancel, null)
             .setNegativeButton(R.string.download_alert_go) { _, _ ->
-                if (isAlive(tab)) startDownload(url, userAgent, contentDisposition, mimeType, cookies)
+                if (isAlive(tab)) startDownload(tab, url, userAgent, contentDisposition, mimeType, cookies)
             }
             .show()
     }
@@ -673,6 +676,7 @@ class WebViewSetup(
      * page pour les liens authentifiés. Nom assaini par nyx-core.
      */
     private fun startDownload(
+        tab: BrowserTab,
         url: String?,
         userAgent: String?,
         contentDisposition: String?,
@@ -695,23 +699,25 @@ class WebViewSetup(
 
         // API 29+ : écrire dans Téléchargements via DownloadManager ne demande rien.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            enqueueDownload(request, name)
+            enqueueDownload(tab, request, name, url, mimeType)
             return
         }
         withPermissions(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE)) { granted ->
             if (Manifest.permission.WRITE_EXTERNAL_STORAGE in granted) {
-                enqueueDownload(request, name)
+                enqueueDownload(tab, request, name, url, mimeType)
             } else {
                 NyxToast.show(activity, R.string.download_no_storage)
             }
         }
     }
 
-    private fun enqueueDownload(request: DownloadManager.Request, name: String) {
+    private fun enqueueDownload(tab: BrowserTab, request: DownloadManager.Request, name: String, url: String, mimeType: String?) {
         try {
             request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name)
             val dm = activity.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-            dm.enqueue(request)
+            val id = dm.enqueue(request)
+            // Écran « Téléchargements » : onglets normaux seulement (cf. DownloadIndex).
+            if (!tab.isPrivate) DownloadIndex.record(activity, id, name, mimeType, tab.pageUrl, url)
             NyxToast.show(activity, activity.getString(R.string.download_started, name))
         } catch (e: RuntimeException) {
             // IllegalState (stockage indisponible), Security, IllegalArgument…
@@ -1131,6 +1137,8 @@ class WebViewSetup(
             if (assetLoader != null && NewTabPage.isAppAssets(uri)) {
                 return assetLoader.shouldInterceptRequest(uri) ?: NewTabPage.notFound()
             }
+            // Économie de données : images refusées tant qu'elles ne sont pas touchées.
+            DataSaver.intercept(tab, request)?.let { return it }
             if (request.isForMainFrame) {
                 NyxGuardAndroid.resetPage(tab)
                 // Pays bloqué / dark web : jamais, même par l'historique ou

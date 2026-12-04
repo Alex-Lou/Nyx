@@ -89,6 +89,9 @@ class MainActivity : AppCompatActivity() {
      */
     private val setup = WebViewSetup(this) { it in tabs }
 
+    /** Micro et scan QR au bout de la barre d'adresse (cf. [VoiceQr]) ; lanceurs seulement ici. */
+    private val voiceQr = VoiceQr(this)
+
     /** Onglets enregistrés (chiffrés) pour les retrouver au prochain lancement. */
     // Créée à la demande (après attachBaseContext) : à la construction de
     // l'activité, applicationContext n'existe pas encore → plantage au lancement.
@@ -161,6 +164,7 @@ class MainActivity : AppCompatActivity() {
         // suggestions distantes depuis un onglet privé.
         suggestions = Suggestions(this, address, container, { current?.isPrivate == true }) { go(it) }
         bindChrome()
+        voiceQr.bind(address) { go(it) }
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() = onBack()
@@ -408,6 +412,7 @@ class MainActivity : AppCompatActivity() {
         menu.add(MENU_CONSOLE, R.string.menu_console, GROUP_TOOLS).enabled(tab != null)
         menu.add(MENU_BOOKMARKS, R.string.bookmarks_title, GROUP_LIBRARY)
         menu.add(MENU_HISTORY, R.string.history_title, GROUP_LIBRARY)
+        menu.add(MENU_DOWNLOADS, R.string.downloads_title, GROUP_LIBRARY)
         menu.add(MENU_PASSWORDS, R.string.passwords_title, GROUP_LIBRARY)
         menu.add(
             MENU_GUARD_ALLOW,
@@ -430,6 +435,7 @@ class MainActivity : AppCompatActivity() {
                 MENU_CONSOLE -> tab?.let { PageTools.showConsole(this, it.console, tabLabel(it)) }
                 MENU_BOOKMARKS -> openLibrary(LibraryActivity.MODE_BOOKMARKS)
                 MENU_HISTORY -> openLibrary(LibraryActivity.MODE_HISTORY)
+                MENU_DOWNLOADS -> startActivity(Intent(this, DownloadsActivity::class.java))
                 MENU_PASSWORDS -> openLibrary(LibraryActivity.MODE_PASSWORDS)
                 MENU_GUARD_ALLOW -> tab?.let { toggleGuardAllow(it) }
                 MENU_SETTINGS -> startActivity(
@@ -1230,6 +1236,8 @@ class MainActivity : AppCompatActivity() {
         const val MENU_PRIVATE_TAB = 14
         const val MENU_READER = 15
         const val MENU_NO_DARKEN = 16
+        // Confort (téléchargements) : valeur à part, loin des ajouts voisins.
+        const val MENU_DOWNLOADS = 40
 
         // Groupes du menu principal (séparateur entre deux groupes).
         const val GROUP_UPDATE = 0
