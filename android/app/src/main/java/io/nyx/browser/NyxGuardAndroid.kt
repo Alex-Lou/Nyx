@@ -523,7 +523,7 @@ object NyxGuardAndroid {
     // ── Anti-empreinte (`assets/nyxguard/fp.js`) ───────────────────────────
 
     /** Onglets dont la WebView porte le script (réinjecté quand la liste d'autorisation change). */
-    private val fpTabs: MutableSet<BrowserTab> = Collections.newSetFromMap(WeakHashMap())
+    private val fpTabs: MutableSet<BrowserTab> = Collections.newSetFromMap(WeakHashMap<BrowserTab, Boolean>())
 
     /** Tous les cadres, avant les scripts de la page ; coupé sur les sites autorisés. Thread UI. */
     private fun attachFp(webView: WebView, tab: BrowserTab) {
