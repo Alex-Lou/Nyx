@@ -12,6 +12,9 @@
  *    du cadre principal ne les a pas déjà exécutés), masquage générique.
  * 3. Masquage générique : classes / ids nouvellement vus envoyés par lots
  *    (MutationObserver, anti-rebond) → règles génériques correspondantes.
+ * 4. Anti-stickers (cadre principal) : bandeaux / vignettes de pub collés à
+ *    l'écran (position fixed / sticky) que les listes ne connaissent pas,
+ *    souvent avec une croix minuscule ou cachée → masqués.
  *
  * Jamais sur les pages internes de Nyx ni hors http(s).
  */
@@ -201,10 +204,11 @@
   function onMutations(records) {
     for (var r = 0; r < records.length; r++) {
       var rec = records[r];
-      if (rec.type === 'attributes') note(rec.target);
+      if (rec.type === 'attributes') { note(rec.target); queueSticky(rec.target); }
       else for (var n = 0; n < rec.addedNodes.length; n++) {
         var node = rec.addedNodes[n];
         if (node.nodeType === 1 && generic) scanAll(node);
+        if (node.nodeType === 1) queueSticky(node);
       }
     }
     if (generic && (pendingC.length || pendingI.length)) schedule();
@@ -214,11 +218,110 @@
   function startDom() {
     if (generic) { scanAll(document.documentElement); flush(); }
     applyProcedural();
+    startStickers();
     if (MO) {
       new MO(onMutations).observe(document.documentElement, {
         childList: true, subtree: true, attributes: generic, attributeFilter: ['id', 'class'],
       });
     }
+  }
+
+  // ── 4. Anti-stickers ───────────────────────────────────────────────────
+  // Un « sticker » = élément collé à l'écran (fixed / sticky), plus petit que
+  // la moitié de l'écran, qui porte une pub d'un AUTRE site : iframe de
+  // format publicitaire (≤ 420 × 320), ou lien vers un autre site autour
+  // d'une image, avec peu de texte. Jamais : le plein écran (lecteur), les
+  // champs de saisie, la navigation du site. Coût : quelques
+  // getComputedStyle par passe, passes groupées (anti-rebond) et seulement
+  // sur les nœuds ajoutés, leurs ancêtres et les enfants directs de <body>.
+  function siteOf(h) {
+    var p = (h || '').toLowerCase().replace(/\.$/, '').split('.');
+    if (p.length <= 2) return p.join('.');
+    var sld = p[p.length - 2];
+    var n = (sld.length <= 3 && p[p.length - 1].length === 2) ? 3 : 2;  // .co.uk, .com.br…
+    return p.slice(-n).join('.');
+  }
+  var mySite = siteOf(host);
+  function foreign(url) {
+    if (!url) return false;
+    try {
+      var u = new URL(url, loc.href);
+      if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
+      return siteOf(u.hostname) !== mySite;
+    } catch (e) { return false; }
+  }
+  var hidden = typeof WeakSet === 'function' ? new WeakSet() : null;
+  function isPinned(el) {
+    var pos = getComputedStyle(el).position;
+    return pos === 'fixed' || pos === 'sticky';
+  }
+  function inFullscreen(el) {
+    var fs = document.fullscreenElement || document.webkitFullscreenElement;
+    return !!fs && (fs === el || fs.contains(el) || el.contains(fs));
+  }
+  function adPayload(el) {
+    var frames = el.getElementsByTagName('iframe');
+    for (var i = 0; i < frames.length; i++) {
+      var f = frames[i], r = f.getBoundingClientRect();
+      if (r.width < 2 || r.height < 2 || r.width > 420 || r.height > 320) continue;
+      var src = f.getAttribute('src') || '';
+      if (!src || src === 'about:blank' || foreign(src)) return true;
+    }
+    if ((el.textContent || '').trim().length > 60) return false;
+    var links = el.getElementsByTagName('a');
+    for (var j = 0; j < links.length; j++) {
+      var a = links[j];
+      if (foreign(a.href) && a.querySelector('img,picture,video,canvas,div[style*="background"]')) return true;
+    }
+    return false;
+  }
+  function sticker(el) {
+    if (!el || el.nodeType !== 1 || el === document.body || el === document.documentElement) return false;
+    if (hidden && hidden.has(el)) return false;
+    var tag = el.tagName;
+    if (tag === 'HEADER' || tag === 'NAV' || tag === 'FOOTER' || tag === 'DIALOG') return false;
+    if (!isPinned(el) || inFullscreen(el)) return false;
+    var r = el.getBoundingClientRect();
+    if (r.width < 2 || r.height < 2) return false;
+    if (r.width * r.height > 0.5 * innerWidth * innerHeight) return false;
+    if (el.querySelector('input,textarea,select,video,[contenteditable="true"]')) return false;
+    return adPayload(el);
+  }
+  function hideSticker(el) {
+    try { el.style.setProperty('display', 'none', 'important'); } catch (e) { }
+    if (hidden) hidden.add(el);
+    send({ t: 'sticky' });
+  }
+  var stickyQueue = [];
+  var stickyTimer = 0;
+  function queueSticky(node) {
+    if (!top || node.nodeType !== 1) return;
+    stickyQueue.push(node);
+    if (!stickyTimer) stickyTimer = setTimeoutRef(scanStickers, 250);
+  }
+  function scanStickers() {
+    stickyTimer = 0;
+    var body = document.body;
+    if (!body) return;
+    var cand = [], i, n;
+    for (i = 0; i < body.children.length; i++) {
+      n = body.children[i]; cand.push(n);
+      for (var k = 0; k < n.children.length && k < 20; k++) cand.push(n.children[k]);
+    }
+    var q = stickyQueue.splice(0, 200);
+    for (i = 0; i < q.length; i++) {
+      // Le nœud ajouté et ses ancêtres (le conteneur collé est souvent au-dessus).
+      for (n = q[i], k = 0; n && n !== body && k < 6; n = n.parentElement, k++) cand.push(n);
+    }
+    for (i = 0; i < cand.length; i++) {
+      try { if (sticker(cand[i])) hideSticker(cand[i]); } catch (e) { }
+    }
+  }
+  function startStickers() {
+    if (!top) return;
+    scanStickers();
+    // Les stickers arrivent souvent tard (après quelques secondes).
+    [1500, 4000, 9000].forEach(function (ms) { setTimeoutRef(scanStickers, ms); });
   }
 
   // ── Réponses de Nyx ────────────────────────────────────────────────────

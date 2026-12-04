@@ -27,7 +27,7 @@ Code de sortie 0 si toutes les défenses tiennent. Résultat de référence :
 | Popups chargés / refusés | 2 / 0 | 2 / 0 | 0 / 1 |
 | Redirections suivies / bloquées | 1 / 0 | 1 / 0 | 0 / 1 |
 | `window.open` d'iframe | ouvert | ouvert | refusé |
-| Bannières visibles | 6 / 6 | 6 / 6 | 0 / 6 |
+| Bannières visibles (dont 2 stickers inconnus des listes) | 8 / 8 | 8 / 8 | 0 / 8 |
 | Contenu légitime intact | oui | oui | oui |
 | Mur anti-bloqueur | non | **oui** | non |
 | Config popunder (popMagic) | armée | armée | neutralisée |

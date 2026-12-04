@@ -41,6 +41,18 @@
 <iframe id="adframe" src="https://frames.nyxtest-ads.example/banner.html" width="300" height="60"></iframe>
 <iframe id="widget" src="https://widgets.nyxtest-cdn.example/widget.html" width="300" height="60"></iframe>
 <div class="box"><a id="next" href="https://stream.nyxtest.example/episode-43">Épisode suivant</a></div>
+<!-- 7. Stickers inconnus des listes : collés en bas, croix minuscule. -->
+<div id="sticker" style="position:fixed;bottom:0;left:0;z-index:99999;background:#222">
+  <span style="font-size:6px;opacity:.3">×</span>
+  <iframe src="https://frames.nyxtest-unknown.example/sticker.html" width="320" height="50"></iframe>
+</div>
+<div id="sticker2" style="position:fixed;right:4px;bottom:70px;z-index:99999">
+  <a href="https://offers.nyxtest-unknown.example/win"><img width="120" height="90" alt="" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="></a>
+</div>
+<!-- Barre du site, collée elle aussi : doit rester. -->
+<div id="sitebar" style="position:fixed;top:0;right:0;z-index:50;background:#123;color:#fff">
+  <a href="https://stream.nyxtest.example/">Accueil</a> · <a href="https://stream.nyxtest.example/series">Séries</a>
+</div>
 <script>
   window.__report = { popunder: 'pending', redirect: 'pending', frameOpen: 'pending', wall: false, popMagic: 'pending' };
 

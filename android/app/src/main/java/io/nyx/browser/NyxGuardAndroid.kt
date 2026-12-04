@@ -447,7 +447,7 @@ object NyxGuardAndroid {
             // encore mise à jour au début du document).
             val top = if (isMainFrame) frameUrl else tab.pageUrl
             when (type) {
-                "pop" -> count(tab)
+                "pop", "sticky" -> count(tab)
                 "init" -> pages.execute {
                     val json = NyxCore.guardCosmetic(frameUrl, top).orEmpty()
                     if (json.isNotEmpty()) main.post { answer(proxy, json) }

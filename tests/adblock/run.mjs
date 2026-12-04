@@ -142,12 +142,12 @@ async function run(mode, oracle) {
   await page.waitForTimeout(300);
   const dom = await page.evaluate(() => {
     const visible = (el) => !!el && getComputedStyle(el).display !== 'none' && el.getClientRects().length > 0;
-    const ads = ['#top-banner', '.ad-slot:not(.late)', '.ad-slot.late', '[data-ad-unit]', '.overlay-ad'];
+    const ads = ['#top-banner', '.ad-slot:not(.late)', '.ad-slot.late', '[data-ad-unit]', '.overlay-ad', '#sticker', '#sticker2'];
     const sponsors = [...document.querySelectorAll('.sponsor-box')];
     return {
       visibleAds: ads.filter((s) => visible(document.querySelector(s))).length + (visible(sponsors[0]) ? 1 : 0),
       totalAds: ads.length + 1,
-      contentKept: visible(sponsors[1]) && visible(document.querySelector('#player')),
+      contentKept: visible(sponsors[1]) && visible(document.querySelector('#player')) && visible(document.querySelector('#sitebar')),
       wall: !!window.__report.wall,
       popMagic: window.__report.popMagic,
       frameOpen: window.__report.frameOpen,
