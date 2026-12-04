@@ -161,8 +161,16 @@
 
     Object.defineProperty(window, '__nyxAddr', { value: Object.freeze({ fill: fill }), configurable: false, writable: false });
     watch(document);
-    Array.prototype.forEach.call(document.querySelectorAll('iframe'), function (f) {
-        watchFrame(f);
-        f.addEventListener('load', function () { watchFrame(f); });
-    });
+    // Injecté à la création du document (Windows) ou en fin de chargement
+    // (Android) : cadres relevés maintenant et une fois le DOM prêt.
+    function scanFrames() {
+        Array.prototype.forEach.call(document.querySelectorAll('iframe'), function (f) {
+            if (f.__nyxAddrSeen) return;
+            f.__nyxAddrSeen = true;
+            watchFrame(f);
+            f.addEventListener('load', function () { watchFrame(f); });
+        });
+    }
+    scanFrames();
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', scanFrames);
 })();

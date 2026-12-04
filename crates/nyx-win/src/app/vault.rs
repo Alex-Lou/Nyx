@@ -408,6 +408,7 @@ impl App {
                     t.view.answer_download(yes);
                 }
             }
+            PendingKind::Coffre(ask) => self.on_coffre_answer(ask, yes),
         }
         self.layout();
         self.push_state();
@@ -469,6 +470,7 @@ impl App {
                     v.has_master_password(),
                     &self.devices,
                     &self.about_html(),
+                    &self.coffre_section(),
                 ))
             }
             (Some(_), Page::Bookmarks) => Asset::page(nyx_core::pages::bookmarks::page_html(&self.bookmarks.borrow())),
@@ -532,6 +534,7 @@ impl App {
             Action::Update(op) => self.on_update_op(op),
             Action::GuardProceed { url, http } => self.guard_proceed(tab, &url, http),
             Action::BlockedTld(tld, on) => self.set_blocked_tld(Some((&tld, on))),
+            Action::Coffre(op) => self.on_coffre_action(op),
             Action::BlockedTldsReset => {
                 self.set_blocked_tld(None);
                 if let Some(t) = self.tabs.get(tab) {

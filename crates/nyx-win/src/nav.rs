@@ -76,6 +76,9 @@ pub enum Action {
     /// Réglages › Pays bloqués : retour à la présélection
     /// (`nyx://guard/tld-reset`). Émetteur interne.
     BlockedTldsReset,
+    /// Adresses / sauvegarde du coffre (`nyx://coffre/…`, analysé par
+    /// `coffre::CoffreOp`). Émetteur interne.
+    Coffre(crate::coffre::CoffreOp),
 }
 
 /// Visualiseurs en lecture seule propres à la coquille Windows.
@@ -162,6 +165,13 @@ fn local_decide(target: &str, current: &str) -> Option<Nav> {
                 return Some(Nav::Deny);
             }
             Some(Nav::Action(Action::ImportPasswords))
+        }
+        p if p.starts_with(crate::coffre::PREFIX) => {
+            if !is_internal(current) {
+                nyx_core::sec_log::emit(nyx_core::sec_log::Level::Block, "nyx://coffre from remote page");
+                return Some(Nav::Deny);
+            }
+            Some(crate::coffre::CoffreOp::parse(p, query).map_or(Nav::Deny, |op| Nav::Action(Action::Coffre(op))))
         }
         p if p.starts_with(UPDATE_PREFIX) => {
             if !is_internal(current) {

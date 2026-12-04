@@ -6,6 +6,8 @@
 //! vit dans le sous-module `vault`. Tant qu'il est verrouillé, le chrome
 //! couvre toute la fenêtre (écran de déverrouillage) et aucun onglet n'existe.
 
+/// Adresses, sauvegarde du coffre, envoi d'onglets.
+mod coffre;
 mod guard;
 mod pw_import;
 mod sync;
@@ -89,6 +91,10 @@ pub enum UserEvent {
     /// NyxGuard : dialogue JS admis par `dialog_allowed`, en attente d'une
     /// réponse (retenu par WebView2 dans l'onglet).
     Dialog { tab: TabId, kind: crate::guard::DialogKind, frame: String, message: String, default: String },
+    /// Pont d'adresses d'un onglet (`source` : URL fournie par WebView2).
+    Address { tab: TabId, source: String, msg: nyx_core::address_autofill::Message },
+    /// Sauvegarde du coffre : fin d'un calcul lent (thread dédié).
+    Coffre(coffre::CoffreEvent),
 }
 
 /// Question en attente sous la barre (une à la fois).
@@ -107,12 +113,14 @@ enum PendingKind {
     Dialog { tab: TabId },
     /// Téléchargement retenu (« Télécharger quand même » = oui).
     Download { tab: TabId },
+    /// Adresses, envoi / réception d'onglets (cf. `app::coffre`).
+    Coffre(coffre::Ask),
 }
 
 impl PendingKind {
     fn tab(&self) -> Option<TabId> {
         match self {
-            Self::Password { .. } => None,
+            Self::Password { .. } | Self::Coffre(_) => None,
             Self::Malware { tab, .. } | Self::Dialog { tab } | Self::Download { tab } => Some(*tab),
         }
     }
@@ -159,6 +167,8 @@ struct App {
     restart: bool,
     /// Import des mots de passe (CSV de Chrome ou Brave) en cours ou à résumer.
     pw_job: Option<crate::pw_import::Job>,
+    /// Sauvegarde du coffre en cours (cf. `app::coffre`).
+    coffre: coffre::State,
     /// NyxGuard : sites autorisés (« Autoriser ce site »), un hôte par ligne.
     guard_allow: String,
 }
@@ -217,6 +227,7 @@ pub fn run() -> Result<(), String> {
         updater: crate::update::Updater::default(),
         restart: false,
         pw_job: None,
+        coffre: coffre::State::default(),
         guard_allow,
     };
     app.layout();
@@ -493,6 +504,8 @@ impl App {
             UserEvent::Dialog { tab, kind, frame, message, default } => {
                 self.on_guard_dialog(tab, kind, &frame, message, default)
             }
+            UserEvent::Address { tab, source, msg } => self.on_address_message(tab, source, msg),
+            UserEvent::Coffre(event) => self.on_coffre_event(event),
         }
         true
     }
@@ -558,6 +571,7 @@ impl App {
             ChromeMsg::MenuItem { item } => self.on_menu_item(item),
             ChromeMsg::Update { action } => return self.on_update_cmd(action),
             ChromeMsg::PwImport { action } => self.on_password_import(action),
+            ChromeMsg::BackupPassphrase { passphrase, confirm } => self.on_backup_passphrase(passphrase, confirm),
         }
         true
     }

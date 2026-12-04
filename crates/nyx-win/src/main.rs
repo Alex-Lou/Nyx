@@ -34,6 +34,8 @@ mod adblock;
 mod autofill;
 mod capture;
 mod chrome;
+/// Adresses, sauvegarde du coffre, envoi d'onglets (actions, sections, textes).
+mod coffre;
 mod console;
 mod content_ipc;
 mod devices;
