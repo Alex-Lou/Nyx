@@ -124,24 +124,28 @@ class WebViewSetup(
         s.displayZoomControls = false
         // Se présenter comme un vrai navigateur (sans « ; wv » ni « Version/4.0 ») :
         // Google & co servent leur site complet et n'interdisent pas la connexion.
-        tab.desktop = DesktopMode.forUrl(activity, initialUrl.orEmpty())
+        tab.desktop = DesktopMode.forUrl(activity, initialUrl.orEmpty(), tab.isPrivate)
         DesktopMode.apply(activity, webView, tab.desktop)
         // Safe Browsing : laissé à sa valeur par défaut (activé).
         if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
             WebSettingsCompat.setAlgorithmicDarkeningAllowed(s, true)
         }
         // Même magasin de cookies pour toutes les WebView de l'app : une appli
-        // installée reste connectée comme dans le navigateur.
-        CookieManager.getInstance().apply {
-            setAcceptCookie(true)
-            setAcceptThirdPartyCookies(webView, false)
-        }
+        // installée reste connectée comme dans le navigateur. Onglet privé :
+        // celui de son profil (cf. PrivateMode), jamais le magasin commun.
+        val cookies = cookiesFor(tab, webView)
+        cookies.setAcceptCookie(true)
+        cookies.setAcceptThirdPartyCookies(webView, false)
         webView.setDownloadListener { link, userAgent, contentDisposition, mimeType, _ ->
-            startDownload(link, userAgent, contentDisposition, mimeType)
+            startDownload(link, userAgent, contentDisposition, mimeType, cookiesFor(tab, webView))
         }
         // NyxGuard : cosmétique + scriptlets dans tous les cadres.
         NyxGuardAndroid.attach(webView, tab)
     }
+
+    /** Magasin de cookies de [webView] : celui du profil privé pour un onglet privé. */
+    private fun cookiesFor(tab: BrowserTab, webView: WebView): CookieManager =
+        if (tab.isPrivate) PrivateMode.cookieManager(webView) else CookieManager.getInstance()
 
     /** Bascule Version ordinateur de l'onglet ; recharge si l'UA change. */
     fun setDesktop(tab: BrowserTab, desktop: Boolean, reload: Boolean) {
@@ -156,7 +160,7 @@ class WebViewSetup(
      */
     fun followSiteMode(tab: BrowserTab, view: WebView, request: WebResourceRequest): Boolean {
         val url = request.url.toString()
-        val wanted = DesktopMode.forUrl(activity, url)
+        val wanted = DesktopMode.forUrl(activity, url, tab.isPrivate)
         if (wanted == tab.desktop || !request.method.equals("GET", ignoreCase = true)) return false
         tab.desktop = wanted
         if (!DesktopMode.apply(activity, view, wanted)) return false
@@ -197,6 +201,12 @@ class WebViewSetup(
         val hit = tab.webView.hitTestResult
         val anchor = if (hit.type == WebView.HitTestResult.SRC_ANCHOR_TYPE) hit.extra.orEmpty() else ""
         val temp = WebView(activity)
+        // Onglet privé : la fenêtre reste dans son profil (jamais dans le commun).
+        if (tab.isPrivate && !PrivateMode.attach(temp)) {
+            temp.destroy()
+            tab.popupPending = false
+            return false
+        }
         temp.settings.javaScriptEnabled = false
         var done = false
         val finish: (String?) -> Unit = finish@{ target ->
@@ -411,7 +421,7 @@ class WebViewSetup(
     /** Avant un `loadUrl` décidé par l'app (barre d'adresse, favori…). */
     fun prepareLoad(tab: BrowserTab, url: String) {
         if (!url.startsWith("http://") && !url.startsWith("https://")) return
-        val wanted = DesktopMode.forUrl(activity, url)
+        val wanted = DesktopMode.forUrl(activity, url, tab.isPrivate)
         if (wanted != tab.desktop) setDesktop(tab, wanted, reload = false)
     }
 
@@ -463,7 +473,13 @@ class WebViewSetup(
      * Téléchargements, notification à la fin), avec les cookies et l'UA de la
      * page pour les liens authentifiés. Nom assaini par nyx-core.
      */
-    private fun startDownload(url: String?, userAgent: String?, contentDisposition: String?, mimeType: String?) {
+    private fun startDownload(
+        url: String?,
+        userAgent: String?,
+        contentDisposition: String?,
+        mimeType: String?,
+        cookies: CookieManager,
+    ) {
         val scheme = url?.let { Uri.parse(it).scheme?.lowercase() }
         if (url == null || (scheme != "http" && scheme != "https")) {
             // blob:/data: : il faudrait lire le contenu depuis la page (plus tard).
@@ -475,7 +491,7 @@ class WebViewSetup(
             .setTitle(name)
             .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
         if (!mimeType.isNullOrBlank()) request.setMimeType(mimeType)
-        CookieManager.getInstance().getCookie(url)?.let { request.addRequestHeader("Cookie", it) }
+        cookies.getCookie(url)?.let { request.addRequestHeader("Cookie", it) }
         if (!userAgent.isNullOrBlank()) request.addRequestHeader("User-Agent", userAgent)
 
         // API 29+ : écrire dans Téléchargements via DownloadManager ne demande rien.

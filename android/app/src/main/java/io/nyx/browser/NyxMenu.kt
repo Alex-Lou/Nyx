@@ -61,6 +61,9 @@ class NyxMenu(private val context: Context, private val anchor: View) {
             private set
         var isEnabled: Boolean = true
             private set
+        /** Seconde ligne atténuée (explication d'un élément désactivé…). */
+        var summary: CharSequence? = null
+            private set
 
         /** Icône (vecteur), teintée selon la palette. */
         fun icon(res: Int, tinted: Boolean = true): Item = apply {
@@ -75,6 +78,9 @@ class NyxMenu(private val context: Context, private val anchor: View) {
         }
 
         fun enabled(on: Boolean): Item = apply { isEnabled = on }
+
+        /** Explication sous le titre, lisible même si l'élément est désactivé. */
+        fun summary(text: CharSequence?): Item = apply { summary = text }
     }
 
     private val items = ArrayList<Item>()
@@ -257,7 +263,7 @@ class NyxMenu(private val context: Context, private val anchor: View) {
             isClickable = true
             isFocusable = true
             isEnabled = item.isEnabled
-            contentDescription = item.title
+            contentDescription = item.summary?.let { "${item.title}. $it" } ?: item.title
             background = RippleDrawable(
                 ColorStateList.valueOf(ColorUtils.setAlphaComponent(p.text, 0x26)),
                 null,
@@ -301,19 +307,40 @@ class NyxMenu(private val context: Context, private val anchor: View) {
             )
         }
 
-        row.addView(
-            TextView(context).apply {
-                text = item.title
-                textSize = 15f
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-                setTextColor(p.text)
-                this.alpha = alpha
-                NyxTheme.font(this, p)
+        val title = TextView(context).apply {
+            text = item.title
+            textSize = 15f
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setTextColor(p.text)
+            this.alpha = alpha
+            NyxTheme.font(this, p)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        val summary = item.summary
+        if (summary.isNullOrEmpty()) {
+            row.addView(title, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        } else {
+            // Titre + explication (jusqu'à 3 lignes, jamais estompée au point d'être illisible).
+            val texts = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(0, dp(6), 0, dp(6))
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            },
-            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
-        )
+            }
+            texts.addView(title)
+            texts.addView(
+                TextView(context).apply {
+                    text = summary
+                    textSize = 12f
+                    maxLines = 3
+                    ellipsize = TextUtils.TruncateAt.END
+                    setTextColor(p.muted)
+                    NyxTheme.font(this, p)
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                },
+            )
+            row.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        }
 
         if (item.isCheckable) row.addView(toggle(item.isChecked, p, alpha))
         return row

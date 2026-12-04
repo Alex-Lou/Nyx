@@ -155,6 +155,14 @@
     <string name="desktop_on">Version ordinateur activée pour ce site</string>
     <string name="desktop_off">Version mobile rétablie pour ce site</string>
 
+    <!-- Navigation privée (PrivateMode) -->
+    <string name="private_new_tab">Nouvel onglet privé</string>
+    <string name="private_unavailable">Navigation privée indisponible : mettez à jour Android System WebView</string>
+    <string name="private_tabs_title">Navigation privée</string>
+    <string name="private_address_hint">Recherche privée</string>
+    <string name="cd_private_tab">Onglet privé</string>
+    <string name="private_tabs_note">Ni historique ni mots de passe ; cookies et données des sites effacés à la fermeture du dernier onglet privé.</string>
+
     <!-- Applis web installées -->
     <string name="webapp_reading">Lecture de l\'application…</string>
     <string name="webapp_read_failed">Impossible de lire la page. Réessayez une fois le chargement terminé.</string>

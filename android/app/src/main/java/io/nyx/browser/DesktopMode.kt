@@ -95,15 +95,34 @@ object DesktopMode {
         return uri.host?.lowercase()?.removePrefix("www.")?.takeIf { it.isNotEmpty() }
     }
 
-    /** Mode voulu pour cette URL : choix retenu pour le site, sinon défaut. */
-    fun forUrl(context: Context, url: String): Boolean {
+    /**
+     * Choix faits dans les onglets privés : en mémoire seulement (jamais
+     * écrits, ils trahiraient les sites visités), oubliés avec la session
+     * privée ([forgetPrivate]). Thread UI.
+     */
+    private val privateSites = HashMap<String, Boolean>()
+
+    /**
+     * Mode voulu pour cette URL : choix retenu pour le site, sinon défaut.
+     * [isPrivate] : les choix de la session privée passent d'abord.
+     */
+    fun forUrl(context: Context, url: String, isPrivate: Boolean = false): Boolean {
         val host = hostOf(url) ?: return defaultOn(context)
+        if (isPrivate) privateSites[host]?.let { return it }
         return load(context)[host] ?: defaultOn(context)
     }
 
-    /** Choix explicite (menu ⋮) retenu pour le site, le plus récent en dernier. */
-    fun remember(context: Context, url: String, desktop: Boolean) {
+    /**
+     * Choix explicite (menu ⋮) retenu pour le site, le plus récent en
+     * dernier. [isPrivate] : pour la session privée seulement, en mémoire.
+     */
+    fun remember(context: Context, url: String, desktop: Boolean, isPrivate: Boolean = false) {
         val host = hostOf(url) ?: return
+        if (isPrivate) {
+            if (privateSites.size >= MAX_SITES) privateSites.clear()
+            privateSites[host] = desktop
+            return
+        }
         val map = load(context)
         map.remove(host)
         map[host] = desktop
@@ -112,6 +131,9 @@ object DesktopMode {
         for ((h, d) in map) arr.put(JSONObject().put("h", h).put("d", d))
         prefs(context).edit().putString(KEY_SITES, arr.toString()).apply()
     }
+
+    /** Session privée terminée : ses choix par site sont oubliés. */
+    fun forgetPrivate() = privateSites.clear()
 
     /** Nombre de sites retenus (Réglages). */
     fun rememberedCount(context: Context): Int = load(context).size

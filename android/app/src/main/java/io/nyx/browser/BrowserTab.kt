@@ -14,8 +14,11 @@ import java.util.concurrent.atomic.AtomicInteger
  * Onglet restauré ([TabSession]) : « en sommeil », sans WebView, jusqu'à
  * son premier affichage ([wake]) — seuls [pageUrl], [title] et [desktop]
  * sont connus. Hors [MainActivity], un onglet a toujours sa WebView.
+ *
+ * [isPrivate] : onglet de navigation privée ([PrivateMode]) — profil WebView
+ * à part, ni historique ni mots de passe, jamais enregistré ni restauré.
  */
-class BrowserTab(webView: WebView? = null) {
+class BrowserTab(webView: WebView? = null, val isPrivate: Boolean = false) {
 
     /** WebView de l'onglet, `null` tant qu'il est en sommeil. */
     var webViewOrNull: WebView? = webView

@@ -512,27 +512,46 @@ object NyxGuardAndroid {
      * filtrage). Un seul client pour toute l'app ; thread réseau. Le
      * `Referer` tient lieu de page source (tiers / « Autoriser ce site »).
      */
+    private val workerClient = object : ServiceWorkerClient() {
+        override fun shouldInterceptRequest(request: WebResourceRequest): WebResourceResponse? {
+            val uri = request.url
+            val scheme = uri.scheme?.lowercase()
+            if (scheme != "http" && scheme != "https") return null
+            val h = request.requestHeaders
+            val decision = NyxCore.guardWorkerResponse(
+                uri.toString(),
+                h["Referer"] ?: h["referer"] ?: "",
+                h["Accept"] ?: h["accept"] ?: "",
+                h["Sec-Fetch-Dest"] ?: h["sec-fetch-dest"] ?: "",
+            ) ?: return null
+            total.incrementAndGet()
+            if (decision.isEmpty()) return WebViewSetup.blockedResponse()
+            return redirectResponse(decision) ?: WebViewSetup.blockedResponse()
+        }
+    }
+
+    /** Profil par défaut : une fois pour toute l'app. */
     private fun watchServiceWorkers() {
         if (workersWatched) return
         workersWatched = true
+        watchServiceWorkers(
+            try {
+                ServiceWorkerController.getInstance()
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "Service workers non filtrés", e)
+                return
+            },
+        )
+    }
+
+    /**
+     * Service workers d'un profil WebView précis (navigation privée,
+     * cf. [PrivateMode]) : chaque profil a son propre contrôleur.
+     */
+    fun watchServiceWorkers(controller: ServiceWorkerController) {
+        if (!NyxCore.loaded) return
         try {
-            ServiceWorkerController.getInstance().setServiceWorkerClient(object : ServiceWorkerClient() {
-                override fun shouldInterceptRequest(request: WebResourceRequest): WebResourceResponse? {
-                    val uri = request.url
-                    val scheme = uri.scheme?.lowercase()
-                    if (scheme != "http" && scheme != "https") return null
-                    val h = request.requestHeaders
-                    val decision = NyxCore.guardWorkerResponse(
-                        uri.toString(),
-                        h["Referer"] ?: h["referer"] ?: "",
-                        h["Accept"] ?: h["accept"] ?: "",
-                        h["Sec-Fetch-Dest"] ?: h["sec-fetch-dest"] ?: "",
-                    ) ?: return null
-                    total.incrementAndGet()
-                    if (decision.isEmpty()) return WebViewSetup.blockedResponse()
-                    return redirectResponse(decision) ?: WebViewSetup.blockedResponse()
-                }
-            })
+            controller.setServiceWorkerClient(workerClient)
         } catch (e: RuntimeException) {
             Log.w(TAG, "Service workers non filtrés", e)
         }

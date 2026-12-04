@@ -20,6 +20,7 @@ import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
@@ -28,6 +29,7 @@ import android.webkit.WebView
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
@@ -90,8 +92,11 @@ class MainActivity : AppCompatActivity() {
     /** Restauration en cours : splash maintenu, rien n'est enregistré. */
     private var restoring = false
 
-    /** Dernier onglet affiché (onglet actif enregistré par [session]). */
+    /** Dernier onglet normal affiché (onglet actif enregistré par [session]). */
     private var lastShown: BrowserTab? = null
+
+    /** Apparence « privée » appliquée à la barre (`null` : à recalculer). */
+    private var privateLook: Boolean? = null
 
     /** Favoris / Historique / Mots de passe : l'URL choisie s'ouvre dans l'onglet courant. */
     private val libraryLauncher =
@@ -145,7 +150,8 @@ class MainActivity : AppCompatActivity() {
         pip = VideoPip(this, { current }, { setup.isFullscreen })
         setup.onFullscreenChanged = { pip.update() }
         // NyxGuard : nouvelle fenêtre autorisée → onglet d'arrière-plan.
-        setup.onPopup = { _, url -> openTab(url, foreground = false) }
+        // Popup d'un onglet privé : privé lui aussi.
+        setup.onPopup = { opener, url -> openTab(url, foreground = false, isPrivate = opener.isPrivate) }
         bindChrome()
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -156,10 +162,13 @@ class MainActivity : AppCompatActivity() {
         // Coffre : ouverture silencieuse (clé d'appareil), sinon bienvenue
         // ou mot de passe principal. La navigation n'attend pas.
         VaultDialogs.start(this) {
-            current?.let { capture.onPageFinished(it.webView, it.pageUrl) }
+            current?.takeIf { !it.isPrivate }?.let { capture.onPageFinished(it.webView, it.pageUrl) }
             // Appareils liés : synchronisation à l'ouverture (Wi-Fi seulement).
             SyncRepo.autoSync(this)
         }
+        // Restes d'une session privée tuée avec Nyx : effacés une fois la
+        // page affichée (WebView déjà chargée, rien ne ralentit le lancement).
+        root.postDelayed({ PrivateMode.purgeLeftovers() }, PURGE_DELAY_MS)
     }
 
     // ── Splash ─────────────────────────────────────────────────────────────
@@ -240,6 +249,8 @@ class MainActivity : AppCompatActivity() {
      */
     private fun onPaletteChanged() {
         applyPalette()
+        privateLook = null
+        refreshPrivateLook()
         for (tab in tabs) {
             val webView = tab.webViewOrNull ?: continue
             if (NewTabPage.isNewTab(tab.pageUrl)) NewTabPage.applyLive(this, webView)
@@ -311,10 +322,12 @@ class MainActivity : AppCompatActivity() {
         val menu = NyxMenu(this, anchor)
         menu.add(MENU_FIND, R.string.find_in_page)
         menu.add(MENU_NEW_TAB, R.string.new_tab)
+        if (PrivateMode.isSupported()) menu.add(MENU_PRIVATE_TAB, R.string.private_new_tab)
         menu.setOnItemClickListener { item ->
             when (item.id) {
                 MENU_FIND -> openFindBar()
                 MENU_NEW_TAB -> openTab(null)
+                MENU_PRIVATE_TAB -> openTab(null, isPrivate = true)
             }
         }
         menu.show()
@@ -350,6 +363,13 @@ class MainActivity : AppCompatActivity() {
         menu.add(MENU_BOOKMARK, if (starred) R.string.bookmark_remove else R.string.bookmark_add, GROUP_PAGE)
             .enabled(canStar)
         menu.add(MENU_NEW_TAB, R.string.new_tab, GROUP_PAGE)
+        // Navigation privée : grisée et expliquée si la WebView ne sait pas
+        // séparer les profils (jamais de faux mode privé).
+        val canPrivate = PrivateMode.isSupported()
+        menu.add(MENU_PRIVATE_TAB, R.string.private_new_tab, GROUP_PAGE)
+            .icon(R.drawable.ic_private)
+            .enabled(canPrivate)
+            .summary(if (canPrivate) null else getString(R.string.private_unavailable))
         menu.add(MENU_FIND, R.string.find_in_page, GROUP_PAGE)
         menu.add(MENU_DESKTOP, R.string.menu_desktop, GROUP_PAGE)
             .checkable(tab?.desktop == true)
@@ -372,6 +392,7 @@ class MainActivity : AppCompatActivity() {
                 MENU_UPDATE -> UpdateChecker.startUpdate(this)
                 MENU_BOOKMARK -> toggleBookmark()
                 MENU_NEW_TAB -> openTab(null)
+                MENU_PRIVATE_TAB -> openTab(null, isPrivate = true)
                 MENU_FIND -> openFindBar()
                 MENU_DESKTOP -> toggleDesktop()
                 MENU_INSTALL -> tab?.let { WebAppInstaller.start(this, it.webView, it.pageUrl) }
@@ -427,9 +448,10 @@ class MainActivity : AppCompatActivity() {
     private fun toggleDesktop() {
         val tab = current ?: return
         val on = !tab.desktop
-        DesktopMode.remember(this, tab.pageUrl, on)
+        // Onglet privé : choix gardé en mémoire pour la session privée seulement.
+        DesktopMode.remember(this, tab.pageUrl, on, tab.isPrivate)
         setup.setDesktop(tab, on, reload = true)
-        session.scheduleSave()
+        if (!tab.isPrivate) session.scheduleSave()
         NyxToast.show(this, if (on) R.string.desktop_on else R.string.desktop_off)
     }
 
@@ -576,7 +598,60 @@ class MainActivity : AppCompatActivity() {
         refreshNav()
         refreshProgress()
         refreshTabCount()
+        refreshPrivateLook()
     }
+
+    // ── Apparence « privée » (cf. PrivateMode) ───────────────────────────
+
+    /**
+     * Onglet privé au premier plan : barre d'adresse et compteur teintés
+     * `accent2`, masque dans le champ, captures d'écran et aperçu des
+     * applis récentes interdits (FLAG_SECURE). Rien n'est refait si l'état
+     * n'a pas changé.
+     */
+    private fun refreshPrivateLook() {
+        val inPrivate = current?.isPrivate == true
+        if (inPrivate == privateLook) return
+        privateLook = inPrivate
+        if (inPrivate) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+        val p = NyxTheme.of(this)
+        when {
+            inPrivate -> {
+                address.background = NyxTheme.rounded(this, ColorUtils.blendARGB(p.surface, p.accent2, 0.12f), p.accent2, 20f, 1.5f)
+                btnTabs.setTextColor(p.accent2)
+                btnTabs.background = NyxTheme.rounded(this, ColorUtils.setAlphaComponent(p.accent2, 0x26), p.accent2, 6f, 1.5f)
+                address.setCompoundDrawablesRelative(privateIcon(p, 18), null, null, null)
+                address.compoundDrawablePadding = dp(8)
+                address.setHint(R.string.private_address_hint)
+            }
+            themed -> {
+                address.background = NyxTheme.fieldBackground(this, p)
+                btnTabs.setTextColor(p.icon)
+                btnTabs.background = NyxTheme.rounded(this, Color.TRANSPARENT, p.icon, 6f, 1.5f)
+            }
+            else -> {
+                // Thème Nyx jamais quitté : ressources XML d'origine.
+                address.setBackgroundResource(R.drawable.address_bg)
+                btnTabs.setTextColor(getColor(R.color.nyx_star))
+                btnTabs.setBackgroundResource(R.drawable.tab_counter_bg)
+            }
+        }
+        if (!inPrivate) {
+            address.setCompoundDrawablesRelative(null, null, null, null)
+            address.setHint(R.string.address_hint)
+        }
+    }
+
+    /** Masque « privé » teinté `accent2`, [sizeDp] de côté. */
+    private fun privateIcon(p: NyxPalette, sizeDp: Int) =
+        AppCompatResources.getDrawable(this, R.drawable.ic_private)?.mutate()?.apply {
+            setTint(p.accent2)
+            setBounds(0, 0, dp(sizeDp), dp(sizeDp))
+        }
 
     // ── Session (« Retrouver ses onglets », cf. TabSession) ──────────────
 
@@ -628,6 +703,8 @@ class MainActivity : AppCompatActivity() {
         val saved = ArrayList<TabSession.Saved>(tabs.size)
         var active = 0
         for (tab in tabs) {
+            // Onglets privés : jamais écrits sur le disque.
+            if (tab.isPrivate) continue
             val entry = TabSession.entry(tab.pageUrl, tab.title, tab.desktop)
             if (entry != null) saved.add(entry)
             // Onglet actif non enregistrable (page NyxGuard) : son voisin.
@@ -638,11 +715,20 @@ class MainActivity : AppCompatActivity() {
 
     // ── Onglets ────────────────────────────────────────────────────────────
 
-    /** `foreground = false` : popup autorisé par NyxGuard, ouvert sans quitter la page. */
-    private fun openTab(url: String?, foreground: Boolean = true) {
-        val tab = BrowserTab()
-        val target = url ?: VaultRepo.homeUrl().ifEmpty { NewTabPage.URL }
+    /**
+     * `foreground = false` : popup autorisé par NyxGuard, ouvert sans quitter
+     * la page. [isPrivate] : onglet de navigation privée (page Nouvel onglet
+     * par défaut, jamais la page d'accueil réglée).
+     */
+    private fun openTab(url: String?, foreground: Boolean = true, isPrivate: Boolean = false) {
+        val tab = BrowserTab(isPrivate = isPrivate)
+        val target = url ?: if (isPrivate) NewTabPage.URL else VaultRepo.homeUrl().ifEmpty { NewTabPage.URL }
         val webView = createWebView(tab, target)
+        if (webView == null) {
+            // Profil privé refusé par la WebView : aucun onglet « faux privé ».
+            NyxToast.show(this, R.string.private_unavailable, long = true)
+            return
+        }
         tabs.add(tab)
         if (foreground) {
             switchTo(tab)
@@ -652,13 +738,21 @@ class MainActivity : AppCompatActivity() {
             NyxToast.show(this, R.string.guard_popup_tab)
         }
         load(tab, target)
-        session.scheduleSave()
+        if (!isPrivate) session.scheduleSave()
     }
 
-    /** WebView de [tab] (neuf ou en sommeil), configurée pour [initialUrl]. */
-    private fun createWebView(tab: BrowserTab, initialUrl: String): WebView {
+    /**
+     * WebView de [tab] (neuf ou en sommeil), configurée pour [initialUrl].
+     * `null` : onglet privé dont la WebView a refusé le profil privé.
+     */
+    private fun createWebView(tab: BrowserTab, initialUrl: String): WebView? {
         // Contexte thématisé : prefers-color-scheme suit le `light` de WuOS.
         val webView = WebView(NyxTheme.ui(this))
+        // Profil privé : avant tout autre appel sur la WebView.
+        if (tab.isPrivate && !PrivateMode.attach(webView)) {
+            webView.destroy()
+            return null
+        }
         tab.wake(webView)
         setup.configure(tab, initialUrl)
         webView.webViewClient = TabClient(tab)
@@ -666,7 +760,8 @@ class MainActivity : AppCompatActivity() {
         webView.setFindListener { activeMatchOrdinal, numberOfMatches, _ ->
             onFindResult(tab, activeMatchOrdinal, numberOfMatches)
         }
-        capture.attach(webView)
+        // Onglet privé : aucune capture ni pré-remplissage de mot de passe.
+        if (!tab.isPrivate) capture.attach(webView)
         pip.attach(webView)
         return webView
     }
@@ -678,7 +773,8 @@ class MainActivity : AppCompatActivity() {
     private fun wake(tab: BrowserTab) {
         val url = tab.pageUrl.ifEmpty { NewTabPage.URL }
         val desktop = tab.desktop
-        createWebView(tab, url)
+        // Onglet restauré = onglet normal : la création ne peut pas échouer.
+        createWebView(tab, url) ?: return
         setup.setDesktop(tab, desktop, reload = false)
         tab.webView.loadUrl(setup.guardLoad(tab, url))
     }
@@ -693,8 +789,10 @@ class MainActivity : AppCompatActivity() {
         }
         if (tab.isDormant) wake(tab)
         current = tab
-        lastShown = tab
-        session.scheduleSave()
+        if (!tab.isPrivate) {
+            lastShown = tab
+            session.scheduleSave()
+        }
         if (tab.webView.parent == null) {
             container.addView(
                 tab.webView,
@@ -716,13 +814,19 @@ class MainActivity : AppCompatActivity() {
         releaseTab(tab)
         if (current === tab) current = null
         if (lastShown === tab) lastShown = null
-        tab.webViewOrNull?.let { setup.destroyWebView(it) }
+        // Dernier onglet privé : cache vidé avant destruction, puis profil effacé.
+        val lastPrivate = tab.isPrivate && tabs.none { it.isPrivate }
+        tab.webViewOrNull?.let {
+            if (lastPrivate) it.clearCache(true)
+            setup.destroyWebView(it)
+        }
+        if (lastPrivate) PrivateMode.wipe()
         when {
             tabs.isEmpty() -> openTab(null)
             current == null -> switchTo(tabs[minOf(index, tabs.size - 1)])
             else -> refreshTabCount()
         }
-        session.scheduleSave()
+        if (!tab.isPrivate) session.scheduleSave()
     }
 
     /** Rend la main à la page : aucun callback WebView ne survit à l'onglet. */
@@ -773,58 +877,123 @@ class MainActivity : AppCompatActivity() {
         )
         list.addView(header)
 
-        for (tab in tabs.toList()) {
-            val active = tab === current
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                minimumHeight = dp(52)
-                setPadding(dp(14), 0, dp(2), 0)
-                background = if (active) {
-                    NyxTheme.rounded(this@MainActivity, ColorUtils.setAlphaComponent(palette.accent, 0x1F), palette.accent, 16f)
-                } else {
-                    NyxTheme.rounded(this@MainActivity, palette.raised, palette.line, 16f)
-                }
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-                    .apply { topMargin = dp(8) }
-            }
-            val label = TextView(this).apply {
-                text = tabLabel(tab)
-                textSize = 15f
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-                setTextColor(if (active) palette.accent else palette.text)
-                NyxTheme.font(this, palette, bold = active)
-                setPadding(0, dp(14), dp(8), dp(14))
-            }
-            row.setOnClickListener {
-                dialog?.dismiss()
-                switchTo(tab)
-            }
-            row.addView(label, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            row.addView(
-                ImageButton(this).apply {
-                    setImageResource(R.drawable.ic_close)
-                    imageTintList = ColorStateList.valueOf(palette.text2)
-                    contentDescription = getString(R.string.cd_close_tab)
-                    setBackgroundResource(android.R.color.transparent)
-                    setOnClickListener {
-                        list.removeView(row)
-                        val wasLast = tabs.size == 1
-                        closeTab(tab)
-                        if (wasLast) dialog?.dismiss()
-                    }
-                },
-                LinearLayout.LayoutParams(dp(44), dp(44)),
-            )
-            list.addView(row)
+        val dismiss: () -> Unit = { dialog?.dismiss() }
+        for (tab in tabs.filter { !it.isPrivate }) list.addView(tabRow(tab, palette, list, dismiss))
+
+        // Onglets privés : groupe à part, teinté `accent2`, sous son masque.
+        val privateTabs = tabs.filter { it.isPrivate }
+        if (privateTabs.isNotEmpty()) {
+            list.addView(privateHeader(palette))
+            for (tab in privateTabs) list.addView(tabRow(tab, palette, list, dismiss))
         }
 
-        dialog = NyxSheet.show(this, ScrollView(this).apply { addView(list) })
+        val sheet = NyxSheet.show(this, ScrollView(this).apply { addView(list) })
+        // Titres d'onglets privés à l'écran : pas de capture de la feuille non plus.
+        if (privateTabs.isNotEmpty()) sheet.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        dialog = sheet
+    }
+
+    /** En-tête du groupe privé : masque, titre, explication courte. */
+    private fun privateHeader(p: NyxPalette): View {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(4), dp(18), dp(4), 0)
+        }
+        val line = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        line.addView(
+            ImageView(this).apply {
+                setImageDrawable(privateIcon(p, 20))
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            },
+            LinearLayout.LayoutParams(dp(20), dp(20)).apply { marginEnd = dp(10) },
+        )
+        line.addView(
+            TextView(this).apply {
+                text = getString(R.string.private_tabs_title)
+                textSize = 15f
+                setTextColor(p.accent2)
+                NyxTheme.font(this, p, bold = true)
+            },
+        )
+        box.addView(line)
+        box.addView(
+            TextView(this).apply {
+                text = getString(R.string.private_tabs_note)
+                textSize = 12f
+                setTextColor(p.muted)
+                NyxTheme.font(this, p)
+                setPadding(0, dp(2), 0, 0)
+            },
+        )
+        return box
+    }
+
+    /** Carte d'un onglet du sélecteur ; onglet privé : teinte `accent2` et masque. */
+    private fun tabRow(tab: BrowserTab, palette: NyxPalette, list: LinearLayout, dismiss: () -> Unit): View {
+        val active = tab === current
+        val tint = if (tab.isPrivate) palette.accent2 else palette.accent
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dp(52)
+            setPadding(dp(14), 0, dp(2), 0)
+            background = when {
+                active -> NyxTheme.rounded(this@MainActivity, ColorUtils.setAlphaComponent(tint, 0x1F), tint, 16f)
+                tab.isPrivate -> NyxTheme.rounded(this@MainActivity, palette.raised, ColorUtils.setAlphaComponent(tint, 0x80), 16f)
+                else -> NyxTheme.rounded(this@MainActivity, palette.raised, palette.line, 16f)
+            }
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                .apply { topMargin = dp(8) }
+        }
+        if (tab.isPrivate) {
+            row.addView(
+                ImageView(this).apply {
+                    setImageDrawable(privateIcon(palette, 18))
+                    contentDescription = getString(R.string.cd_private_tab)
+                },
+                LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginEnd = dp(10) },
+            )
+        }
+        val label = TextView(this).apply {
+            text = tabLabel(tab)
+            textSize = 15f
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setTextColor(if (active) tint else palette.text)
+            NyxTheme.font(this, palette, bold = active)
+            setPadding(0, dp(14), dp(8), dp(14))
+        }
+        row.setOnClickListener {
+            dismiss()
+            switchTo(tab)
+        }
+        row.addView(label, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(
+            ImageButton(this).apply {
+                setImageResource(R.drawable.ic_close)
+                imageTintList = ColorStateList.valueOf(palette.text2)
+                contentDescription = getString(R.string.cd_close_tab)
+                setBackgroundResource(android.R.color.transparent)
+                setOnClickListener {
+                    list.removeView(row)
+                    val wasLast = tabs.size == 1
+                    val lastPrivate = tab.isPrivate && tabs.count { it.isPrivate } == 1
+                    closeTab(tab)
+                    // Groupe privé vidé : la feuille (en-tête compris) se referme.
+                    if (wasLast || lastPrivate) dismiss()
+                }
+            },
+            LinearLayout.LayoutParams(dp(44), dp(44)),
+        )
+        return row
     }
 
     private fun tabLabel(tab: BrowserTab): String = when {
-        NewTabPage.isNewTab(tab.pageUrl) || tab.pageUrl.isEmpty() -> getString(R.string.new_tab)
+        NewTabPage.isNewTab(tab.pageUrl) || tab.pageUrl.isEmpty() ->
+            getString(if (tab.isPrivate) R.string.private_new_tab else R.string.new_tab)
         tab.title.isNotBlank() -> tab.title
         else -> tab.pageUrl
     }
@@ -930,11 +1099,14 @@ class MainActivity : AppCompatActivity() {
         UpdateChecker.removeListener(onUpdateState)
         capture.release()
         session.release()
+        val hadPrivate = tabs.any { it.isPrivate }
         for (tab in tabs) {
             releaseTab(tab)
             tab.webViewOrNull?.let { setup.destroyWebView(it) }
         }
         tabs.clear()
+        // Écran détruit avec des onglets privés : leur session s'efface aussi.
+        if (hadPrivate) PrivateMode.wipe()
         current = null
         lastShown = null
         super.onDestroy()
@@ -956,25 +1128,26 @@ class MainActivity : AppCompatActivity() {
 
         override fun onPageFinished(view: WebView, url: String?) {
             if (url != null) tab.pageUrl = url
-            capture.onPageFinished(view, url)
+            if (!tab.isPrivate) capture.onPageFinished(view, url)
             if (tab === current) {
                 refreshAddress()
                 refreshNav()
             }
-            session.scheduleSave()
+            if (!tab.isPrivate) session.scheduleSave()
         }
 
         override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
             if (url != null) {
                 tab.pageUrl = url
-                VaultRepo.recordVisit(tab, url, isReload)
+                // Navigation privée : rien dans l'historique.
+                if (!tab.isPrivate) VaultRepo.recordVisit(tab, url, isReload)
             }
             if (tab === current) {
                 refreshAddress()
                 refreshNav()
             }
             // Navigations internes à la page (history.pushState) : pas de onPageFinished.
-            session.scheduleSave()
+            if (!tab.isPrivate) session.scheduleSave()
         }
 
         /** Renderer mort : la WebView est inutilisable, on la remplace. */
@@ -989,8 +1162,10 @@ class MainActivity : AppCompatActivity() {
 
         override fun onReceivedTitle(view: WebView, title: String?) {
             tab.title = title ?: ""
-            VaultRepo.retitle(tab, tab.pageUrl, tab.title)
-            session.scheduleSave()
+            if (!tab.isPrivate) {
+                VaultRepo.retitle(tab, tab.pageUrl, tab.title)
+                session.scheduleSave()
+            }
         }
     }
 
@@ -1008,6 +1183,7 @@ class MainActivity : AppCompatActivity() {
         const val MENU_CONSOLE = 11
         const val MENU_GUARD_ALLOW = 12
         const val MENU_UPDATE = 13
+        const val MENU_PRIVATE_TAB = 14
 
         // Groupes du menu principal (séparateur entre deux groupes).
         const val GROUP_UPDATE = 0
@@ -1015,5 +1191,8 @@ class MainActivity : AppCompatActivity() {
         const val GROUP_TOOLS = 2
         const val GROUP_LIBRARY = 3
         const val GROUP_APP = 4
+
+        /** Effacement des restes privés, une fois l'interface affichée. */
+        const val PURGE_DELAY_MS = 2500L
     }
 }
