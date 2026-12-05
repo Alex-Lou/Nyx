@@ -122,7 +122,7 @@ impl App {
         match content::build(&self.window, &mut self.context, &self.proxy, id, &asleep.url, bounds, false, false) {
             Ok(view) => {
                 if (asleep.zoom - 1.0).abs() > f64::EPSILON {
-                    let _ = view.zoom(asleep.zoom);
+                    view.set_zoom(asleep.zoom);
                 }
                 // `wake` ne rend la vue que si l'onglet n'est plus en sommeil.
                 drop(self.tabs.wake(id, view));
@@ -146,8 +146,8 @@ impl App {
         // Plus aucune lecture du zoom dans WebView2 à chaque mise à jour du
         // chrome : c'est juste après cet appel, répété à chaque évènement
         // d'historique, que WebView2 arrêtait Nyx (0x80000003, v0.15). Le
-        // zoom n'est plus enregistré dans la session (100 % à la reprise).
-        let zoom = |_: &content::ContentView| 1.0;
+        // zoom enregistré est celui que Nyx a posé (gardé côté Rust).
+        let zoom = |v: &content::ContentView| v.zoom_level();
         let snap = session::snapshot(&self.tabs, zoom, &self.onglets.closed);
         writer.save(session::encode(&snap));
     }

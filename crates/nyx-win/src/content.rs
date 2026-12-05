@@ -49,6 +49,9 @@ pub struct ContentView {
     _hooks: Hooks,
     view: WebView,
     shared: Rc<TabShared>,
+    /// Zoom posé par Nyx (1.0 = 100 %). Jamais relu dans WebView2 : la
+    /// lecture `ZoomFactor` déclenchait un arrêt interne du moteur.
+    zoom: std::cell::Cell<f64>,
 }
 
 impl Deref for ContentView {
@@ -60,6 +63,17 @@ impl Deref for ContentView {
 }
 
 impl ContentView {
+    /// Applique un zoom et le retient côté Rust.
+    pub fn set_zoom(&self, factor: f64) {
+        self.zoom.set(factor);
+        let _ = self.view.zoom(factor);
+    }
+
+    /// Dernier zoom posé par Nyx (sans appel au moteur).
+    pub fn zoom_level(&self) -> f64 {
+        self.zoom.get()
+    }
+
     /// Chargement décidé par l'app (barre d'adresse, Accueil, favori, page
     /// interne) : jamais bloqué par les règles publicitaires ; HTTPS tenté
     /// d'abord ; page d'alerte pleine page pour un site dangereux, un sosie,
@@ -315,7 +329,7 @@ pub fn build(
     if kind.is_private() {
         crate::journal::info(crate::journal::area::PRIVE, format!("Onglet {id} : profil InPrivate « {} » vérifié", crate::private::PROFILE));
     }
-    Ok(ContentView { _hooks: hooks, view, shared })
+    Ok(ContentView { _hooks: hooks, view, shared, zoom: std::cell::Cell::new(1.0) })
 }
 
 /// Permissions : jamais d'accord automatique. Caméra, micro, position,

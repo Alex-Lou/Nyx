@@ -20,7 +20,7 @@ impl App {
         let tab = self.tabs.active();
         let url = tab.map_or("", |t| t.url.as_str());
         let guard = tab.map(|t| t.view.guard_state()).unwrap_or_default();
-        let mut view = menu::view(url, tab.map_or(1.0, |t| webview2::zoom_factor(&t.view)), self.updater.menu_label(), guard);
+        let mut view = menu::view(url, tab.map_or(1.0, |t| t.view.zoom_level()), self.updater.menu_label(), guard);
         view.items.extend(self.contenu_menu_entries(url));
         // « Aide et diagnostic » sous « Paramètres » (journal de diagnostic).
         view.footer.insert(1, menu::help_entry());
@@ -103,8 +103,8 @@ impl App {
             }
             MenuCmd::Console if inspect => self.open_viewer(&console::url(id, Filter::All)),
             MenuCmd::ZoomOut | MenuCmd::ZoomReset | MenuCmd::ZoomIn => {
-                if let Some(factor) = menu::zoom_after(item, webview2::zoom_factor(&tab.view)) {
-                    let _ = tab.view.zoom(factor);
+                if let Some(factor) = menu::zoom_after(item, tab.view.zoom_level()) {
+                    tab.view.set_zoom(factor);
                 }
                 self.push_state();
             }

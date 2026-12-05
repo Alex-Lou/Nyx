@@ -1063,16 +1063,6 @@ pub fn open_downloads(view: &WebView) {
     };
 }
 
-/// Facteur de zoom courant (1.0 = 100 %), y compris après Ctrl+molette.
-pub fn zoom_factor(view: &WebView) -> f64 {
-    crate::crash::crumb("wv:zoom_factor");
-    let mut factor = 1.0;
-    match unsafe { view.controller().ZoomFactor(&mut factor) } {
-        Ok(()) => factor,
-        Err(_) => 1.0,
-    }
-}
-
 /// Console en lecture seule : abonnement natif au protocole DevTools de
 /// l'onglet (jamais de script injecté dans la page, aucune commande autre
 /// que `*.enable`). Chaque événement est converti par `console::parse_event`
