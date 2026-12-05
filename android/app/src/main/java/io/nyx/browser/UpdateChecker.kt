@@ -256,6 +256,7 @@ object UpdateChecker {
             main.post {
                 result.onSuccess { release ->
                     prefs(app).edit().putLong(KEY_LAST, System.currentTimeMillis()).apply()
+                    NyxLog.i(NyxLog.MISES_A_JOUR, if (release == null) "Vérification : à jour ($current)" else "Vérification : ${release.version} disponible")
                     if (release == null) {
                         setState(State.Idle)
                         if (manual) toast(app, app.getString(R.string.update_up_to_date, current))
@@ -268,6 +269,7 @@ object UpdateChecker {
                 }.onFailure { e ->
                     setState(State.Idle)
                     Log.w(TAG, "Vérification impossible", e)
+                    NyxLog.w(NyxLog.MISES_A_JOUR, "Vérification impossible : ${e.message ?: e.javaClass.simpleName}")
                     if (manual) toast(app, app.getString(R.string.update_check_failed, e.message ?: ""))
                 }
             }
@@ -386,6 +388,7 @@ object UpdateChecker {
             val error = try {
                 val apk = download(app, release)
                 verifyApk(app, apk, release)
+                NyxLog.i(NyxLog.MISES_A_JOUR, "Nyx ${release.version} téléchargé et vérifié (${apk.length()} octets) : installation")
                 prefs(app).edit().putString(KEY_INSTALLING, release.version).apply()
                 main.post { setState(State.Installing(release)) }
                 install(app, apk, release)
@@ -401,6 +404,7 @@ object UpdateChecker {
                 e.message ?: "installation refusée"
             }
             if (error != null) {
+                NyxLog.e(NyxLog.MISES_A_JOUR, "Mise à jour vers ${release.version} en échec : $error")
                 main.post {
                     setState(State.Failed(release, error))
                     toast(app, app.getString(R.string.update_failed, error))
@@ -609,6 +613,7 @@ object UpdateChecker {
         main.post {
             val release = (state as? State.Installing)?.release
             cleanDownloads(context)
+            if (success) NyxLog.i(NyxLog.MISES_A_JOUR, "Installation réussie") else NyxLog.e(NyxLog.MISES_A_JOUR, "Installation refusée : $message")
             if (success) {
                 setState(State.Idle)
             } else if (release != null) {

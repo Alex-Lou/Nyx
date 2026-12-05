@@ -21,6 +21,7 @@ use crate::paths::{self, Capsule};
 use crate::protocol::{self, Asset};
 use crate::secret::{self, Secret};
 use crate::tabs::TabId;
+use crate::journal::{self, area};
 use crate::{adblock, autofill, capture, import_chrome, pages, store, webview2};
 
 /// Fichier de clé présent mais inutilisable : on n'efface rien, on demande.
@@ -116,19 +117,29 @@ impl App {
     /// → mot de passe principal ; rien → bienvenue.
     pub(super) fn start_vault(&mut self) {
         let ks = self.key_store();
+        let started = std::time::Instant::now();
         let overlay = match ks.startup() {
             Startup::FirstLaunch => {
+                journal::info(area::COFFRE, "Premier lancement : aucun coffre, écran de bienvenue");
                 self.probe_capsule();
                 Overlay::Welcome { capsule: CapsuleView::Probing, error: String::new() }
             }
             Startup::DeviceKey => match ks.open_with_device_key() {
                 Ok(vault) => {
+                    let ms = started.elapsed().as_millis();
+                    journal::info(area::COFFRE, format!("Coffre ouvert avec la clé d'appareil en {ms} ms"));
                     let key = self.device_key();
                     return self.finish_unlock(vault, key, None);
                 }
-                Err(_) => Overlay::Unlock { notice: DEVICE_KEY_FAILED.into(), error: String::new() },
+                Err(e) => {
+                    journal::avert(area::COFFRE, format!("Clé d'appareil refusée : {e}"));
+                    Overlay::Unlock { notice: DEVICE_KEY_FAILED.into(), error: String::new() }
+                }
             },
-            Startup::MasterPassword => Overlay::Unlock { notice: String::new(), error: String::new() },
+            Startup::MasterPassword => {
+                journal::info(area::COFFRE, "Coffre protégé par mot de passe principal : déverrouillage demandé");
+                Overlay::Unlock { notice: String::new(), error: String::new() }
+            }
         };
         self.set_overlay(Some(overlay));
     }
@@ -139,8 +150,14 @@ impl App {
         }
         let pass = passphrase.to_passphrase();
         match self.key_store().open_with_master(&pass) {
-            Ok(vault) => self.finish_unlock(vault, Some(Key::Passphrase(pass)), None),
-            Err(e) => self.overlay_error(&e.to_string()),
+            Ok(vault) => {
+                journal::info(area::COFFRE, "Coffre déverrouillé (mot de passe principal)");
+                self.finish_unlock(vault, Some(Key::Passphrase(pass)), None)
+            }
+            Err(e) => {
+                journal::avert(area::COFFRE, format!("Déverrouillage refusé : {e}"));
+                self.overlay_error(&e.to_string())
+            }
         }
     }
 
@@ -179,7 +196,10 @@ impl App {
             };
             match CapsuleCopy::open(&source, &std::env::temp_dir(), &key) {
                 Ok(copy) => Some(copy),
-                Err(e) => return self.overlay_error(&e.message()),
+                Err(e) => {
+                    journal::avert(area::COFFRE, format!("Capsule illisible : {}", e.message()));
+                    return self.overlay_error(&e.message());
+                }
             }
         } else {
             None
@@ -190,11 +210,18 @@ impl App {
         drop(passphrase);
         let vault = match created {
             Ok(v) => v,
-            Err(e) => return self.overlay_error(&format!("Création du coffre impossible : {e}")),
+            Err(e) => {
+                journal::erreur(area::COFFRE, format!("Création du coffre impossible : {e}"));
+                return self.overlay_error(&format!("Création du coffre impossible : {e}"));
+            }
         };
+        journal::info(area::COFFRE, if master { "Coffre créé (mot de passe principal)" } else { "Coffre créé (clé d'appareil)" });
         let key = if master { Some(Key::Passphrase(pass)) } else { self.device_key() };
         let summary = copy.map(|c| migrate::merge(c.vault(), &vault).map(|s| s.text()));
         let note = summary.map(|r| r.unwrap_or_else(|e| e.message()));
+        if let Some(note) = &note {
+            journal::info(area::COFFRE, format!("Migration de la capsule : {note}"));
+        }
         self.finish_unlock(vault, key, note);
     }
 
@@ -234,7 +261,12 @@ impl App {
             return self.overlay_error(CAPSULE_PASSPHRASE_NEEDED);
         };
         drop(passphrase);
-        match migrate::import_capsule(source, &std::env::temp_dir(), &key, vault) {
+        let result = migrate::import_capsule(source, &std::env::temp_dir(), &key, vault);
+        match &result {
+            Ok(summary) => journal::info(area::COFFRE, format!("Import de la capsule : {}", summary.text())),
+            Err(e) => journal::avert(area::COFFRE, format!("Import de la capsule impossible : {}", e.message())),
+        }
+        match result {
             Ok(summary) => {
                 store::load_bookmarks(&self.bookmarks, vault);
                 if summary.settings {
@@ -474,7 +506,7 @@ impl App {
                     &self.devices,
                     &self.about_html(),
                     &self.coffre_section(),
-                    &format!("{}{}", self.onglets_section(), self.contenu_settings_html()),
+                    &format!("{}{}{}", self.onglets_section(), self.contenu_settings_html(), self.journal_settings_section()),
                 ))
             }
             (Some(_), Page::Bookmarks) => Asset::page(nyx_core::pages::bookmarks::page_html(&self.bookmarks.borrow())),
@@ -544,6 +576,7 @@ impl App {
             Action::Coffre(op) => self.on_coffre_action(op),
             Action::Onglets(op) => self.on_tabs_op(op),
             Action::Confort(op) => self.on_confort_action(op),
+            Action::Journal(op) => self.on_journal_op(tab, op),
             Action::BlockedTldsReset => {
                 self.set_blocked_tld(None);
                 if let Some(t) = self.tabs.get(tab) {

@@ -103,6 +103,32 @@ object SyncRepo {
         null
     }
 
+    /**
+     * Synchronisation (fil `nyx-sync`) + journal de diagnostic : lignes
+     * préparées par Rust (identifiants courts, comptes, jamais un nom
+     * d'appareil) ou, sans elles, le message d'état.
+     */
+    private fun syncLogged(): Last? {
+        val json = NyxSync.syncNow()
+        try {
+            val o = JSONObject(json ?: "{}")
+            val lines = o.optJSONArray("journal")
+            if (lines != null && lines.length() > 0) {
+                for (i in 0 until lines.length()) {
+                    val line = lines.optString(i)
+                    if (line.startsWith("Session en échec")) NyxLog.w(NyxLog.SYNCHRO, line) else NyxLog.i(NyxLog.SYNCHRO, line)
+                }
+            } else if (o.optBoolean("ok")) {
+                NyxLog.i(NyxLog.SYNCHRO, "Synchronisation terminée")
+            } else {
+                NyxLog.w(NyxLog.SYNCHRO, "Synchronisation : ${o.optString("message").ifEmpty { "échec" }}")
+            }
+        } catch (e: JSONException) {
+            NyxLog.w(NyxLog.SYNCHRO, "Synchronisation : réponse illisible")
+        }
+        return parseLast(json)
+    }
+
     /** Dernière synchronisation connue (persistée dans le coffre). */
     fun lastSync(): Last? = if (available) parseLast(NyxSync.lastSync()) else null
 
@@ -112,7 +138,7 @@ object SyncRepo {
         val app = context.applicationContext
         syncing = true
         background(io, {
-            val last = withMulticast(app) { parseLast(NyxSync.syncNow()) }
+            val last = withMulticast(app) { syncLogged() }
             last ?: Last(System.currentTimeMillis(), false, "Synchronisation impossible", false)
         }) { last ->
             syncing = false
@@ -134,7 +160,7 @@ object SyncRepo {
         val app = context.applicationContext
         background(io, {
             if (devicesNow().none { !it.me && !it.revoked }) null
-            else withMulticast(app) { parseLast(NyxSync.syncNow()) }
+            else withMulticast(app) { syncLogged() }
         }) { last ->
             if (last != null) for (l in listeners) l(last)
         }
@@ -171,7 +197,7 @@ object SyncRepo {
         val o = JSONObject(json ?: "{}")
         when (o.optString("state")) {
             "confirm" -> PairResult.Confirm(o.optString("code"))
-            "done" -> PairResult.Done(o.optString("pc"))
+            "done" -> PairResult.Done(o.optString("pc")).also { NyxLog.i(NyxLog.SYNCHRO, "Appairage réussi") }
             "unreachable" -> PairResult.Unreachable(o.optString("message"))
             "pending" -> PairResult.Error("L'ordinateur ne répond plus. Recommencez l'association.")
             else -> PairResult.Error(o.optString("message").ifEmpty { "Association impossible" })

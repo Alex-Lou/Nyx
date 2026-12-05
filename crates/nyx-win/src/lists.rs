@@ -75,7 +75,13 @@ impl Store {
     pub fn load_cache(&self) -> bool {
         let key = std::fs::read_to_string(self.dir.join(ENGINE_KEY)).unwrap_or_default();
         let path = self.dir.join(ENGINE);
-        key == self.engine_key() && guard_api::load_cache(&path.to_string_lossy())
+        let started = std::time::Instant::now();
+        let ok = key == self.engine_key() && guard_api::load_cache(&path.to_string_lossy());
+        if ok {
+            let ms = started.elapsed().as_millis();
+            crate::journal::info(crate::journal::area::NYXGUARD, format!("Moteur relu depuis le cache en {ms} ms"));
+        }
+        ok
     }
 
     /// Construit et installe le moteur : listes intégrées (`bundled`, gzip)
@@ -84,8 +90,17 @@ impl Store {
         let (lists, kinds) = self.sources(bundled);
         let _ = std::fs::create_dir_all(&self.dir);
         let path = self.dir.join(ENGINE);
+        let started = std::time::Instant::now();
         let stats = guard_api::build_kinds(&lists, &kinds, &path.to_string_lossy());
         let ok = stats.contains("\"ok\":true");
+        // Journal : nombre de listes, taille, durée (jamais de règle ni d'adresse).
+        let bytes: usize = lists.iter().map(Vec::len).sum();
+        let text = format!("Moteur reconstruit : {} listes, {bytes} octets, {} ms", lists.len(), started.elapsed().as_millis());
+        if ok {
+            crate::journal::info(crate::journal::area::NYXGUARD, text);
+        } else {
+            crate::journal::erreur(crate::journal::area::NYXGUARD, format!("{text} — échec"));
+        }
         if ok {
             let _ = write_atomic(&self.dir.join(ENGINE_KEY), self.engine_key().as_bytes());
         }
@@ -114,12 +129,24 @@ impl Store {
             if !filter_lists::due(def, self.stamp(def.id), now) {
                 continue;
             }
+            let started = std::time::Instant::now();
             let Ok(text) = filter_lists::download(def, fetch) else {
                 nyx_core::sec_log::emit(nyx_core::sec_log::Level::Warn, &format!("liste {} : téléchargement impossible", def.id));
+                crate::journal::avert(crate::journal::area::NYXGUARD, format!("Liste {} : téléchargement impossible", def.id));
                 continue;
             };
             let path = self.list_path(def);
             let same = std::fs::read(&path).is_ok_and(|old| old == text.as_bytes());
+            crate::journal::info(
+                crate::journal::area::NYXGUARD,
+                format!(
+                    "Liste {} téléchargée : {} octets en {} ms{}",
+                    def.id,
+                    text.len(),
+                    started.elapsed().as_millis(),
+                    if same { ", inchangée" } else { "" }
+                ),
+            );
             if !same && write_atomic(&path, text.as_bytes()).is_ok() {
                 changed = true;
             }

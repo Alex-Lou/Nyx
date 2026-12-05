@@ -123,3 +123,30 @@ pub fn save_backup(owner: &Window, name: &str) -> Option<PathBuf> {
         }
     })
 }
+
+// ── Journal de diagnostic (`.txt`) ──────────────────────────────────────
+
+/// Demande où enregistrer le journal exporté (`name` proposé, `.txt`) ;
+/// `None` si annulé.
+pub fn save_text(owner: &Window, name: &str) -> Option<PathBuf> {
+    with_com(owner, |hwnd| {
+        let filters = [COMDLG_FILTERSPEC { pszName: w!("Texte (*.txt)"), pszSpec: w!("*.txt") }];
+        let name = windows::core::HSTRING::from(name);
+        // SAFETY : comme `save_backup` — interface locale ; `name` (HSTRING)
+        // et `filters` vivent pendant les appels ; chaîne rendue libérée par
+        // `take_pwstr`.
+        unsafe {
+            let dialog: IFileSaveDialog = CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+            dialog.SetFileTypes(&filters).ok()?;
+            dialog.SetDefaultExtension(w!("txt")).ok()?;
+            dialog.SetFileName(&name).ok()?;
+            dialog.SetTitle(w!("Exporter le journal de diagnostic")).ok()?;
+            let options = dialog.GetOptions().ok()?;
+            dialog.SetOptions(options | FOS_OVERWRITEPROMPT | FOS_PATHMUSTEXIST | FOS_FORCEFILESYSTEM).ok()?;
+            dialog.Show(Some(hwnd)).ok()?;
+            let item = dialog.GetResult().ok()?;
+            let path = take_pwstr(item.GetDisplayName(SIGDN_FILESYSPATH).ok()?);
+            (!path.is_empty()).then(|| PathBuf::from(path))
+        }
+    })
+}

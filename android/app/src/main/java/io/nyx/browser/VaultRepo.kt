@@ -65,9 +65,30 @@ object VaultRepo {
     // ── Démarrage ─────────────────────────────────────────────────────────
 
     fun start(context: Context, done: (Start) -> Unit) {
-        if (!NyxVault.loaded) return done(Start.Unavailable)
+        if (!NyxVault.loaded) {
+            NyxLog.e(NyxLog.COFFRE, "Bibliothèque du coffre indisponible")
+            return done(Start.Unavailable)
+        }
         val app = context.applicationContext
-        background({ startNow(app) }, done)
+        background({
+            val started = System.currentTimeMillis()
+            startNow(app).also { logStart(it, System.currentTimeMillis() - started) }
+        }, done)
+    }
+
+    /** Journal : issue du démarrage du coffre (jamais de contenu). */
+    private fun logStart(start: Start, ms: Long) = when (start) {
+        Start.Opened -> NyxLog.i(NyxLog.COFFRE, "Coffre ouvert avec la clé d'appareil en $ms ms")
+        Start.FirstLaunch -> NyxLog.i(NyxLog.COFFRE, "Premier lancement : aucun coffre")
+        Start.NeedPassword -> NyxLog.i(NyxLog.COFFRE, "Coffre protégé par mot de passe principal : déverrouillage demandé")
+        is Start.DeviceKeyFailed -> NyxLog.w(NyxLog.COFFRE, "Clé d'appareil refusée : ${start.reason}")
+        Start.Unavailable -> NyxLog.e(NyxLog.COFFRE, "Coffre indisponible")
+    }
+
+    /** Journal : issue d'une opération du coffre (`err` vide = réussie). */
+    private fun logResult(what: String, err: String): String {
+        if (err.isEmpty()) NyxLog.i(NyxLog.COFFRE, "$what : fait") else NyxLog.w(NyxLog.COFFRE, "$what : $err")
+        return err
     }
 
     private fun startNow(context: Context): Start {
@@ -113,9 +134,10 @@ object VaultRepo {
                 KeyStoreWrap.writeChecked(keyFile(app), key)
                 val err = NyxVault.createWithDeviceKey(dbFile(app).path, key).orEmpty()
                 if (err.isNotEmpty()) KeyStoreWrap.delete(keyFile(app))
-                err
+                logResult("Création du coffre (clé d'appareil)", err)
             } catch (e: Exception) {
                 Log.w(TAG, "Création de la clé d'appareil impossible", e)
+                NyxLog.e(NyxLog.COFFRE, "Création de la clé d'appareil impossible : ${e.javaClass.simpleName}")
                 "Keystore Android indisponible : ${e.message ?: e.javaClass.simpleName}"
             } finally {
                 key.fill(0)
@@ -129,14 +151,14 @@ object VaultRepo {
         val app = context.applicationContext
         background({
             setAsideOrphanKey(app)
-            NyxVault.createWithPassphrase(dbFile(app).path, passphrase, confirm).orEmpty()
+            logResult("Création du coffre (mot de passe principal)", NyxVault.createWithPassphrase(dbFile(app).path, passphrase, confirm).orEmpty())
         }, done)
     }
 
     fun unlock(context: Context, passphrase: String, done: (String) -> Unit) {
         if (!NyxVault.loaded) return done(UNAVAILABLE)
         val app = context.applicationContext
-        background({ NyxVault.openWithPassphrase(dbFile(app).path, passphrase).orEmpty() }, done)
+        background({ logResult("Déverrouillage", NyxVault.openWithPassphrase(dbFile(app).path, passphrase).orEmpty()) }, done)
     }
 
     fun checkNewPassphrase(passphrase: String, confirm: String): String =

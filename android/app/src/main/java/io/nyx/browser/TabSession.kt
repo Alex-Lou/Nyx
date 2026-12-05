@@ -105,6 +105,15 @@ class TabSession(context: Context, private val snapshot: () -> Snapshot) {
                 Log.w(TAG, "Session illisible", e)
                 null
             }
+            NyxLog.i(
+                NyxLog.SESSION,
+                when {
+                    !on -> "Session au démarrage : restauration désactivée"
+                    result != null -> "Session au démarrage : ${result.tabs.size} onglet(s) relus"
+                    target.exists() -> "Session au démarrage : fichier illisible, ignoré"
+                    else -> "Session au démarrage : aucune session enregistrée"
+                },
+            )
             main.post {
                 ready = true
                 done(result)
@@ -247,6 +256,7 @@ class TabSession(context: Context, private val snapshot: () -> Snapshot) {
                 Log.w(TAG, "Session non enregistrée", e)
                 tmp.delete()
             }
+            NyxLog.e(NyxLog.SESSION, "Session non enregistrée (écriture ou chiffrement en échec)")
             return false
         }
 

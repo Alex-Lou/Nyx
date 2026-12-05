@@ -61,6 +61,9 @@ impl App {
     // ── Événements du service ───────────────────────────────────────────
 
     pub(super) fn on_sync_event(&mut self, event: Event) {
+        if let Some((level, text)) = crate::diagnostic::sync_event_line(&event) {
+            crate::journal::log(level, crate::journal::area::SYNCHRO, text);
+        }
         let was_syncing = self.devices.syncing;
         let view_changed = self.devices.apply(&event);
         match event {

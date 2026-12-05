@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Journal de diagnostic (NyxLog, NyxLogActivity, NyxLogSettings, NyxCrash). -->
+<resources>
+    <string name="log_title">Journal de diagnostic</string>
+    <string name="log_detailed">Mode détaillé</string>
+    <string name="log_detailed_desc">Normal : erreurs, avertissements et événements importants. Détaillé : ajoute le détail de chaque étape, puis revient tout seul au mode normal après 24 h.</string>
+    <string name="log_detailed_until">Détaillé jusqu\'au %1$s, puis retour automatique au mode normal.</string>
+    <string name="log_open">Afficher le journal</string>
+    <string name="log_open_desc">500 dernières lignes, filtres et recherche</string>
+    <string name="log_share_row">Partager le journal…</string>
+    <string name="log_share_row_desc">Aperçu exact du fichier .txt avant l\'envoi</string>
+    <string name="log_clear">Effacer</string>
+    <string name="log_clear_desc">Vide le journal de cet appareil</string>
+    <string name="log_clear_title">Effacer le journal ?</string>
+    <string name="log_clear_message">Toutes les lignes du journal de diagnostic de cet appareil seront supprimées.</string>
+    <string name="log_cleared">Journal effacé</string>
+    <string name="log_share">Partager…</string>
+    <string name="log_share_title">Partager le journal</string>
+    <string name="log_share_note">Voici tout ce que contiendra le fichier .txt, rien de plus. Les adresses visitées sont réduites au nom du site (masquées pour les onglets privés) ; mots de passe, jetons, cookies et contenu du coffre ne sont jamais écrits.</string>
+    <string name="log_share_failed">Partage impossible</string>
+    <string name="log_copy">Copier</string>
+    <string name="log_copied">Journal copié</string>
+    <string name="log_search">Rechercher dans le journal</string>
+    <string name="log_chip">%1$s ▾</string>
+    <string name="log_all_levels">Tous les niveaux</string>
+    <string name="log_all_areas">Tous les domaines</string>
+    <string name="log_filter_level">Niveau</string>
+    <string name="log_filter_area">Domaine</string>
+    <string name="log_level_error">Erreur</string>
+    <string name="log_level_warning">Avertissement</string>
+    <string name="log_level_info">Info</string>
+    <string name="log_level_detail">Détail</string>
+    <string name="log_count">%1$d / %2$d lignes</string>
+    <string name="log_empty">Aucune ligne.</string>
+    <string name="log_crash_notice">Nyx s\'est fermé de façon inattendue</string>
+    <string name="log_crash_open">Voir le rapport</string>
+</resources>

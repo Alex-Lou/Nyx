@@ -85,6 +85,9 @@ pub enum Action {
     /// Raccourcis de l'accueil, sites assombris (`nyx://confort/…`,
     /// analysé par `confort::ConfortOp`). Émetteur interne.
     Confort(crate::confort::ConfortOp),
+    /// Journal de diagnostic (`nyx://journal/…`, analysé par
+    /// `diagnostic::JournalOp`). Émetteur interne.
+    Journal(crate::diagnostic::JournalOp),
 }
 
 /// Visualiseurs en lecture seule propres à la coquille Windows.
@@ -192,6 +195,16 @@ fn local_decide(target: &str, current: &str) -> Option<Nav> {
                 return Some(Nav::Deny);
             }
             Some(crate::confort::ConfortOp::parse(p, query).map_or(Nav::Deny, |op| Nav::Action(Action::Confort(op))))
+        }
+        // Journal de diagnostic : pages lisibles partout (lecture seule),
+        // actions réservées aux pages internes.
+        p if crate::diagnostic::is_page(p) => Some(Nav::Allow),
+        p if p.starts_with(crate::diagnostic::PREFIX) => {
+            if !is_trusted(current) {
+                nyx_core::sec_log::emit(nyx_core::sec_log::Level::Block, "nyx://journal from remote page");
+                return Some(Nav::Deny);
+            }
+            Some(crate::diagnostic::JournalOp::parse(p, query).map_or(Nav::Deny, |op| Nav::Action(Action::Journal(op))))
         }
         p if p.starts_with(UPDATE_PREFIX) => {
             if !is_trusted(current) {
@@ -492,6 +505,15 @@ mod tests {
             assert_eq!(decide(mode, from, &g()), Nav::Deny, "{from}");
         }
         assert_eq!(decide("https://nyx.localhost/confort/raccourcis?mode=x", SETTINGS_URL, &g()), Nav::Deny);
+        // Journal de diagnostic : pages lisibles, actions depuis une page interne seulement.
+        assert_eq!(decide(crate::diagnostic::VIEW_URL, remote, &g()), Nav::Allow);
+        assert_eq!(decide(crate::diagnostic::EXPORT_URL, SETTINGS_URL, &g()), Nav::Allow);
+        let clear = "https://nyx.localhost/journal/effacer";
+        assert!(matches!(decide(clear, crate::diagnostic::VIEW_URL, &g()), Nav::Action(Action::Journal(_))));
+        for from in [remote, reader, ""] {
+            assert_eq!(decide(clear, from, &g()), Nav::Deny, "{from}");
+        }
+        assert!(matches!(internal_action("nyx://journal/detaille?on=1", SETTINGS_URL, &g()), Some(Action::Journal(_))));
         assert_eq!(
             decide("https://nyx.localhost/move?idx=1&to=A", BOOKMARKS_URL, &g()),
             Nav::Action(Action::MoveBookmark("nyx://move?idx=1&to=A".into()))

@@ -21,6 +21,8 @@ mod coffre;
 mod guard;
 /// `io.nyx.browser.NyxImport` : import des mots de passe (CSV Chrome/Brave).
 mod import;
+/// `io.nyx.browser.NyxLog` : journal de diagnostic (masquage, filtres, export).
+mod journal;
 /// `io.nyx.browser.NyxReader` : mode lecture (nettoyage de l'article).
 mod reader;
 /// Pack « sûreté & défense » : pays bloqués, sosies, HTTPS, téléchargements, empreinte.

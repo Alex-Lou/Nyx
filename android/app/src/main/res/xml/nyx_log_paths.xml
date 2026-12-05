@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- FileProvider du journal de diagnostic (NyxLogActivity) : seul le
+     sous-dossier « journal » du cache est partageable, jamais le journal
+     lui-même ni le reste des fichiers de l'app. -->
+<paths>
+    <cache-path name="journal" path="journal/" />
+</paths>

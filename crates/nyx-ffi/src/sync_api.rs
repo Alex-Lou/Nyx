@@ -295,6 +295,10 @@ pub struct LastSync {
     pub message: String,
     #[serde(default)]
     pub changed: bool,
+    /// Lignes du journal de diagnostic (identifiants courts, comptes ;
+    /// jamais un nom d'appareil). Jamais persistées (cf. [`sync_now`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub journal: Vec<String>,
 }
 
 impl LastSync {
@@ -316,26 +320,34 @@ fn peers(vault: &Vault) -> usize {
 /// `browse` = durée de la recherche mDNS.
 pub fn sync_now(db: &Path, key: &Key, browse: Duration) -> LastSync {
     let Some(_busy) = try_sync_lock() else {
-        return LastSync { at_ms: now_ms(), ok: false, message: BUSY.into(), changed: false };
+        return LastSync { at_ms: now_ms(), ok: false, message: BUSY.into(), changed: false, journal: Vec::new() };
     };
     let vault = match Vault::open_with(db, key) {
         Ok(v) => v,
-        Err(e) => return LastSync { at_ms: now_ms(), ok: false, message: format!("Coffre inaccessible : {e:#}"), changed: false },
+        Err(e) => return LastSync { at_ms: now_ms(), ok: false, message: format!("Coffre inaccessible : {e:#}"), changed: false, journal: Vec::new() },
     };
     if peers(&vault) == 0 {
-        return LastSync { at_ms: now_ms(), ok: false, message: "Aucun appareil lié".into(), changed: false };
+        return LastSync { at_ms: now_ms(), ok: false, message: "Aucun appareil lié".into(), changed: false, journal: Vec::new() };
     }
     let result = SyncEngine::open(&vault).and_then(|e| nyx_sync::discovery::sync_all(&e, browse));
     let last = match result {
-        Ok(s) => LastSync { at_ms: now_ms(), ok: s.ok(), message: s.message(), changed: s.changed() },
+        Ok(s) => LastSync {
+            at_ms: now_ms(),
+            ok: s.ok(),
+            message: s.message(),
+            changed: s.changed(),
+            journal: s.journal_lines(),
+        },
         Err(e) => LastSync {
             at_ms: now_ms(),
             ok: false,
             message: format!("Découverte réseau impossible : {}", nyx_sync::user_message(&e)),
             changed: false,
+            journal: Vec::new(),
         },
     };
-    let _ = vault.set_setting(LAST_SYNC_KEY, &last.to_json());
+    let saved = LastSync { journal: Vec::new(), ..last.clone() };
+    let _ = vault.set_setting(LAST_SYNC_KEY, &saved.to_json());
     last
 }
 

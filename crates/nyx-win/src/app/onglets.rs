@@ -92,6 +92,13 @@ impl App {
             }
             (None, _) => None,
         };
+        let restored = match (&path, self.onglets.prefs.restore, &snap) {
+            (_, _, Some(snap)) => format!("{} onglet(s) et {} fermé(s) récemment relus", snap.tabs.len(), snap.closed.len()),
+            (Some(p), true, None) if p.exists() => "fichier illisible (autre compte, autre machine ou abîmé) : ignoré".to_owned(),
+            (_, true, None) => "aucune session enregistrée".to_owned(),
+            (_, false, _) => "restauration désactivée, fichier supprimé".to_owned(),
+        };
+        crate::journal::info(crate::journal::area::SESSION, format!("Session au démarrage : {restored}"));
         if let Some(p) = path {
             self.onglets.writer = Some(session::Writer::spawn(p, dpapi::Dpapi, session::DEBOUNCE));
         }
@@ -121,7 +128,8 @@ impl App {
                 drop(self.tabs.wake(id, view));
                 true
             }
-            Err(_) => {
+            Err(e) => {
+                crate::journal::erreur(crate::journal::area::ONGLETS, format!("Onglet {id} : réveil impossible : {e}"));
                 self.toast("Impossible d'ouvrir un onglet");
                 false
             }

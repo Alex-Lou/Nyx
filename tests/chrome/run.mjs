@@ -78,7 +78,10 @@ const MENU = {
     { cmd: 'zoomIn', label: '+', enabled: true },
   ],
   zoomPercent: 100,
-  footer: [{ cmd: 'settings', label: 'Paramètres', enabled: true }],
+  footer: [
+    { cmd: 'settings', label: 'Paramètres', enabled: true },
+    { cmd: 'diagnostic', label: 'Aide et diagnostic', enabled: true },
+  ],
 };
 
 const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome' });
@@ -185,10 +188,13 @@ await update({ ...BASE, menu: MENU });
 check(await page.locator('#menu .menu-item').first().textContent() === 'Nouvel onglet privé', 'menu : « Nouvel onglet privé » en tête');
 check(await page.locator('#menu .menu-sep').count() === 2, 'menu : séparateur après le groupe Onglets');
 const menuBox = await page.locator('#menu').boundingBox();
-const expected = 12 + (3 + 4 + 1 + 1) * 32 + 2 * 9;
+const expected = 12 + (3 + 4 + 1 + 2) * 32 + 2 * 9;
 check(menuBox && Math.abs(menuBox.height - expected) < 1, `hauteur du menu = menu::height (${menuBox && menuBox.height} / ${expected})`);
 await page.locator('#menu [data-cmd="reopenClosed"]').click();
 check((await sent()).some((m) => m.cmd === 'menuItem' && m.item === 'reopenClosed'), 'menu : « Rouvrir l’onglet fermé » envoyé');
+check(await page.locator('#menu .menu-item').last().textContent() === 'Aide et diagnostic', 'menu : « Aide et diagnostic » sous Paramètres');
+await page.locator('#menu [data-cmd="diagnostic"]').click();
+check((await sent()).some((m) => m.cmd === 'menuItem' && m.item === 'diagnostic'), 'menu : « Aide et diagnostic » envoyé');
 await shot('4-menu.png', { x: 900, y: 0, width: 380, height: 460 });
 await update(BASE);
 

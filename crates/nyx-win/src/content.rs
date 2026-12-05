@@ -284,6 +284,7 @@ pub fn build(
     // la WebView est libérée aussitôt, aucun onglet n'est ouvert.
     if kind.is_private() && !webview2::is_in_private(&view) {
         drop(view);
+        crate::journal::avert(crate::journal::area::PRIVE, "Profil InPrivate non effectif : onglet privé refusé (runtime trop ancien)");
         return Err(wry::Error::Io(std::io::Error::new(std::io::ErrorKind::Unsupported, crate::private::UNSUPPORTED)));
     }
 
@@ -291,10 +292,17 @@ pub fn build(
     if let Err(err) = webview2::install_content_hooks(&view, id, shared.clone(), secrets, proxy.clone(), &mut hooks) {
         // Sans ces hooks l'onglet fonctionne, mais sans blocage : on le dit.
         nyx_core::sec_log::emit(nyx_core::sec_log::Level::Warn, &format!("hooks WebView2 : {err}"));
+        crate::journal::hresult(crate::journal::area::WEBVIEW, &format!("onglet {id} : gestionnaires NyxGuard"), err.code().0);
     }
     if let Err(err) = webview2::install_console(&view, id, proxy.clone(), &mut hooks) {
         // Onglet utilisable ; seule la console (lecture seule) restera vide.
         nyx_core::sec_log::emit(nyx_core::sec_log::Level::Warn, &format!("console WebView2 : {err}"));
+        crate::journal::hresult(crate::journal::area::WEBVIEW, &format!("onglet {id} : console"), err.code().0);
+    }
+    // Journal de diagnostic : processus disparu, navigations en échec.
+    webview2::install_diagnostic_hooks(&view, id, kind.is_private(), shared.clone(), &mut hooks);
+    if kind.is_private() {
+        crate::journal::info(crate::journal::area::PRIVE, format!("Onglet {id} : profil InPrivate « {} » vérifié", crate::private::PROFILE));
     }
     Ok(ContentView { _hooks: hooks, view, shared })
 }

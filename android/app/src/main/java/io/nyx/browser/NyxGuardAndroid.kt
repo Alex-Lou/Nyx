@@ -6,6 +6,7 @@ import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Base64
 import android.util.Log
 import android.webkit.ServiceWorkerClient
@@ -219,12 +220,14 @@ object NyxGuardAndroid {
             val cache = cacheFile()
             if (prefs().getString(KEY_CACHE, "") == key && cache.exists() && NyxCore.guardLoadCache(cache.path)) {
                 Log.i(TAG, "Moteur relu depuis le cache (${cache.length() / 1024} Kio)")
+                NyxLog.i(NyxLog.NYXGUARD, "Moteur relu depuis le cache (${cache.length() / 1024} Kio)")
                 notifyListeners()
                 return
             }
             rebuild()
         } catch (t: Throwable) {
             Log.e(TAG, "Chargement du moteur impossible", t)
+            NyxLog.e(NyxLog.NYXGUARD, "Chargement du moteur impossible : ${t.javaClass.simpleName}")
         }
     }
 
@@ -251,10 +254,15 @@ object NyxGuardAndroid {
             }
         }
         val key = cacheKey()
+        val started = SystemClock.elapsedRealtime()
+        val total = bytes.sumOf { it.size.toLong() }
+        val lists = bytes.size
         val stats = NyxCore.guardBuild(bytes.toTypedArray(), kinds.toIntArray(), cacheFile().path).orEmpty()
         bytes.clear()
         val ok = stats.contains("\"ok\":true")
         Log.i(TAG, "Moteur construit : $stats")
+        val built = "Moteur reconstruit : $lists listes, $total octets, ${SystemClock.elapsedRealtime() - started} ms"
+        if (ok) NyxLog.i(NyxLog.NYXGUARD, built) else NyxLog.e(NyxLog.NYXGUARD, "$built — échec")
         if (ok) prefs().edit().putString(KEY_CACHE, key).apply()
         notifyListeners()
         return ok
@@ -333,15 +341,18 @@ object NyxGuardAndroid {
         val errors = mutableListOf<String>()
         val wanted = activeLists().filter { !securityOnly || it.security }
         for (d in wanted) {
+            val started = SystemClock.elapsedRealtime()
             val text = try {
                 download(d)
             } catch (e: IOException) {
                 errors += d.id
                 Log.w(TAG, "Téléchargement impossible : ${d.id}", e)
+                NyxLog.w(NyxLog.NYXGUARD, "Liste ${d.id} : téléchargement impossible (${e.javaClass.simpleName})")
                 null
             } ?: continue
             val f = File(listDir(), d.id + ".txt")
             val bytes = text.toByteArray(Charsets.UTF_8)
+            NyxLog.i(NyxLog.NYXGUARD, "Liste ${d.id} téléchargée : ${bytes.size} octets en ${SystemClock.elapsedRealtime() - started} ms")
             if (f.exists() && f.length() == bytes.size.toLong() && f.readBytes().contentEquals(bytes)) continue
             val tmp = File(listDir(), d.id + ".tmp")
             tmp.writeBytes(bytes)

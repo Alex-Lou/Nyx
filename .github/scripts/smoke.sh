@@ -8,8 +8,23 @@ set -u
 APK="$1"; OUT="$2"; PKG=io.nyx.browser
 adb install -r "$APK" >/dev/null || exit 1
 
+# Fin du journal de diagnostic de Nyx (filesDir/logs/nyx.log, déjà masqué).
+# `run-as` ne marche que sur un APK débogable (CI sans clé de signature) ;
+# sur un APK de publication, on le dit simplement.
+journal_tail() {
+  echo "── Journal de diagnostic de Nyx (fin) ──"
+  if adb shell run-as $PKG ls files/logs/nyx.log >/dev/null 2>&1; then
+    adb shell run-as $PKG cat files/logs/nyx.log | tail -n 120
+  elif adb shell run-as $PKG true >/dev/null 2>&1; then
+    echo "(aucun journal écrit)"
+  else
+    echo "(APK non débogable : journal privé illisible par run-as — voir Paramètres › Journal de diagnostic)"
+  fi
+}
+
 dump_and_fail() {
   echo "::error::$1"
+  journal_tail
   adb logcat -d -b all -v threadtime > "$OUT/all.txt"
   grep -E "Fatal signal|FATAL EXCEPTION| F DEBUG |Check failed|FATAL:|AndroidRuntime|ANR in $PKG" "$OUT/all.txt" | head -250
   grep -B3 -A60 "FATAL EXCEPTION" "$OUT/all.txt" | head -120
