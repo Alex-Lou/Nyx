@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Paramètres en catégories (SettingsActivity, ReglagesAccordion,
+     ReglagesSearch) et animation d'ouverture (SplashPicker, SplashOverlay).
+     Les identifiants des catégories sont ceux de nyx_core::reglages. -->
+<resources>
+    <!-- Catégories -->
+    <string name="reglages_cat_maj">Mises à jour</string>
+    <string name="reglages_cat_apparence">Apparence</string>
+    <string name="reglages_cat_navigation">Navigation</string>
+    <string name="reglages_cat_confidentialite">Confidentialité et sécurité</string>
+    <string name="reglages_cat_coffre">Mots de passe et coffre</string>
+    <string name="reglages_cat_appareils">Appareils liés</string>
+    <string name="reglages_cat_telechargements">Téléchargements</string>
+    <string name="reglages_cat_aide">Aide et diagnostic</string>
+    <string name="reglages_cat_apropos">À propos</string>
+    <string name="reglages_cat_expanded">ouverte</string>
+    <string name="reglages_cat_collapsed">fermée</string>
+
+    <!-- Résumés des catégories -->
+    <string name="reglages_sum_maj_auto">Nyx %1$s · vérification automatique</string>
+    <string name="reglages_sum_maj_manual">Nyx %1$s · vérification manuelle</string>
+    <string name="reglages_sum_maj_available">Nyx %1$s disponible</string>
+    <string name="reglages_sum_maj_off">Nyx %1$s · mises à jour par la page officielle</string>
+    <string name="reglages_sum_apparence">Ouverture : %1$s · %2$s</string>
+    <string name="reglages_sum_wuos">couleurs WuOS</string>
+    <string name="reglages_sum_nyx">couleurs Nyx</string>
+    <string name="reglages_sum_navigation_restore">%1$s · onglets rouverts au démarrage</string>
+    <string name="reglages_sum_navigation_home">%1$s · démarrage sur l\'accueil</string>
+    <string name="reglages_sum_guard">NyxGuard : %1$s · %2$s bloquées</string>
+    <string name="reglages_sum_guard_off">NyxGuard coupé</string>
+    <string name="reglages_sum_guard_standard">Standard</string>
+    <string name="reglages_sum_guard_strict">Strict</string>
+    <string name="reglages_sum_coffre_master">Mot de passe principal actif · %1$s</string>
+    <string name="reglages_sum_coffre_device">Protégé par l\'appareil · %1$s</string>
+    <string name="reglages_sum_coffre_locked">Coffre verrouillé</string>
+    <plurals name="reglages_sum_logins">
+        <item quantity="one">%d identifiant</item>
+        <item quantity="other">%d identifiants</item>
+    </plurals>
+    <string name="reglages_sum_appareils">Synchronisation chiffrée, sans compte</string>
+    <string name="reglages_sum_telechargements">Programmes et fichiers déguisés vérifiés</string>
+    <string name="reglages_sum_aide_normal">Journal : mode normal</string>
+    <string name="reglages_sum_aide_detailed">Journal détaillé jusqu\'au %1$s</string>
+    <string name="reglages_sum_apropos">Nyx %1$s · une lumière plus douce</string>
+
+    <!-- Recherche -->
+    <string name="reglages_search_hint">Rechercher un réglage, un mot de passe…</string>
+    <string name="reglages_search_clear">Effacer la recherche</string>
+    <string name="reglages_results_settings">Réglages</string>
+    <string name="reglages_results_passwords">Mots de passe enregistrés</string>
+    <string name="reglages_results_more">Voir les %1$d autres…</string>
+    <string name="reglages_results_none">Aucun réglage ne correspond à « %1$s ».</string>
+    <string name="reglages_results_locked">Déverrouillez le coffre pour chercher dans vos mots de passe</string>
+
+    <!-- Lignes ajoutées par le rangement -->
+    <string name="reglages_passwords_row">Mots de passe enregistrés</string>
+    <string name="reglages_passwords_row_desc">Voir, copier ou supprimer les identifiants du coffre</string>
+    <string name="reglages_addresses_row">Adresses</string>
+    <string name="reglages_addresses_row_desc">Adresses enregistrées et remplissage des formulaires</string>
+    <string name="reglages_downloads_row">Fichiers téléchargés</string>
+    <string name="reglages_downloads_row_desc">Programmes et scripts signalés avant l\'ouverture ; fichiers déguisés bloqués</string>
+    <string name="reglages_always_on">Toujours actifs : HTTPS d\'abord, anti-empreinte, sites dangereux, sosies et adresses IP brutes signalés.</string>
+    <string name="reglages_about_tagline">Une lumière plus douce. Navigateur privé : aucun compte, aucun pistage, coffre chiffré sur vos appareils.</string>
+
+    <!-- Animation d'ouverture -->
+    <string name="splash_title">Animation d\'ouverture</string>
+    <string name="splash_desc">Au lancement de Nyx : 1,8 s au plus, plus courte si la page est prête avant. Touchez une vignette pour la voir.</string>
+    <string name="splash_eclipse">Éclipse</string>
+    <string name="splash_constellation">Constellation</string>
+    <string name="splash_maree">Marée</string>
+    <string name="splash_aucune">Aucune</string>
+    <string name="splash_eclipse_desc">Une lune dans l\'ombre, sculptée par la lumière.</string>
+    <string name="splash_constellation_desc">Des milliers d\'étoiles se posent sur le logo.</string>
+    <string name="splash_maree_desc">Des rubans d\'aurore, la lune se lève.</string>
+    <string name="splash_aucune_desc">Démarrage instantané.</string>
+    <string name="splash_replay">Toucher pour rejouer</string>
+    <string name="splash_validate">Valider</string>
+    <string name="splash_cancel">Annuler</string>
+    <string name="splash_saved">Animation d\'ouverture : %1$s</string>
+    <string name="splash_selected">%1$s, choisie</string>
+</resources>

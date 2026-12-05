@@ -96,7 +96,11 @@ class Onboarding(private val activity: AppCompatActivity, private val host: Host
 
     val isShowing: Boolean get() = overlay != null
 
-    fun show() {
+    /**
+     * [curtain] : petit lever de rideau « Nyx » ; `false` quand l'animation
+     * d'ouverture 3D vient de le jouer ([SplashOverlay]).
+     */
+    fun show(curtain: Boolean = true) {
         if (overlay != null) return
         val content = activity.findViewById<FrameLayout>(android.R.id.content) ?: return
         OnboardingState.markSeen(activity)
@@ -128,7 +132,7 @@ class Onboarding(private val activity: AppCompatActivity, private val host: Host
         render(0)
 
         // Lever de rideau : fondu entrant, pause, fondu sortant (≈ 1,6 s).
-        if (!animate) {
+        if (!animate || !curtain) {
             frame.removeView(splash)
             return
         }

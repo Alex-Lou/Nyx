@@ -101,4 +101,20 @@ mod tests {
         assert!(!Choice::Aucune.plays() && Choice::Maree.plays());
         assert_eq!(Choice::Maree.label(), "Marée");
     }
+
+    /// Mêmes identifiants dans le script, le sélecteur Android et les
+    /// préférences Kotlin.
+    #[test]
+    fn shells_know_every_choice() {
+        let js = include_str!("../../../assets/splash/splash.js");
+        let kotlin = include_str!("../../../android/app/src/main/java/io/nyx/browser/SplashPrefs.kt");
+        for c in Choice::ALL {
+            assert!(kotlin.contains(&format!("\"{}\"", c.id())), "Kotlin : {}", c.id());
+            if c.plays() {
+                assert!(js.contains(&format!("{}:", c.id())), "splash.js : {}", c.id());
+            }
+        }
+        assert!(js.contains(&format!("DURATION = {}", DURATION_MS)), "durée du script");
+        assert!(js.contains(&format!("FADE = {}", FADE_MS)), "fondu du script");
+    }
 }
