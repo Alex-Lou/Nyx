@@ -25,8 +25,25 @@ pub fn remove_file(path: &Path) -> std::io::Result<()> {
 /// verrouillée (exécutable encore chargé), elle est d'abord renommée en
 /// `fallback` (Windows autorise le renommage d'un exe en cours
 /// d'exécution ; Nyx supprime `Nyx.old.exe` à son lancement suivant).
+/// Renommage avec quelques nouvelles tentatives : sous Windows, l'antivirus
+/// (Defender) verrouille souvent un `.exe` tout juste écrit pendant qu'il
+/// l'analyse, et le renommage échoue alors en « Accès refusé ».
+fn rename_patiently(from: &Path, to: &Path) -> std::io::Result<()> {
+    let mut wait = 50u64;
+    for _ in 0..8 {
+        match std::fs::rename(from, to) {
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+                std::thread::sleep(std::time::Duration::from_millis(wait));
+                wait = (wait * 2).min(800);
+            }
+            other => return other,
+        }
+    }
+    std::fs::rename(from, to)
+}
+
 fn replace(tmp: &Path, target: &Path, fallback: Option<&Path>) -> std::io::Result<()> {
-    match std::fs::rename(tmp, target) {
+    match rename_patiently(tmp, target) {
         Ok(()) => Ok(()),
         Err(first) => {
             let Some(old) = fallback.filter(|_| target.exists()) else {
@@ -34,7 +51,7 @@ fn replace(tmp: &Path, target: &Path, fallback: Option<&Path>) -> std::io::Resul
                 return Err(first);
             };
             let _ = remove_file(old);
-            let result = std::fs::rename(target, old).and_then(|()| std::fs::rename(tmp, target));
+            let result = rename_patiently(target, old).and_then(|()| rename_patiently(tmp, target));
             if result.is_err() {
                 let _ = std::fs::remove_file(tmp);
             }
@@ -66,7 +83,11 @@ pub fn copy_atomic(src: &Path, target: &Path) -> std::io::Result<()> {
         return Ok(());
     }
     let tmp = tmp_path(target);
-    if let Err(e) = std::fs::copy(src, &tmp).and_then(|_| std::fs::File::open(&tmp)?.sync_all()) {
+    if let Err(e) = std::fs::copy(src, &tmp).and_then(|_| {
+        // Écriture requise : sous Windows, FlushFileBuffers sur un fichier
+        // ouvert en lecture seule échoue en « Accès refusé ».
+        std::fs::OpenOptions::new().write(true).open(&tmp)?.sync_all()
+    }) {
         let _ = std::fs::remove_file(&tmp);
         return Err(e);
     }
