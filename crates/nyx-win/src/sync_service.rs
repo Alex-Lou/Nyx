@@ -197,7 +197,9 @@ impl Service {
 impl Drop for Service {
     fn drop(&mut self) {
         if self.thread.is_some() {
-            self.shutdown(Duration::from_secs(2));
+            // Fermeture de Nyx : on n'attend pas plus d'une demi-seconde ;
+            // au-delà le fil est détaché et finit seul.
+            self.shutdown(Duration::from_millis(500));
         }
     }
 }

@@ -283,8 +283,18 @@ pub fn run() -> Result<(), String> {
         *control_flow = ControlFlow::Wait;
         match event {
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
-                // Libère WebView2 (et ferme le coffre) avant la sortie.
+                // La fenêtre disparaît tout de suite ; le ménage (WebView2,
+                // coffre, synchro, session) se fait ensuite, sans faire
+                // attendre l'utilisateur devant une fenêtre figée.
+                if let Some(a) = &app {
+                    a.window.set_visible(false);
+                }
+                let started = std::time::Instant::now();
                 drop(app.take());
+                crate::journal::info(
+                    crate::journal::area::DEMARRAGE,
+                    format!("Fermeture terminée en {} ms", started.elapsed().as_millis()),
+                );
                 *control_flow = ControlFlow::Exit;
             }
             Event::WindowEvent {
