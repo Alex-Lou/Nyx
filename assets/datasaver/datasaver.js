@@ -1,9 +1,11 @@
 /*
  * Économie de données — script de début de document (tous les cadres,
- * monde de la page). Android seulement : injecté par
- * WebViewCompat.addDocumentStartJavaScript quand le réglage est actif ;
- * l'objet `nyxdatasaver` est fourni par WebViewCompat.addWebMessageListener
- * (cf. DataSaver.kt). Jamais servi aux pages : pas dans la liste blanche
+ * monde de la page), injecté seulement quand le réglage est actif.
+ * Android : WebViewCompat.addDocumentStartJavaScript, objet `nyxdatasaver`
+ * fourni par WebViewCompat.addWebMessageListener (cf. DataSaver.kt).
+ * Windows : AddScriptToExecuteOnDocumentCreated, objet `nyxdatasaver`
+ * fourni par le pont crates/nyx-win/src/guard_bridge.js (politique :
+ * nyx_core::datasaver). Jamais servi aux pages : pas dans la liste blanche
  * de la page Nouvel onglet.
  *
  * Les images sont refusées au niveau réseau par Nyx tant que la page est

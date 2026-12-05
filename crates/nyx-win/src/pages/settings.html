@@ -91,6 +91,16 @@ input:checked + .chip {
 .country .tlds { display: flex; gap: 12px; flex-wrap: wrap; justify-content: flex-end; }
 .tld { display: inline-flex; align-items: center; gap: 5px; color: var(--nyx-dim); cursor: pointer; font-family: "Cascadia Mono", Consolas, monospace; }
 .tld input { accent-color: var(--nyx-twilight); }
+/* NyxGuard (bouclier::section_html) : niveau, sites autorisés. */
+.ng-levels { display: flex; flex-direction: column; gap: 8px; }
+.ng-level { display: flex; align-items: center; gap: 12px; cursor: pointer; }
+.ng-level input { position: absolute; opacity: 0; pointer-events: none; }
+.ng-level .chip { min-width: 92px; text-align: center; }
+.ng-level .row-desc { margin-top: 0; }
+.ng-site { padding: 6px 2px 6px 14px; }
+.ng-site .row-label { font-family: "Cascadia Mono", Consolas, monospace; font-size: 13px; }
+a.preset { text-decoration: none; }
+.preset:disabled { opacity: .5; cursor: default; }
 #saved {
     position: fixed; top: 22px; right: 26px; z-index: 30; padding: 8px 14px; border-radius: 20px; font-size: 12px;
     background: color-mix(in srgb, var(--nyx-aurora) 10%, transparent);
@@ -136,7 +146,7 @@ input:checked + .chip {
             <div class="divider"></div>
             <div class="row">
                 <div class="row-text"><div class="row-label">NyxGuard</div>
-                    <div class="row-desc">Bloque pubs, traqueurs et analytics connus (EasyList + EasyPrivacy).</div></div>
+                    <div class="row-desc">Bloque pubs, traqueurs, popups et sites dangereux. Niveau, listes et sites autorisés : section NyxGuard plus bas.</div></div>
                 <label class="toggle"><input type="checkbox" name="adblock" value="true"{{ADBLOCK}}><span class="slider"></span></label>
             </div>
             <div class="row">

@@ -1,0 +1,49 @@
+/* NyxGuard : bouclier à côté de la barre d'adresse et sa bulle
+   (bouclier.js). Géométrie de la bulle partagée avec src/bouclier.rs
+   (POP_WIDTH, POP_HEIGHT) : la WebView du chrome est découpée à ce
+   rectangle pendant qu'elle est ouverte. */
+
+#shield {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    min-width: 30px;
+    padding: 0 6px;
+    color: var(--nyx-aurora);
+}
+#shield[hidden] { display: none; }
+#shield svg { width: 15px; height: 15px; flex: none; fill: currentColor; }
+#shield .count { font: 600 11px "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; color: var(--nyx-dim); }
+#shield.off { color: var(--nyx-ghost); }
+#shield.off svg { opacity: .7; }
+
+#shield-pop {
+    position: fixed;
+    top: 80px;
+    left: 0;
+    width: 272px;
+    height: 156px;
+    padding: 12px 14px;
+    overflow: hidden;
+    border-radius: 10px;
+    background: var(--nyx-raised);
+    box-shadow: inset 0 0 0 1px var(--nyx-border), 0 8px 24px rgba(6, 6, 15, .5);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+#shield-pop[hidden] { display: none; }
+#shield-host {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--nyx-star);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+#shield-n { font-size: 12.5px; color: var(--nyx-dim); }
+#shield-pop .shield-actions { display: flex; flex-direction: column; gap: 6px; margin-top: auto; }
+#shield-pop .shield-links { display: flex; gap: 6px; }
+#shield-pop .pill { height: 30px; }
+#shield-pop .shield-links .pill { flex: 1; height: 28px; padding: 0 8px; font-size: 12px; white-space: nowrap; }
+#shield-pop .shield-links #shield-report { flex: 1.8; }

@@ -35,10 +35,9 @@ use crate::adblock;
 /// Capture des identifiants : même script que le desktop, cadre principal.
 const CAPTURE_JS: &str = include_str!("../../../assets/password_capture.js");
 
-/// Arguments navigateur communs à TOUTES les WebView (même dossier de
-/// données ⇒ arguments identiques obligatoires). wry désactive SmartScreen
-/// par défaut : on le réactive en ne reprenant que ses autres retraits.
-pub const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI";
+/// Arguments navigateur communs à TOUTES les WebView (SmartScreen actif,
+/// son automatique après interaction, touches multimédia) : `media`.
+pub const BROWSER_ARGS: &str = crate::media::BROWSER_ARGS;
 
 /// Couleur de fond avant le premier rendu (`--nyx-deep`).
 pub const BACKGROUND: (u8, u8, u8, u8) = (0x0a, 0x0a, 0x18, 0xff);
@@ -106,6 +105,18 @@ impl ContentView {
     pub fn guard_state(&self) -> GuardState {
         let allowed = nyx_core::guard_api::allowlisted(&self.shared.current.borrow());
         GuardState { blocked: self.shared.guard.borrow().blocked, allowed }
+    }
+
+    /// Compteur à montrer dans les Paramètres ouverts dans cet onglet :
+    /// celui de la page web précédente (la page interne ne bloque rien).
+    pub fn guard_page_blocked(&self) -> u32 {
+        let g = self.shared.guard.borrow();
+        if crate::nav::is_internal(&self.shared.current.borrow()) { g.previous } else { g.blocked }
+    }
+
+    /// Économie de données réglée : script et page mis en accord.
+    pub fn refresh_datasaver(&self) {
+        webview2::set_datasaver(&self.view, &self.shared);
     }
 
     /// Réponse au dialogue JS en attente (sinon rien).
@@ -310,7 +321,9 @@ pub fn build(
 /// Permissions : jamais d'accord automatique. Caméra, micro, position,
 /// notifications, capture d'écran, presse-papiers… → invite native WebView2
 /// (l'utilisateur décide) ; capteurs, MIDI, polices locales, gestion des
-/// fenêtres → refus silencieux.
+/// fenêtres → refus silencieux. Lecture automatique (`Autoplay`) et
+/// contenus protégés (DRM PlayReady / Widevine, `Other` : WebView2 n'expose
+/// pas de type dédié) : comportement du runtime, jamais refusés ici.
 fn permission(kind: PermissionKind) -> PermissionResponse {
     match kind {
         PermissionKind::Midi

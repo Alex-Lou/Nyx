@@ -16,6 +16,9 @@
  *   d'écrire à Nyx.
  * • `taps` : le script de page signale le lien touché (WebView2 n'a pas de
  *   « HitTest » comme Android).
+ * • `nyxdatasaver` : même canal pour l'économie de données
+ *   (assets/datasaver/datasaver.js, injecté seulement si le réglage est
+ *   actif) ; ses messages et ses réponses portent le préfixe « D ».
  *
  * Fonctions natives prises avant tout script de la page.
  */
@@ -30,6 +33,7 @@
   var apply = Reflect.apply, slice = String.prototype.slice, indexOf = String.prototype.indexOf;
   var origin = location.origin;
   var listeners = [];
+  var dsListeners = [];
   var channel = {
     postMessage: function (s) {
       if (typeof s === 'string') { try { post(IN + s); } catch (e) { } }
@@ -39,15 +43,27 @@
     },
     taps: true,
   };
+  var saver = {
+    postMessage: function (s) {
+      if (typeof s === 'string') { try { post(IN + 'D' + s); } catch (e) { } }
+    },
+    addEventListener: function (type, f) {
+      if (type === 'message' && typeof f === 'function' && dsListeners.length < 2) dsListeners.push(f);
+    },
+  };
   wv.addEventListener('message', function (e) {
     var d = e && e.data;
     if (typeof d !== 'string' || apply(slice, d, [0, OUT.length]) !== OUT) return;
     var nl = apply(indexOf, d, ['\n', OUT.length]);
     if (nl < 0 || apply(slice, d, [OUT.length, nl]) !== origin) return;
-    var ev = { data: apply(slice, d, [nl + 1]) };
-    for (var i = 0; i < listeners.length; i++) {
-      try { listeners[i](ev); } catch (err) { }
+    var body = apply(slice, d, [nl + 1]);
+    var to = listeners;
+    if (apply(slice, body, [0, 1]) === 'D') { to = dsListeners; body = apply(slice, body, [1]); }
+    var ev = { data: body };
+    for (var i = 0; i < to.length; i++) {
+      try { to[i](ev); } catch (err) { }
     }
   });
   try { Object.defineProperty(window, 'nyxguard', { value: channel, configurable: true }); } catch (e) { }
+  try { Object.defineProperty(window, 'nyxdatasaver', { value: saver, configurable: true }); } catch (e) { }
 })();

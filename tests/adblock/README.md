@@ -126,3 +126,26 @@ Résultat de référence :
 | Téléchargements (apk tapé / apk inconnu / exe déguisé / pdf / pays bloqué) | warn / danger / danger / — / block |
 | Page d'alerte : variantes | 7 / 7 |
 | Anti-empreinte : octets changés (canevas 240 × 60) | 14 |
+
+## Vidéo et images sous Windows
+
+`runWindowsMedia` (`fixtures/media.html`) : ce que la coquille Windows
+ajoute pour le streaming, avec le VRAI pont `guard_bridge.js` sur un
+`chrome.webview` simulé et les décisions de `nyx_core::datasaver`
+(oracle `dsnew` / `dsblock` / `dsmsg`) :
+
+- économie de données (`assets/datasaver/datasaver.js` par l'objet
+  `nyxdatasaver` du pont, préfixe « D ») : images refusées puis
+  remplacées par un cadre, le clic charge CETTE image sans suivre le lien
+  qui l'entoure, vidéo `autoplay` retenue (`preload=none`) ;
+- « Vidéo en incrustation » (`crates/nyx-win/src/pip.js`, comme
+  ExecuteScript) : la vidéo qui joue est choisie, `disablePictureInPicture`
+  n'est levé que par cette action explicite, la même action en sort ;
+- plein écran HTML puis Échap (`media::EXIT_FULLSCREEN`).
+
+| Windows : vidéo et images | Résultat |
+|---|---|
+| Économie de données : images refusées / chargées au clic / lien suivi | 2 / 2 / 0 |
+| Économie de données : lecture automatique retirée (autoplay / preload) | true / none |
+| Incrustation : résultat / protection levée / armée sur clic / vidéo incrustée | asked / true / false / main |
+| Plein écran HTML : entré / Échap en sort | true / true |

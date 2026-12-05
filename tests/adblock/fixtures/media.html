@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Vidéo et images — banc Windows</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 16px; background: #111; color: #eee; }
+  img { display: inline-block; width: 160px; height: 100px; margin: 4px; }
+  video { display: block; margin: 8px 0; background: #000; }
+</style>
+</head>
+<body>
+<!--
+  Banc Windows (tests/adblock/run.mjs, runWindowsMedia) :
+  • économie de données : deux images (une dans un lien) refusées tant
+    qu'on ne clique pas dessus ; le clic charge CETTE image sans suivre le
+    lien ; une vidéo `autoplay` ne démarre pas seule ;
+  • incrustation : la vidéo qui joue (`disablePictureInPicture` posé par la
+    page) — levé seulement sur l'action explicite « Vidéo en incrustation » ;
+  • plein écran : bouton qui passe la vidéo en plein écran, Échap (script
+    `media::EXIT_FULLSCREEN`) en sort.
+-->
+<h1>Vidéo et images</h1>
+<img id="img1" src="https://img.nyxtest-cdn.example/a.png" alt="photo A">
+<a id="imglink" href="https://stream.nyxtest.example/ailleurs"><img id="img2" src="https://img.nyxtest-cdn.example/b.png" alt="photo B"></a>
+<video id="auto" autoplay muted width="160" height="90" src="https://media.nyxtest-cdn.example/clip.mp4"></video>
+<video id="main" width="480" height="270" muted playsinline disablepictureinpicture></video>
+<video id="small" width="120" height="68" muted></video>
+<button id="fs" type="button">Plein écran</button>
+<script>
+  // Vidéo qui joue sans fichier : flux d'un canevas animé.
+  var c = document.createElement('canvas');
+  c.width = 320; c.height = 180;
+  var g = c.getContext('2d');
+  var n = 0;
+  setInterval(function () { g.fillStyle = 'hsl(' + (n++ * 7 % 360) + ',60%,40%)'; g.fillRect(0, 0, 320, 180); }, 50);
+  var v = document.getElementById('main');
+  v.srcObject = c.captureStream(20);
+  v.play().catch(function () { });
+  document.getElementById('small').srcObject = c.captureStream(5);
+  document.getElementById('fs').addEventListener('click', function () {
+    v.requestFullscreen().catch(function () { });
+  });
+</script>
+</body>
+</html>

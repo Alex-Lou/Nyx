@@ -17,6 +17,7 @@ import android.webkit.WebView
 import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
@@ -78,67 +79,49 @@ object NyxGuardAndroid {
 
     private val BUNDLED = listOf("filterlists/easylist.txt.gz", "filterlists/easyprivacy.txt.gz")
 
-    /** Nature d'une liste (cf. `guard_api::list_kind`). */
+    /** Nature d'une liste (cf. `guard_api::list_kind`) : 0 pubs, 1 malveillance, 2 hameçonnage. */
     private const val KIND_ADS = 0
-    private const val KIND_MALWARE = 1
-    private const val KIND_PHISHING = 2
 
     /**
      * Une liste téléchargée : miroirs essayés dans l'ordre. Listes de
      * sécurité (malveillance, hameçonnage) : rafraîchies chaque jour.
      */
-    private class ListDef(val id: String, val urls: List<String>, val kind: Int = KIND_ADS, val strict: Boolean = false) {
+    private class ListDef(val id: String, val urls: List<String>, val kind: Int, val strict: Boolean) {
         val security: Boolean get() = kind != KIND_ADS
     }
 
-    private const val UBO = "https://ublockorigin.github.io/uAssets/filters/"
-    private const val UBO_RAW = "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/"
-    private fun ubo(file: String) = listOf(UBO + file, UBO_RAW + file)
+    /**
+     * Catalogue partagé avec Windows : `nyx_core::filter_lists` (source
+     * unique), reçu en JSON. Lu seulement quand la bibliothèque native est
+     * chargée (toutes les lectures passent après le test `NyxCore.loaded`).
+     */
+    private val LISTS: List<ListDef> by lazy { loadCatalog() }
 
-    private val LISTS = listOf(
-        ListDef("ubo-filters", ubo("filters.txt")),
-        ListDef("ubo-badware", ubo("badware.txt"), kind = KIND_MALWARE),
-        ListDef("ubo-privacy", ubo("privacy.txt")),
-        ListDef("ubo-quick-fixes", ubo("quick-fixes.txt")),
-        ListDef("ubo-unbreak", ubo("unbreak.txt")),
-        ListDef(
-            "peter-lowe",
-            listOf("https://pgl.yoyo.org/adservers/serverlist.php?hostformat=adblockplus&showintro=0&mimetype=plaintext"),
-        ),
-        ListDef(
-            "urlhaus",
-            listOf(
-                "https://malware-filter.gitlab.io/urlhaus-filter/urlhaus-filter-online.txt",
-                "https://malware-filter.gitlab.io/malware-filter/urlhaus-filter-online.txt",
-                "https://urlhaus-filter.pages.dev/urlhaus-filter-online.txt",
-            ),
-            kind = KIND_MALWARE,
-        ),
-        // Hameçonnage : malware-filter « phishing-filter » (OpenPhish +
-        // IPThreat, deux mises à jour par jour), variante uBlock Origin.
-        ListDef(
-            "phishing-filter",
-            listOf(
-                "https://malware-filter.gitlab.io/malware-filter/phishing-filter.txt",
-                "https://malware-filter.gitlab.io/phishing-filter/phishing-filter.txt",
-                "https://curbengh.github.io/phishing-filter/phishing-filter.txt",
-                "https://malware-filter.pages.dev/phishing-filter.txt",
-                "https://phishing-filter.pages.dev/phishing-filter.txt",
-            ),
-            kind = KIND_PHISHING,
-        ),
-        // AdGuard, variante « syntaxe uBlock Origin » (moteur compatible) :
-        // régies mobiles, et popups / popunders / pages de redirection.
-        ListDef("adguard-mobile", listOf("https://filters.adtidy.org/extension/ublock/filters/11.txt")),
-        ListDef("adguard-popups", listOf("https://filters.adtidy.org/extension/ublock/filters/19.txt")),
-        ListDef(
-            "fanboy-annoyance",
-            listOf("https://secure.fanboy.co.nz/fanboy-annoyance.txt", "https://easylist.to/easylist/fanboy-annoyance.txt"),
-            strict = true,
-        ),
-        ListDef("ubo-annoyances-cookies", ubo("annoyances-cookies.txt"), strict = true),
-        ListDef("ubo-annoyances-others", ubo("annoyances-others.txt"), strict = true),
-    )
+    private fun loadCatalog(): List<ListDef> {
+        val json = try {
+            NyxCore.guardListCatalog().orEmpty()
+        } catch (e: UnsatisfiedLinkError) {
+            Log.e(TAG, "Catalogue des listes indisponible", e)
+            ""
+        }
+        if (json.isEmpty()) return emptyList()
+        return try {
+            val array = JSONArray(json)
+            (0 until array.length()).map { i ->
+                val o = array.getJSONObject(i)
+                val urls = o.getJSONArray("urls")
+                ListDef(
+                    o.getString("id"),
+                    (0 until urls.length()).map { j -> urls.getString(j) }.filter { it.startsWith("https://") },
+                    o.optInt("kind", KIND_ADS),
+                    o.optBoolean("strict", false),
+                )
+            }
+        } catch (e: JSONException) {
+            Log.e(TAG, "Catalogue des listes illisible", e)
+            emptyList()
+        }
+    }
 
     private lateinit var app: Context
     private val main = Handler(Looper.getMainLooper())

@@ -88,6 +88,9 @@ pub enum Action {
     /// Journal de diagnostic (`nyx://journal/…`, analysé par
     /// `diagnostic::JournalOp`). Émetteur interne.
     Journal(crate::diagnostic::JournalOp),
+    /// Section NyxGuard des Paramètres (`nyx://bouclier/…`, analysé par
+    /// `bouclier::BouclierOp`). Émetteur interne.
+    Bouclier(crate::bouclier::BouclierOp),
 }
 
 /// Visualiseurs en lecture seule propres à la coquille Windows.
@@ -147,6 +150,15 @@ fn local_decide(target: &str, current: &str) -> Option<Nav> {
             Some(tab_param(query).map_or(Nav::Deny, |tab| Nav::Action(Action::ClearConsole(tab, filter))))
         }
         BLOCKED_PATH => Some(Nav::Allow),
+        // Note « Signaler un problème » : page locale, paramètres en texte.
+        crate::bouclier::REPORT_PATH => Some(Nav::Allow),
+        p if p.starts_with(crate::bouclier::PREFIX) => {
+            if !is_trusted(current) {
+                nyx_core::sec_log::emit(nyx_core::sec_log::Level::Block, "nyx://bouclier from remote page");
+                return Some(Nav::Deny);
+            }
+            Some(crate::bouclier::BouclierOp::parse(p, query).map_or(Nav::Deny, |op| Nav::Action(Action::Bouclier(op))))
+        }
         // Liens de la page d'alerte : depuis elle seulement.
         PROCEED_PATH | COUNTRIES_PATH if !crate::guard::is_blocked_page(current) => {
             nyx_core::sec_log::emit(nyx_core::sec_log::Level::Block, "nyx://nyxguard/* hors page d'alerte");
@@ -650,6 +662,23 @@ mod tests {
         assert_eq!(internal_action("nyx://guard/tld-reset", settings, &g()), Some(Action::BlockedTldsReset));
         assert_eq!(internal_action("nyx://guard/tld?t=ru&on=0", remote, &g()), None);
         assert_eq!(decide("https://nyx.localhost/guard/tld?t=ru&on=0", remote, &g()), Nav::Deny);
+    }
+
+    #[test]
+    fn bouclier_actions_and_report() {
+        use crate::bouclier::BouclierOp;
+        use nyx_core::filter_lists::Level;
+        let settings = SETTINGS_URL;
+        let remote = "https://evil.example/";
+        assert_eq!(internal_action("nyx://bouclier/niveau?v=strict", settings, &g()), Some(Action::Bouclier(BouclierOp::Level(Level::Strict))));
+        assert_eq!(internal_action("nyx://bouclier/listes", settings, &g()), Some(Action::Bouclier(BouclierOp::UpdateLists)));
+        assert_eq!(internal_action("nyx://bouclier/sites/tout", settings, &g()), Some(Action::Bouclier(BouclierOp::AllowClear)));
+        // Depuis une page distante : jamais.
+        assert_eq!(internal_action("nyx://bouclier/sites/tout", remote, &g()), None);
+        assert_eq!(decide("https://nyx.localhost/bouclier/economie?on=1", remote, &g()), Nav::Deny);
+        assert_eq!(decide("https://nyx.localhost/bouclier/inconnu", settings, &g()), Nav::Deny);
+        // Note « Signaler un problème » : servie depuis partout (texte seulement).
+        assert_eq!(decide("https://nyx.localhost/nyxguard/report?u=x&n=1", remote, &g()), Nav::Allow);
     }
 
     #[test]

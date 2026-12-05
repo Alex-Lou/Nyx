@@ -94,6 +94,13 @@ mod crash;
 mod journal;
 /// Page « Journal de diagnostic », section des Paramètres, actions.
 mod diagnostic;
+// ── NyxGuard et vidéo au niveau d'Android, modules purs testés partout ──
+/// Préférences NyxGuard, section des Paramètres, bouclier de la barre,
+/// note « Signaler un problème » ; exécution dans `app::bouclier`.
+mod bouclier;
+/// Vidéo : arguments du runtime (son automatique, touches multimédia),
+/// incrustation, plein écran.
+mod media;
 
 #[cfg(windows)]
 mod app;

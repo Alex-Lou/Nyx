@@ -15,7 +15,9 @@
 //! défense » : `{"op":"typed","url"}`, `{"op":"alert","url","kind"}`,
 //! `{"op":"query","url","kind"}`, `{"op":"text","url","kind"}`,
 //! `{"op":"https","url"}`, `{"op":"download","name","mime","url","page","typed"}`,
-//! `{"op":"fp"}`, `{"op":"setallow","hosts"}`. Réponse : `{"r": …}`.
+//! `{"op":"fp"}`, `{"op":"setallow","hosts"}` ; économie de données
+//! (`nyx_core::datasaver`, un onglet) : `{"op":"dsnew","on"}`,
+//! `{"op":"dsblock","url","image"}`, `{"op":"dsmsg","msg"}`. Réponse : `{"r": …}`.
 
 use std::io::{BufRead, Write};
 
@@ -38,6 +40,7 @@ fn main() {
     }
     let stats = guard_api::build_kinds(&lists, &kinds, "");
     eprintln!("oracle prêt : {stats}");
+    let mut saver = nyx_core::datasaver::PageState::default();
     let stdin = std::io::stdin();
     let mut out = std::io::stdout().lock();
     for line in stdin.lock().lines() {
@@ -76,6 +79,12 @@ fn main() {
             "https" => json!(guard_api::https_upgrade(&s("url"))),
             "download" => json!(guard_api::download_alert(&s("name"), &s("mime"), &s("url"), &s("page"), &s("typed"))),
             "fp" => json!(guard_api::fp_script()),
+            "dsnew" => {
+                saver.new_page(q.get("on").and_then(Value::as_bool).unwrap_or(false));
+                Value::Null
+            }
+            "dsblock" => json!(saver.blocks(&s("url"), q.get("image").and_then(Value::as_bool).unwrap_or(false))),
+            "dsmsg" => json!(saver.message(&s("msg"))),
             "setallow" => {
                 guard_api::set_allowlist(&s("hosts"));
                 Value::Null

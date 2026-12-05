@@ -1,15 +1,19 @@
 // Banc du chrome Windows (crates/nyx-win/src/chrome) : charge index.html,
-// chrome.js et onglets.js dans Chrome (Playwright) à l'origine du chrome
+// chrome.js, onglets.js et bouclier.js dans Chrome (Playwright) à l'origine du chrome
 // (https://nyxui.localhost/, même CSP que protocol::CHROME_CSP), avec un
 // `window.ipc` simulé qui enregistre les commandes envoyées à Rust. Rend les
 // états des onglets (barre normale, onglet privé, suggestions, menu ⋮,
-// vue des onglets, annonce « Onglet fermé »), vérifie les commandes émises,
-// fait une capture de chaque état et exige 0 erreur de console.
+// vue des onglets, annonce « Onglet fermé », bouclier NyxGuard et sa bulle),
+// vérifie les commandes émises, fait une capture de chaque état et exige 0
+// erreur de console. Puis la section NyxGuard de la vraie page des
+// Paramètres (rendue par Rust : test `settings_page_for_harness`, CSP des
+// pages internes) : niveau, listes, sites autorisés, économie de données.
 //
 // Usage (depuis la racine du dépôt) :
 //   NODE_PATH=$(npm root -g) node tests/chrome/run.mjs [dossier des captures]
 // Variables : CHROME_PATH (défaut /usr/bin/google-chrome).
 import { createRequire } from 'node:module';
+import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -41,6 +45,8 @@ const FILES = {
   'chrome.js': ['text/javascript; charset=utf-8', readFileSync(join(chromeDir, 'chrome.js'), 'utf8')],
   'onglets.css': ['text/css; charset=utf-8', readFileSync(join(chromeDir, 'onglets.css'), 'utf8')],
   'onglets.js': ['text/javascript; charset=utf-8', readFileSync(join(chromeDir, 'onglets.js'), 'utf8')],
+  'bouclier.css': ['text/css; charset=utf-8', readFileSync(join(chromeDir, 'bouclier.css'), 'utf8')],
+  'bouclier.js': ['text/javascript; charset=utf-8', readFileSync(join(chromeDir, 'bouclier.js'), 'utf8')],
 };
 
 let failures = 0;
@@ -103,7 +109,7 @@ await page.addInitScript(() => {
   window.ipc = { postMessage: (s) => window.__sent.push(JSON.parse(s)) };
 });
 await page.goto(ORIGIN + 'index.html');
-await page.waitForFunction(() => window.nyx && window.nyxOnglets && window.__sent.some((m) => m.cmd === 'ready'));
+await page.waitForFunction(() => window.nyx && window.nyxOnglets && window.nyxBouclier && window.__sent.some((m) => m.cmd === 'ready'));
 
 const sent = () => page.evaluate(() => window.__sent.splice(0));
 const update = (s) => page.evaluate((st) => window.nyx.update(st), s);
@@ -317,8 +323,115 @@ await page.keyboard.press('Escape');
 check((await sent()).some((m) => m.cmd === 'closeOverlay'), 'Échap ferme le panneau');
 await update(BASE);
 check(await page.locator('#pair').isHidden(), 'panneau fermé');
+// ── 9. Bouclier NyxGuard : compteur, bulle, commandes ───────────────────
+await update(BASE);
+check(await page.locator('#shield').isHidden(), 'page sans bouclier (interne) : masqué');
+const SHIELD = { blocked: 12, allowed: false, host: 'rust-lang.org', open: false };
+await update({ ...BASE, shield: SHIELD });
+check(await page.locator('#shield').isVisible(), 'bouclier visible à côté de la barre d’adresse');
+check(await page.locator('#shield-count').textContent() === '12', 'compteur « 12 »');
+check((await page.locator('#shield').getAttribute('aria-label')) === 'NyxGuard : 12 éléments bloqués', 'libellé accessible');
+const sb = await page.locator('#shield').boundingBox();
+const ub = await page.locator('#url').boundingBox();
+check(sb && ub && sb.x + sb.width <= ub.x + 1 && sb.x + sb.width > ub.x - 40, 'bouclier juste avant le champ d’adresse');
+await shot('12-bouclier.png', BAR);
+await sent();
+await page.click('#shield');
+msgs = await sent();
+const opened = msgs.find((m) => m.cmd === 'shield');
+check(opened && opened.open === true && opened.left > 0, `clic : ouverture demandée avec la position (${JSON.stringify(opened)})`);
+await update({ ...BASE, shield: { ...SHIELD, open: true } });
+const pb = await page.locator('#shield-pop').boundingBox();
+check(pb && Math.abs(pb.width - 272) < 1 && Math.abs(pb.height - 156) < 1 && Math.abs(pb.y - 80) < 1,
+  `bulle 272 × 156 sous la barre = bouclier::pop_rect (${JSON.stringify(pb)})`);
+check(pb && Math.abs(pb.x - opened.left) < 1, 'bulle alignée sur le bouclier');
+check(await page.locator('#shield-n').textContent() === '12 éléments bloqués sur cette page', 'compteur de la bulle');
+check(await page.locator('#shield-allow').textContent() === 'Autoriser ce site', '« Autoriser ce site »');
+check(await page.evaluate(() => document.activeElement.id) === 'shield-allow', 'focus sur la première action');
+await shot('13-bouclier-bulle.png', { x: 0, y: 0, width: 640, height: 260 });
+await page.click('#shield-report');
+check((await sent()).some((m) => m.cmd === 'shieldAction' && m.action === 'report'), '« Signaler un problème » envoyé');
+await page.click('#shield-allow');
+check((await sent()).some((m) => m.cmd === 'shieldAction' && m.action === 'allowSite'), '« Autoriser ce site » envoyé');
+await page.click('#shield-settings');
+check((await sent()).some((m) => m.cmd === 'shieldAction' && m.action === 'settings'), '« Réglages » envoyé');
+await page.focus('#shield-allow');
+await page.keyboard.press('Escape');
+msgs = await sent();
+check(msgs.some((m) => m.cmd === 'shield' && m.open === false), 'Échap ferme la bulle');
+await update({ ...BASE, shield: { ...SHIELD, allowed: true, blocked: 0, open: true } });
+check(await page.locator('#shield-allow').textContent() === 'Réactiver NyxGuard', 'site autorisé : « Réactiver NyxGuard »');
+check(await page.evaluate(() => document.getElementById('shield').classList.contains('off')), 'site autorisé : bouclier éteint');
+check(await page.locator('#shield-count').textContent() === '', 'site autorisé : pas de compteur');
+await shot('14-bouclier-autorise.png', { x: 0, y: 0, width: 640, height: 260 });
+await sent();
+await page.mouse.click(900, 600);
+check((await sent()).some((m) => m.cmd === 'shield' && m.open === false), 'clic à côté : bulle fermée');
+await update({ ...BASE, shield: { ...SHIELD, blocked: 4321 } });
+check(await page.locator('#shield-count').textContent() === '999+', 'grand compteur borné « 999+ »');
+await update({ ...BASE, shield: null });
+check(await page.locator('#shield').isHidden() && await page.locator('#shield-pop').isHidden(), 'plus de bouclier : bulle masquée');
 
 check(errors.length === 0, `0 erreur de console${errors.length ? ' : ' + errors.join(' | ') : ''}`);
+
+// ── 10. Paramètres › NyxGuard (page rendue par Rust) ────────────────────
+const settingsFile = join(out, 'settings.html');
+const built = spawnSync('cargo', ['test', '-q', '-p', 'nyx-win', 'settings_page_for_harness'], {
+  cwd: root, env: { ...process.env, NYX_SETTINGS_OUT: settingsFile }, stdio: ['ignore', 'ignore', 'inherit'],
+});
+check(built.status === 0, 'page des Paramètres rendue par Rust');
+const pageCsp = protocolRs.match(/pub const PAGE_CSP: &str = "((?:[^"\\]|\\.)*)";/s)[1].replace(/\\\n\s*/g, '');
+const settings = await context.newPage();
+const serrors = [];
+settings.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') serrors.push(`${m.type()}: ${m.text()}`); });
+settings.on('pageerror', (e) => serrors.push(`exception : ${e.message}`));
+await settings.route('**/*', (route) => {
+  const u = route.request().url();
+  if (!u.startsWith('https://nyx.localhost/settings')) return route.abort();
+  return route.fulfill({ status: 200, headers: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': pageCsp },
+    body: readFileSync(settingsFile, 'utf8') });
+});
+// Canal natif WebView2 simulé (window.chrome.webview) : actions gardées.
+await settings.addInitScript(() => {
+  window.__actions = [];
+  window.chrome = window.chrome || {};
+  window.chrome.webview = { postMessage: (s) => window.__actions.push(JSON.parse(s).url) };
+});
+await settings.goto('https://nyx.localhost/settings#nyxguard');
+const actions = () => settings.evaluate(() => window.__actions.splice(0));
+const sec = settings.locator('#nyxguard');
+check(await sec.isVisible(), 'section NyxGuard présente');
+check((await sec.locator('#ng-status').textContent()).startsWith('Listes à jour le '), '« Listes à jour le … »');
+check((await sec.locator('#ng-error').textContent()) === 'Dernière mise à jour impossible : urlhaus', 'échec de la dernière passe affiché');
+check(await sec.getByText('Pubs bloquées sur cette page : 23').count() === 1, 'compteur de la page');
+check(await sec.getByText('Au total : 18\u202f342').count() === 1, 'compteur total');
+check(await sec.getByText('Sites autorisés : 2').count() === 1, '« Sites autorisés : 2 »');
+await sec.locator('label.ng-level').nth(1).click();
+check((await actions()).includes('nyx://bouclier/niveau?v=strict'), 'niveau Strict demandé');
+await sec.locator('#ng-update').click();
+check((await actions()).includes('nyx://bouclier/listes'), '« Mettre à jour les listes »');
+await sec.locator('.ng-site button').first().click();
+check((await actions()).includes('nyx://bouclier/site?h=lemonde.fr'), 'retrait d’un site autorisé');
+await sec.getByText('Tout réactiver').click();
+check((await actions()).includes('nyx://bouclier/sites/tout'), '« Tout réactiver »');
+await sec.locator('[data-action="nyx://bouclier/http?h=vieux-site.example"]').click();
+check((await actions()).includes('nyx://bouclier/http?h=vieux-site.example'), 'HTTPS d’abord rétabli pour un site');
+await sec.locator('.toggle').click();
+check((await actions()).includes('nyx://bouclier/economie?on=1'), 'économie de données activée');
+await settings.evaluate(() => window.nyxGuardStatus({ text: 'Mise à jour des listes…', error: '', updating: true }));
+check(await sec.locator('#ng-update').isDisabled() && await sec.locator('#ng-error').isHidden(), 'état poussé par Nyx : bouton grisé pendant la mise à jour');
+check((await sec.locator('#ng-status').textContent()) === 'Mise à jour des listes…', 'état « Mise à jour des listes… »');
+await settings.evaluate(() => window.nyxGuardStatus({ text: 'Listes à jour le 4 décembre 2026', error: '', updating: false }));
+check(!(await sec.locator('#ng-update').isDisabled()), 'bouton rendu après la mise à jour');
+check(await settings.locator('#pays').count() === 1 && await sec.locator('a[href="#pays"]').count() === 1, 'lien vers « Pays bloqués »');
+await settings.setViewportSize({ width: 760, height: 1500 });
+await sec.scrollIntoViewIfNeeded();
+const secBox = await sec.boundingBox();
+const secShot = join(out, '15-parametres-nyxguard.png');
+await settings.screenshot({ path: secShot, clip: { x: secBox.x, y: secBox.y, width: secBox.width, height: Math.min(secBox.height, 1400) } });
+console.log(`     capture : ${secShot}`);
+check(serrors.length === 0, `Paramètres : 0 erreur de console${serrors.length ? ' : ' + serrors.join(' | ') : ''}`);
+
 await browser.close();
 console.log(failures ? `\n${failures} échec(s)` : '\nTout est vert.');
 process.exit(failures ? 1 : 0);

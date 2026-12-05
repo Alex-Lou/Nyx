@@ -24,6 +24,8 @@ impl App {
         view.items.extend(self.contenu_menu_entries(url));
         // « Aide et diagnostic » sous « Paramètres » (journal de diagnostic).
         view.footer.insert(1, menu::help_entry());
+        // Vidéo : « Vidéo en incrustation » (`app::bouclier`).
+        view.items.extend(menu::media_entries(url));
         // Groupe « Onglets » en tête (privé, rouvrir, vue des onglets).
         Some(menu::with_tab_entries(view, !self.onglets.closed.is_empty()))
     }
@@ -45,6 +47,8 @@ impl App {
         let size = self.window_size();
         let extra = match self.menu_view() {
             Some(view) => Some(menu::rect(&view, size.width, chrome::HEIGHT)),
+            // Bulle du bouclier NyxGuard (`app::bouclier`).
+            None if self.shield_open() => self.shield_rect(size.width),
             None if self.overlay.is_none() => self.onglets.dropdown.rect(size.width, chrome::HEIGHT),
             None => None,
         };
@@ -79,6 +83,8 @@ impl App {
             MenuCmd::Reader | MenuCmd::AddHome | MenuCmd::DarkSite => return self.on_contenu_menu(item),
             // Journal de diagnostic (`app::diagnostic`).
             MenuCmd::Diagnostic => return self.open_diagnostic(),
+            // Vidéo (`app::bouclier`).
+            MenuCmd::Pip => return self.on_pip(),
             _ => {}
         }
         let Some(tab) = self.tabs.active() else { return };
@@ -117,7 +123,8 @@ impl App {
             | MenuCmd::Reader
             | MenuCmd::AddHome
             | MenuCmd::DarkSite
-            | MenuCmd::Diagnostic => {}
+            | MenuCmd::Diagnostic
+            | MenuCmd::Pip => {}
         }
     }
 

@@ -29,6 +29,14 @@
 // différente d'un site à l'autre, captcha dessiné intact, sélection WebGL
 // exacte, coupé sur un site autorisé).
 //
+// Vidéo et images sous Windows (runWindowsMedia) : économie de données par
+// le VRAI pont (`nyxdatasaver` de guard_bridge.js) + assets/datasaver/
+// datasaver.js, décisions `nyx_core::datasaver` (images refusées, clic qui
+// charge CETTE image sans suivre le lien, vidéo sans lecture automatique) ;
+// « Vidéo en incrustation » (crates/nyx-win/src/pip.js : vidéo qui joue,
+// `disablePictureInPicture` levé seulement sur action explicite) ; sortie du
+// plein écran par Échap (`media::EXIT_FULLSCREEN`).
+//
 // Usage (depuis la racine du dépôt) :
 //   NODE_PATH=$(npm root -g) node tests/adblock/run.mjs
 // Variables : CHROME_PATH (défaut /usr/bin/google-chrome), CARGO_TARGET_DIR.
@@ -47,6 +55,10 @@ const root = join(here, '..', '..');
 const read = (p) => readFileSync(join(here, p), 'utf8');
 const contentJs = readFileSync(join(root, 'assets', 'nyxguard', 'content.js'), 'utf8');
 const blockedHtml = readFileSync(join(root, 'assets', 'nyxguard', 'blocked.html'), 'utf8').replace('{{TOKENS}}', '');
+const datasaverJs = readFileSync(join(root, 'assets', 'datasaver', 'datasaver.js'), 'utf8');
+const pipJs = readFileSync(join(root, 'crates', 'nyx-win', 'src', 'pip.js'), 'utf8');
+const mediaRs = readFileSync(join(root, 'crates', 'nyx-win', 'src', 'media.rs'), 'utf8');
+const EXIT_FULLSCREEN = JSON.parse(mediaRs.match(/pub const EXIT_FULLSCREEN: &str = ("(?:[^"\\]|\\.)*");/)[1]);
 // Pont Windows, secrets de test (Nyx les tire au hasard par WebView).
 const WIN_IN = 'nyxin0123456789abcdef', WIN_OUT = 'nyxout0123456789abcdef';
 const bridgeJs = readFileSync(join(root, 'crates', 'nyx-win', 'src', 'guard_bridge.js'), 'utf8')
@@ -482,6 +494,116 @@ async function runSafety(oracle) {
   return out;
 }
 
+// ── Windows : économie de données, incrustation, plein écran ─────────────
+async function runWindowsMedia(oracle) {
+  const out = { checks: {}, rows: [] };
+  const check = (name, ok) => { out.checks[name] = !!ok; };
+  const PAGE = 'https://stream.nyxtest.example/media';
+  // PNG 1×1 (une image « chargée » a une largeur naturelle non nulle).
+  const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==', 'base64');
+  const m = { imgBlocked: 0, imgLoaded: 0, followed: 0 };
+  const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome' });
+  try {
+    const context = await browser.newContext({ viewport: { width: 900, height: 700 } });
+    const page = await context.newPage();
+    await oracle.ask({ op: 'dsnew', on: true });
+    await context.route('**/*', async (route) => {
+      const req = route.request();
+      const url = req.url();
+      if (hostOf(url) === 'bridge.nyx.invalid') {
+        // Pont Windows : préfixe secret + « D » = économie de données.
+        const body = req.postData() || '';
+        const f = new URL(url).searchParams.get('f') || '';
+        let reply = '';
+        if (body.startsWith(WIN_IN + 'D')) {
+          const r = await oracle.ask({ op: 'dsmsg', msg: body.slice(WIN_IN.length + 1) });
+          if (r) reply = `${WIN_OUT}${new URL(f).origin}\nD${r}`;
+        }
+        return route.fulfill({ status: 200, contentType: 'text/plain', headers: { 'Access-Control-Allow-Origin': '*' }, body: reply });
+      }
+      if (url === PAGE) return route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: read('fixtures/media.html') });
+      if (req.isNavigationRequest()) { m.followed++; return route.fulfill({ status: 204, body: '' }); }
+      if (req.resourceType() === 'image') {
+        // Filtre WebResourceRequested (contexte IMAGE) → nyx_core::datasaver.
+        if (await oracle.ask({ op: 'dsblock', url, image: true })) { m.imgBlocked++; return route.fulfill({ status: 403, body: '' }); }
+        m.imgLoaded++;
+        return route.fulfill({ status: 200, contentType: 'image/png', body: PNG });
+      }
+      return route.fulfill({ status: 204, body: '' });
+    });
+    await page.addInitScript(() => {
+      const listeners = [];
+      const post = window.fetch.bind(window);
+      const to = 'https://bridge.nyx.invalid/?f=' + encodeURIComponent(location.href);
+      window.chrome = window.chrome || {};
+      window.chrome.webview = {
+        postMessage(s) {
+          post(to, { method: 'POST', body: String(s) }).then((r) => r.text())
+            .then((t) => { if (t) listeners.forEach((f) => f({ data: t })); }, () => { });
+        },
+        addEventListener(t, f) { if (t === 'message') listeners.push(f); },
+      };
+    });
+    await page.addInitScript({ content: bridgeJs });
+    await page.addInitScript({ content: datasaverJs });
+    await page.goto(PAGE);
+    await page.waitForTimeout(800);
+    const before = await page.evaluate(() => {
+      const ph = (id) => document.getElementById(id).classList.contains('nyx-ds-ph');
+      const a = document.getElementById('auto');
+      return { ph1: ph('img1'), ph2: ph('img2'), autoplay: a.autoplay || a.hasAttribute('autoplay'), preload: a.getAttribute('preload'),
+        locked: document.getElementById('main').hasAttribute('disablepictureinpicture') };
+    });
+    check('économie : images remplacées par un cadre', before.ph1 && before.ph2 && m.imgBlocked === 2 && m.imgLoaded === 0);
+    check('économie : vidéo sans lecture automatique', !before.autoplay && before.preload === 'none');
+    check('incrustation : jamais levée sans action', before.locked);
+    await page.click('#img2');
+    await page.waitForTimeout(600);
+    await page.click('#img1');
+    await page.waitForTimeout(600);
+    const after = await page.evaluate(() => ({
+      w1: document.getElementById('img1').naturalWidth, w2: document.getElementById('img2').naturalWidth, url: location.href,
+    }));
+    check('économie : le clic charge CETTE image', after.w1 > 0 && after.w2 > 0 && m.imgLoaded === 2);
+    check('économie : le clic ne suit pas le lien', m.followed === 0 && after.url === PAGE);
+    out.rows.push(['Économie de données : images refusées / chargées au clic / lien suivi', `${m.imgBlocked} / ${m.imgLoaded} / ${m.followed}`]);
+    out.rows.push(['Économie de données : lecture automatique retirée (autoplay / preload)', `${!before.autoplay} / ${before.preload}`]);
+
+    // « Vidéo en incrustation » : script exécuté par Nyx dans la page.
+    const word = await page.evaluate(pipJs);
+    const pip = await page.evaluate(() => ({
+      locked: document.getElementById('main').hasAttribute('disablepictureinpicture'),
+      enabled: document.pictureInPictureEnabled, armed: !!window.__nyxPipArmed, on: !!document.pictureInPictureElement,
+    }));
+    check('incrustation : vidéo qui joue choisie, protection levée sur action', word === 'unsupported' || (word === 'asked' && !pip.locked));
+    if (word === 'asked' && !pip.on && pip.armed) {
+      await page.mouse.click(300, 400);
+      await page.waitForTimeout(400);
+    }
+    const final = await page.evaluate(() => (document.pictureInPictureElement ? document.pictureInPictureElement.id : ''));
+    out.rows.push(['Incrustation : résultat / protection levée / armée sur clic / vidéo incrustée', `${word} / ${!pip.locked} / ${pip.armed} / ${final || '—'}`]);
+    if (final) check('incrustation : la vidéo qui joue', final === 'main');
+    if (final) {
+      const again = await page.evaluate(pipJs);
+      await page.waitForTimeout(300);
+      check('incrustation : seconde action = sortie', again === 'exit' && await page.evaluate(() => !document.pictureInPictureElement));
+    }
+
+    // Plein écran : bouton de la page (geste), puis Échap (script de Nyx).
+    await page.click('#fs');
+    await page.waitForTimeout(400);
+    const fsOn = await page.evaluate(() => !!document.fullscreenElement);
+    await page.evaluate(EXIT_FULLSCREEN);
+    await page.waitForTimeout(400);
+    const fsOff = await page.evaluate(() => !document.fullscreenElement);
+    check('plein écran : Échap en sort', fsOn && fsOff);
+    out.rows.push(['Plein écran HTML : entré / Échap en sort', `${fsOn} / ${fsOff}`]);
+  } finally {
+    await browser.close();
+  }
+  return out;
+}
+
 const oracle = startOracle();
 try {
   const before = await run('none', oracle);
@@ -539,11 +661,15 @@ try {
     'URL finale': a.finalUrl.split('#')[0] === MAIN,
   });
   const safety = await runSafety(oracle);
+  const media = await runWindowsMedia(oracle);
   console.log('\n| Sûreté & défense (Android et Windows : mêmes décisions, même page, même script) | Résultat |\n|---|---|');
   for (const [label, value] of safety.rows) console.log(`| ${label} | ${value} |`);
+  console.log('\n| Windows : vidéo et images (vrai pont, datasaver.js, pip.js) | Résultat |\n|---|---|');
+  for (const [label, value] of media.rows) console.log(`| ${label} | ${value} |`);
   const failed = [['Android', after], ['Windows', windows]].flatMap(([name, r]) =>
     Object.entries(checks(r)).filter(([, ok]) => !ok).map(([k]) => `${name} : ${k}`))
-    .concat(Object.entries(safety.checks).filter(([, ok]) => !ok).map(([k]) => `sûreté : ${k}`));
+    .concat(Object.entries(safety.checks).filter(([, ok]) => !ok).map(([k]) => `sûreté : ${k}`))
+    .concat(Object.entries(media.checks).filter(([, ok]) => !ok).map(([k]) => `Windows : ${k}`));
   console.log(failed.length ? `\nÉCHEC : ${failed.join(', ')}.` : '\nOK : toutes les défenses NyxGuard (et le pack sûreté & défense) ont tenu, rien de légitime n\'a cassé.');
   process.exitCode = failed.length ? 1 : 0;
 } finally {

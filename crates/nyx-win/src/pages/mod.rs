@@ -189,6 +189,30 @@ mod tests {
         assert!(html.contains("data-action=\"nyx://master/remove\""));
     }
 
+    /// NyxGuard (`bouclier::section_html`) dans la vraie page des
+    /// Paramètres ; écrite dans `NYX_SETTINGS_OUT` si la variable existe
+    /// (banc Playwright `tests/chrome/run.mjs`).
+    #[test]
+    fn settings_page_for_harness() {
+        use crate::bouclier::{section_html, ListsStatus, Prefs, Section};
+        use nyx_core::filter_lists::Level;
+        let status = ListsStatus { updating: false, updated_at: 1_780_000_000, failed: vec!["urlhaus".into()] };
+        let https = vec!["vieux-site.example".to_owned()];
+        let guard = section_html(&Section {
+            prefs: Prefs { level: Level::Standard, datasaver: false, total: 18_342 },
+            status: &status,
+            page_blocked: 23,
+            allow: "lemonde.fr\nvideo.example\n",
+            https: &https,
+        });
+        let html = settings_html(&AppSettings::default(), &[], false, &DevicesUi::default(), "", "", &guard);
+        assert!(html.contains("id=\"nyxguard\"") && html.find("id=\"nyxguard\"") < html.find("id=\"pays\""));
+        assert!(!html.contains("{{"));
+        if let Some(path) = std::env::var_os("NYX_SETTINGS_OUT") {
+            std::fs::write(path, html).expect("page des Paramètres écrite");
+        }
+    }
+
     #[test]
     fn history_links_to_internal_clear() {
         let html = history_html(&[]);

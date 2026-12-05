@@ -47,7 +47,8 @@ use tao::event_loop::EventLoopProxy;
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
     take_pwstr, AcceleratorKeyPressedEventHandler, AddScriptToExecuteOnDocumentCreatedCompletedHandler,
-    CallDevToolsProtocolMethodCompletedHandler, CapturePreviewCompletedHandler, DevToolsProtocolEventReceivedEventHandler,
+    CallDevToolsProtocolMethodCompletedHandler, CapturePreviewCompletedHandler, ContainsFullScreenElementChangedEventHandler,
+    DevToolsProtocolEventReceivedEventHandler,
     DownloadStartingEventHandler, FaviconChangedEventHandler, FrameChildFrameCreatedEventHandler, FrameCreatedEventHandler,
     FrameDestroyedEventHandler, FrameWebMessageReceivedEventHandler, GetFaviconCompletedHandler, HistoryChangedEventHandler,
     NavigationCompletedEventHandler, NavigationStartingEventHandler, NewWindowRequestedEventHandler, ScriptDialogOpeningEventHandler,
@@ -99,6 +100,11 @@ pub struct TabShared {
     download: RefCell<Option<DownloadReply>>,
     /// Sites assombris : script de début de document de la page visée.
     dark: RefCell<Option<Primed>>,
+    /// Économie de données : page économe, images cliquées (politique
+    /// `nyx_core::datasaver`).
+    pub datasaver: RefCell<nyx_core::datasaver::PageState>,
+    /// Économie de données : script de début de document (réglage actif).
+    datasaver_js: RefCell<Option<Primed>>,
 }
 
 impl TabShared {
@@ -295,6 +301,22 @@ fn message_of(args: &ICoreWebView2WebMessageReceivedEventArgs) -> Option<(String
     }
 }
 
+/// Compteur de la page changé : bouclier de la barre rafraîchi (au plus
+/// deux fois par seconde, cf. `TabGuard::take_notify`).
+fn notify_count(shared: &TabShared, proxy: &EventLoopProxy<UserEvent>, tab: TabId) {
+    if shared.guard.borrow_mut().take_notify(Instant::now()) {
+        let _ = proxy.send_event(UserEvent::Guard(crate::app::bouclier::Event::Counted { tab }));
+    }
+}
+
+/// Message de l'économie de données (`nyxdatasaver`) : `Some(réponse
+/// éventuelle)` s'il en est un, `None` s'il s'agit d'un message NyxGuard.
+fn datasaver_reply(shared: &TabShared, secrets: &Secrets, source: &str, raw: &str) -> Option<Option<String>> {
+    let body = secrets.datasaver(raw)?;
+    let payload = shared.datasaver.borrow_mut().message(body);
+    Some(payload.and_then(|p| secrets.outbound_datasaver(source, &p)))
+}
+
 /// Branche le canal `nyxguard` d'une iframe (et de ses enfants, si le
 /// runtime le permet). Bornes : [`MAX_FRAMES`] cadres vivants par onglet.
 fn wire_frame(frame: ICoreWebView2Frame, ctx: &Rc<FrameCtx>) -> windows::core::Result<()> {
@@ -317,7 +339,10 @@ fn wire_frame(frame: ICoreWebView2Frame, ctx: &Rc<FrameCtx>) -> windows::core::R
                     let (Some(sender), Some(args)) = (sender, args) else { return Ok(()) };
                     let Some((source, raw)) = message_of(&args) else { return Ok(()) };
                     let page = c.shared.current.borrow().clone();
-                    let reply = c.shared.guard.borrow_mut().message(&c.secrets, &source, &page, false, &raw, Instant::now());
+                    let reply = match datasaver_reply(&c.shared, &c.secrets, &source, &raw) {
+                        Some(reply) => reply,
+                        None => c.shared.guard.borrow_mut().message(&c.secrets, &source, &page, false, &raw, Instant::now()),
+                    };
                     if let Some(reply) = reply {
                         sender.cast::<ICoreWebView2Frame2>()?.PostWebMessageAsString(&HSTRING::from(reply))?;
                     }
@@ -394,6 +419,16 @@ pub fn set_fp_script(view: &WebView, shared: &Rc<TabShared>) {
 pub fn set_dark_script(view: &WebView, shared: &Rc<TabShared>, target: &str) {
     crate::crash::crumb("wv:set_dark_script");
     replace_script(&view.webview(), shared, |s| &s.dark, crate::darken::script_for(target));
+}
+
+/// Économie de données réglée (Paramètres) : script posé ou retiré pour les
+/// prochains documents ; coupée, les images de la page passent aussitôt.
+pub fn set_datasaver(view: &WebView, shared: &Rc<TabShared>) {
+    crate::crash::crumb("wv:set_datasaver");
+    if !guard::datasaver_enabled() {
+        shared.datasaver.borrow_mut().disable();
+    }
+    replace_script(&view.webview(), shared, |s| &s.datasaver_js, guard::datasaver_script());
 }
 
 /// Remplace le script de début de document gardé dans `slot` (au plus un
@@ -474,6 +509,9 @@ pub fn install_content_hooks(
     let env = view.environment();
     set_strict_tracking_prevention(&core);
     set_fp_script(view, &shared);
+    // Économie de données : posée ici (hors de tout gestionnaire), puis
+    // par `set_datasaver` quand le réglage change.
+    set_datasaver(view, &shared);
     let mut token = 0i64;
     // Inscrit le retrait d'un gestionnaire posé sur `$obj` (appelé dans le
     // bloc `unsafe` ci-dessous : interface gardée vivante par la fermeture,
@@ -501,6 +539,7 @@ pub fn install_content_hooks(
             Err(_) => core.AddWebResourceRequestedFilter(w!("*"), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL)?,
         }
         let blocker = shared.clone();
+        let count_proxy = proxy.clone();
         core.add_WebResourceRequested(
             &WebResourceRequestedEventHandler::create(Box::new(move |_, args| {
                 crate::crash::crumb("wv:WebResourceRequestedEventHandler");
@@ -510,10 +549,18 @@ pub fn install_content_hooks(
                 let uri = take_pwstr(uri);
                 let mut context = COREWEBVIEW2_WEB_RESOURCE_CONTEXT::default();
                 args.ResourceContext(&mut context)?;
+                // Économie de données : image d'une page économe, jamais
+                // cliquée → réponse vide (le script pose un cadre à cliquer).
+                let image = context == COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE;
+                if image && blocker.datasaver.borrow().blocks(&uri, true) {
+                    args.SetResponse(&env.CreateWebResourceResponse(None, 403, w!("Data saver"), w!(""))?)?;
+                    return Ok(());
+                }
                 let kind = resource_type(context, &uri, &blocker.pending_main.borrow());
                 let page = blocker.current.borrow().clone();
                 let Some(decision) = adblock::block(&uri, &page, kind) else { return Ok(()) };
                 blocker.guard.borrow_mut().count();
+                notify_count(&blocker, &count_proxy, tab);
                 // `$redirect` : réponse neutre servie à la place (le script
                 // de la page trouve ce qu'il attend) ; sinon refus.
                 let response = match nyx_core::adfilter::redirect_parts(&decision) {
@@ -605,6 +652,22 @@ pub fn install_content_hooks(
         )?;
         keep!(core, remove_SourceChanged);
 
+        // ── Plein écran HTML (vidéo) : le chrome de Nyx se retire ────────
+        let fs_proxy = proxy.clone();
+        core.add_ContainsFullScreenElementChanged(
+            &ContainsFullScreenElementChangedEventHandler::create(Box::new(move |sender, _| {
+                crate::crash::crumb("wv:ContainsFullScreenElementChangedEventHandler");
+                let Some(sender) = sender else { return Ok(()) };
+                let mut on = BOOL::default();
+                sender.ContainsFullScreenElement(&mut on)?;
+                let event = crate::app::bouclier::Event::Fullscreen { tab, on: on.as_bool() };
+                let _ = fs_proxy.send_event(UserEvent::Guard(event));
+                Ok(())
+            })),
+            &mut token,
+        )?;
+        keep!(core, remove_ContainsFullScreenElementChanged);
+
         // ── NyxGuard : navigations décidées par la page ──────────────────
         // Après le gestionnaire de wry (politique interne) : une navigation
         // déjà refusée n'est pas réexaminée. Annulée sur place : la page
@@ -639,11 +702,17 @@ pub fn install_content_hooks(
                 let nav = MainNav { url: &uri, from: &from, gesture: user.as_bool(), id, kind };
                 let verdict = nav_shared.guard.borrow_mut().navigation(nav, Instant::now());
                 if verdict == NavVerdict::Allow {
+                    // Économie de données : décidée pour ce document.
+                    let saving = guard::datasaver_enabled() && !crate::nav::is_internal(&uri);
+                    nav_shared.datasaver.borrow_mut().new_page(saving);
                     if let Some(core) = sender {
                         prime(&core, &nav_shared, &uri);
                         // (v0.15.3) Plus de réenregistrement du script « sites
                         // assombris » dans NavigationStarting : suspect du
                         // plantage WebView2 ; appliqué après chargement.
+                        // Même règle pour l'économie de données : script posé
+                        // à la création de l'onglet et quand le réglage change
+                        // (`set_datasaver`), jamais ici.
                     }
                     return Ok(());
                 }
@@ -721,16 +790,21 @@ pub fn install_content_hooks(
         // ── NyxGuard : canal du script de page, cadre principal ──────────
         let msg_shared = shared.clone();
         let msg_secrets = secrets.clone();
+        let msg_proxy = proxy.clone();
         core.add_WebMessageReceived(
             &WebMessageReceivedEventHandler::create(Box::new(move |sender, args| {
                 crate::crash::crumb("wv:WebMessageReceivedEventHandler");
                 let (Some(sender), Some(args)) = (sender, args) else { return Ok(()) };
                 let Some((source, raw)) = message_of(&args) else { return Ok(()) };
                 let page = msg_shared.current.borrow().clone();
-                let reply = msg_shared.guard.borrow_mut().message(&msg_secrets, &source, &page, true, &raw, Instant::now());
+                let reply = match datasaver_reply(&msg_shared, &msg_secrets, &source, &raw) {
+                    Some(reply) => reply,
+                    None => msg_shared.guard.borrow_mut().message(&msg_secrets, &source, &page, true, &raw, Instant::now()),
+                };
                 if let Some(reply) = reply {
                     sender.PostWebMessageAsString(&HSTRING::from(reply))?;
                 }
+                notify_count(&msg_shared, &msg_proxy, tab);
                 Ok(())
             })),
             &mut token,
@@ -925,7 +999,10 @@ pub fn install_shortcuts(view: &WebView, proxy: EventLoopProxy<UserEvent>) -> wi
                 let ctrl = GetKeyState(i32::from(VK_CONTROL.0)) < 0;
                 let shift = GetKeyState(i32::from(VK_SHIFT.0)) < 0;
                 if let Some(shortcut) = keys::shortcut(vk, ctrl, shift) {
-                    args.SetHandled(true)?;
+                    // Échap reste à la page (et au plein écran de WebView2).
+                    if shortcut.handled() {
+                        args.SetHandled(true)?;
+                    }
                     let _ = proxy.send_event(UserEvent::Shortcut(shortcut));
                 }
                 Ok(())

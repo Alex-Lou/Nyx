@@ -645,6 +645,8 @@
             more.setAttribute('aria-label', s.hasUpdate ? "Plus d'options — mise à jour disponible" : "Plus d'options");
             // Onglets : teinte privée, vue des onglets (onglets.js).
             if (window.nyxOnglets) window.nyxOnglets.state(s);
+            // NyxGuard : bouclier de la barre d'adresse (bouclier.js).
+            if (window.nyxBouclier) window.nyxBouclier.state(s);
         },
         toast(text) {
             toastEl.textContent = String(text);

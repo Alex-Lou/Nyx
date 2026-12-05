@@ -6,6 +6,9 @@
 //! vit dans le sous-module `vault`. Tant qu'il est verrouillé, le chrome
 //! couvre toute la fenêtre (écran de déverrouillage) et aucun onglet n'existe.
 
+/// NyxGuard au niveau d'Android : listes, Paramètres, bouclier de la
+/// barre, économie de données ; vidéo (plein écran, incrustation).
+pub(crate) mod bouclier;
 /// Adresses, sauvegarde du coffre, envoi d'onglets.
 mod coffre;
 /// Contenu : mode lecture, raccourcis de l'accueil, sites assombris.
@@ -106,6 +109,9 @@ pub enum UserEvent {
     Onglets(onglets::Event),
     /// Contenu : mode lecture, raccourcis de l'accueil (cf. `app::contenu`).
     Contenu(contenu::Event),
+    /// NyxGuard : listes, compteur de la page, plein écran, incrustation
+    /// (cf. `app::bouclier`).
+    Guard(bouclier::Event),
 }
 
 /// Question en attente sous la barre (une à la fois).
@@ -187,6 +193,8 @@ struct App {
     onglets: onglets::State,
     /// Mode lecture, raccourcis de l'accueil, sites assombris.
     contenu: contenu::State,
+    /// NyxGuard : préférences, bouclier, plein écran (cf. `app::bouclier`).
+    bouclier: bouclier::State,
     /// Journal de diagnostic : note la fermeture (détruit en dernier).
     _journal: diagnostic::Session,
 }
@@ -250,8 +258,10 @@ pub fn run() -> Result<(), String> {
         guard_allow,
         onglets: onglets::State::default(),
         contenu: contenu::State::default(),
+        bouclier: bouclier::State::default(),
         _journal: diagnostic::Session,
     };
+    app.init_bouclier();
     app.layout();
     app.start_vault();
     let mut app = Some(app);
@@ -372,6 +382,10 @@ impl App {
     /// Hauteur du chrome : toute la fenêtre sous un panneau (déverrouillage,
     /// import), sinon barre + question éventuelle + bandeau de mise à jour.
     fn chrome_height(&self) -> f64 {
+        // Plein écran d'une vidéo : chrome retiré (`app::bouclier`).
+        if self.in_fullscreen() {
+            return 0.0;
+        }
         if self.overlay.is_some() {
             return self.window_size().height;
         }
@@ -389,9 +403,16 @@ impl App {
 
     fn layout(&self) {
         let size = self.window_size();
-        // Menu ⋮ ou suggestions : chrome sur toute la fenêtre, découpé à la
-        // barre + au menu (ou à la liste).
-        let expanded = self.menu_open || (self.overlay.is_none() && self.onglets.dropdown.is_open());
+        // Fenêtre réduite : rien à placer (les onglets, et leur son, continuent).
+        if size.width < 1.0 || size.height < 1.0 {
+            return;
+        }
+        // Plein écran d'une vidéo (`app::bouclier`).
+        self.apply_fullscreen();
+        // Menu ⋮, suggestions ou bulle du bouclier : chrome sur toute la
+        // fenêtre, découpé à la barre + au menu (ou à la liste, à la bulle).
+        let expanded = !self.in_fullscreen()
+            && (self.menu_open || self.shield_open() || (self.overlay.is_none() && self.onglets.dropdown.is_open()));
         let chrome_height = if expanded { size.height } else { self.chrome_height() };
         let _ = self.chrome.set_bounds(rect(0.0, 0.0, size.width, chrome_height));
         self.apply_menu_region();
@@ -455,6 +476,7 @@ impl App {
         // processus de rendu libéré, dialogue en attente fermé.
         drop(self.tabs.close(id));
         crate::journal::info(crate::journal::area::ONGLETS, format!("Onglet {id} fermé"));
+        self.bouclier_forget(id);
         self.recorder.forget(id);
         self.consoles.remove(&id);
         if reopenable {
@@ -500,6 +522,8 @@ impl App {
                 self.refresh(tab);
                 if !loading {
                     self.after_load(tab);
+                    // NyxGuard : compteur total enregistré de temps en temps.
+                    self.save_bouclier(false);
                 }
                 self.on_tab_load(tab, loading);
             }
@@ -559,6 +583,7 @@ impl App {
             UserEvent::Coffre(event) => self.on_coffre_event(event),
             UserEvent::Onglets(event) => self.on_onglets_event(event),
             UserEvent::Contenu(event) => self.on_contenu(event),
+            UserEvent::Guard(event) => self.on_bouclier_event(event),
         }
         true
     }
@@ -636,6 +661,9 @@ impl App {
             ChromeMsg::ReopenClosed { index } => self.reopen_closed(index as usize),
             ChromeMsg::Suggest { text, seq, left, width } => self.on_suggest(&text, seq, left, width),
             ChromeMsg::SuggestClose => self.on_suggest_close(),
+            // NyxGuard : bouclier de la barre d'adresse (`app::bouclier`).
+            ChromeMsg::Shield { open, left } => self.set_shield(open, left),
+            ChromeMsg::ShieldAction { action } => self.on_shield_action(action),
         }
         true
     }
@@ -649,6 +677,8 @@ impl App {
             return;
         }
         self.set_menu(false);
+        // NyxGuard : bulle fermée, plein écran quitté (`app::bouclier`).
+        self.bouclier_shortcut(shortcut);
         match shortcut {
             Shortcut::NewTab => self.new_tab(),
             Shortcut::CloseTab => {
@@ -670,6 +700,8 @@ impl App {
             Shortcut::ReopenClosed => self.reopen_closed(0),
             Shortcut::TabGrid => self.toggle_grid(),
             Shortcut::Reader => self.open_reader(),
+            // Plein écran d'une vidéo (`app::bouclier`).
+            Shortcut::Escape => self.on_escape(),
         }
     }
 
@@ -706,6 +738,7 @@ impl App {
             has_update: self.vault.is_some() && self.updater.manifest().is_some(),
             private: active.is_some_and(|t| t.private),
             can_reopen: self.vault.is_some() && !self.onglets.closed.is_empty(),
+            shield: if self.in_fullscreen() { None } else { self.shield_view() },
         };
         if self.last_state.as_ref() == Some(&state) {
             return;
