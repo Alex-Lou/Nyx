@@ -247,6 +247,8 @@ mod tests {
     fn variables_utilisables() {
         assert!(usable_dir(Some(PathBuf::from(r"C:\Users\Lou"))).is_some());
         assert!(usable_dir(Some(PathBuf::from(r"\\serveur\profil"))).is_some());
+        // Sous Windows, « /home/lou » n'a pas de lecteur : pas absolu.
+        #[cfg(not(windows))]
         assert!(usable_dir(Some(PathBuf::from("/home/lou"))).is_some());
         assert_eq!(usable_dir(Some(PathBuf::from(""))), None);
         assert_eq!(usable_dir(Some(PathBuf::from(r"relatif\dossier"))), None);
