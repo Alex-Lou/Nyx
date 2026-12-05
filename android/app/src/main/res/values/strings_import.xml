@@ -1,18 +1,33 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Import des mots de passe exportés de Chrome ou Brave (PasswordImportActivity). -->
+<!-- Importer depuis un autre navigateur (PasswordImportActivity) : mots de
+     passe exportés en CSV (Chrome, Brave, Opera, Edge, Firefox, Samsung
+     Internet, Bitwarden, 1Password, KeePass, iCloud…). -->
 <resources>
     <string name="settings_import">Importer</string>
-    <string name="settings_import_passwords">Importer des mots de passe (Chrome, Brave)</string>
-    <string name="settings_import_passwords_desc">Depuis le fichier exporté par l\'autre navigateur</string>
+    <string name="settings_import_passwords">Importer depuis un autre navigateur</string>
+    <string name="settings_import_passwords_desc">Mots de passe de Chrome, Brave, Opera, Edge, Firefox, Samsung Internet… (fichier exporté)</string>
 
+    <!-- Libellé de la cible de partage (manifeste). -->
     <string name="pwimport_title">Importer des mots de passe</string>
-    <string name="pwimport_intro">Chrome et Brave ne laissent aucune appli lire leurs mots de passe. Exportez-les en fichier, puis donnez ce fichier à Nyx : tout reste sur cet appareil.</string>
-    <string name="pwimport_steps_title">Dans Chrome ou Brave</string>
-    <string name="pwimport_step1">1. Menu ⋮ › Gestionnaire de mots de passe</string>
-    <string name="pwimport_step2">2. Paramètres › Exporter les mots de passe</string>
-    <string name="pwimport_step3">3. Partager › Nyx</string>
-    <string name="pwimport_open_chrome">Ouvrir Chrome</string>
-    <string name="pwimport_open_brave">Ouvrir Brave</string>
+    <string name="pwimport_screen_title">Importer depuis un autre navigateur</string>
+    <string name="pwimport_intro">Aucun navigateur ne laisse une autre appli lire ses mots de passe. Exportez-les en fichier depuis l\'autre navigateur, puis donnez ce fichier à Nyx : tout reste sur cet appareil.</string>
+    <string name="pwimport_installed_title">Vos navigateurs</string>
+    <string name="pwimport_none_installed">Aucun des navigateurs connus n\'est installé. Si vous avez un fichier exporté ailleurs (ordinateur, gestionnaire de mots de passe), choisissez-le ci-dessous.</string>
+    <string name="pwimport_others_title">Autres navigateurs</string>
+    <string name="pwimport_others_hint">Touchez un navigateur pour voir comment exporter.</string>
+    <string name="pwimport_open">Ouvrir %1$s</string>
+    <string name="pwimport_not_installed">non installé</string>
+    <string name="pwimport_steps_chrome">1. Chrome › ⋮ › Gestionnaire de mots de passe › ⚙ Paramètres\n2. « Exporter les mots de passe » (votre code ou empreinte est demandé)\n3. Partager › Nyx</string>
+    <string name="pwimport_steps_brave">1. Brave › ⋯ › Paramètres › Gestionnaire de mots de passe\n2. ⚙ › « Exporter les mots de passe »\n3. Partager › Nyx</string>
+    <string name="pwimport_steps_opera">1. Opera › profil › ⚙ Paramètres › Mots de passe\n2. Si « Exporter les mots de passe » est proposé : exportez, puis Partager › Nyx\n3. Sinon, sur ordinateur : opera://settings/passwords › ⋮ › Exporter, puis envoyez le fichier sur ce téléphone et ouvrez-le avec Nyx</string>
+    <string name="pwimport_steps_edge">1. Edge › ⋯ › ⚙ Paramètres › Mots de passe\n2. Si « Exporter les mots de passe » est proposé : exportez, puis Partager › Nyx\n3. Sinon, sur ordinateur : edge://settings/passwords › ⋯ › Exporter, puis envoyez le fichier sur ce téléphone</string>
+    <string name="pwimport_steps_firefox">1. Firefox pour Android n\'exporte pas toujours ses identifiants : vérifiez ⋮ › Paramètres › Mots de passe › ⋮ › Exporter\n2. Sinon, sur ordinateur : about:logins › ⋯ › « Exporter les identifiants… » (avec la synchronisation Firefox, ils y sont déjà)\n3. Envoyez le fichier sur ce téléphone, puis Partager › Nyx ou « Choisir le fichier »</string>
+    <string name="pwimport_steps_samsung">1. Samsung Internet ne sait pas exporter ses mots de passe en fichier (Samsung Pass non plus)\n2. S\'ils sont aussi dans votre compte Google : passwords.google.com › ⚙ › Exporter les mots de passe\n3. Puis Partager › Nyx, ou « Choisir le fichier »</string>
+    <string name="pwimport_managers_title">Gestionnaires de mots de passe</string>
+    <string name="pwimport_managers">L\'export CSV de Bitwarden, 1Password, KeePass, KeePassXC, Mots de passe iCloud (Safari) ou Google (passwords.google.com) est reconnu tel quel : partagez-le avec Nyx ou choisissez-le ci-dessous.</string>
+    <string name="pwimport_bookmarks_title">Favoris et historique</string>
+    <string name="pwimport_bookmarks">Android ne permet à aucune appli de lire les favoris ou l\'historique d\'un autre navigateur. Importez-les sur votre ordinateur (Nyx pour Windows › Paramètres › Importer depuis un autre navigateur), puis liez ce téléphone dans « Appareils liés » : ils arrivent ici par la synchronisation.</string>
+    <string name="pwimport_format">Format reconnu : %1$s</string>
     <string name="pwimport_or_file">Fichier déjà enregistré (par exemple dans Téléchargements) :</string>
     <string name="pwimport_choose">Choisir le fichier…</string>
 
@@ -42,7 +57,8 @@
     <string name="pwimport_delete_confirm">Supprimer définitivement le fichier exporté ?</string>
     <string name="pwimport_deleted">Fichier exporté supprimé</string>
     <string name="pwimport_delete_failed">Suppression impossible : supprimez-le depuis l\'appli Fichiers.</string>
-    <string name="pwimport_delete_manual">Nyx ne peut pas le supprimer lui-même. Ouvrez l\'appli Fichiers › Téléchargements (ou le dossier choisi lors de l\'export), puis supprimez le fichier « Chrome Passwords.csv » ou « Brave Passwords.csv ». S\'il a seulement été partagé, le navigateur d\'origine l\'efface de lui-même.</string>
+    <string name="pwimport_delete_manual">Nyx ne peut pas le supprimer lui-même. Ouvrez l\'appli Fichiers › Téléchargements (ou le dossier choisi lors de l\'export), puis supprimez le fichier exporté (par exemple « Chrome Passwords.csv »). S\'il a seulement été partagé, le navigateur d\'origine l\'efface de lui-même.</string>
+    <string name="pwimport_delete_overwrite">Nyx écrase d\'abord son contenu, puis le supprime.</string>
     <string name="pwimport_finish">Terminé</string>
     <string name="pwimport_retry">Choisir un autre fichier</string>
 

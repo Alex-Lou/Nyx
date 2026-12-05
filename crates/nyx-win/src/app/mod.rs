@@ -9,6 +9,8 @@
 /// NyxGuard au niveau d'Android : listes, Paramètres, bouclier de la
 /// barre, économie de données ; vidéo (plein écran, incrustation).
 pub(crate) mod bouclier;
+/// Importer depuis un autre navigateur (écran, pas, glisser-déposer).
+mod browser_import;
 /// Adresses, sauvegarde du coffre, envoi d'onglets.
 mod coffre;
 /// Contenu : mode lecture, raccourcis de l'accueil, sites assombris.
@@ -85,6 +87,14 @@ pub enum UserEvent {
     Update(crate::update::Event),
     /// Import des mots de passe : insérer le lot suivant.
     PwImportStep,
+    // ── Import depuis un autre navigateur (`app::browser_import`) ───────
+    /// Pas suivant (favoris, historique, lot de mots de passe).
+    BrowserImportStep,
+    /// Fichier glissé au-dessus de la fenêtre (`true`) / reparti (`false`).
+    FileDrag(bool),
+    /// Fichiers déposés sur la fenêtre (chemins choisis par l'utilisateur).
+    FileDrop(Vec<PathBuf>),
+    // ────────────────────────────────────────────────────────────────────
     /// NyxGuard : la page voulait emmener l'onglet vers un site dangereux
     /// (`kind` : malware, phishing, lookalike, ip ; navigation annulée sur
     /// place) → « Rester ici / Continuer quand même ».
@@ -184,6 +194,8 @@ struct App {
     restart: bool,
     /// Import des mots de passe (CSV de Chrome ou Brave) en cours ou à résumer.
     pw_job: Option<crate::pw_import::Job>,
+    /// Import depuis un autre navigateur (écran ouvert ou import en cours).
+    browser_job: Option<crate::browser_import::Session>,
     /// Sauvegarde du coffre en cours (cf. `app::coffre`).
     coffre: coffre::State,
     /// NyxGuard : sites autorisés (« Autoriser ce site »), un hôte par ligne.
@@ -254,6 +266,7 @@ pub fn run() -> Result<(), String> {
         updater: crate::update::Updater::default(),
         restart: false,
         pw_job: None,
+        browser_job: None,
         coffre: coffre::State::default(),
         guard_allow,
         onglets: onglets::State::default(),
@@ -339,6 +352,19 @@ fn build_chrome(
     proxy: &EventLoopProxy<UserEvent>,
 ) -> wry::Result<WebView> {
     let ipc_proxy = proxy.clone();
+    // Import depuis un autre navigateur : fichier CSV glissé sur la fenêtre
+    // (le chrome la couvre quand un panneau d'import est ouvert). Le chrome
+    // n'utilise pas le glisser-déposer HTML, que ce gestionnaire remplace.
+    let drop_proxy = proxy.clone();
+    let on_drop = move |event: wry::DragDropEvent| {
+        let _ = match event {
+            wry::DragDropEvent::Enter { paths, .. } => drop_proxy.send_event(UserEvent::FileDrag(!paths.is_empty())),
+            wry::DragDropEvent::Leave => drop_proxy.send_event(UserEvent::FileDrag(false)),
+            wry::DragDropEvent::Drop { paths, .. } => drop_proxy.send_event(UserEvent::FileDrop(paths)),
+            _ => Ok(()),
+        };
+        true
+    };
     let view = WebViewBuilder::new_with_web_context(context)
         .with_url(nav::CHROME_URL)
         .with_bounds(rect(0.0, 0.0, 1280.0, 800.0))
@@ -369,6 +395,7 @@ fn build_chrome(
         .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
         .with_download_started_handler(|_, _| false)
         .with_permission_handler(|_| wry::PermissionResponse::Deny)
+        .with_drag_drop_handler(on_drop)
         .build_as_child(window)?;
     let _ = webview2::install_shortcuts(&view, proxy.clone());
     Ok(view)
@@ -564,6 +591,10 @@ impl App {
             UserEvent::Sync(event) => self.on_sync_event(event),
             UserEvent::Update(event) => self.on_update_event(event),
             UserEvent::PwImportStep => self.on_password_import_step(),
+            // Import depuis un autre navigateur (`app::browser_import`).
+            UserEvent::BrowserImportStep => self.on_browser_import_step(),
+            UserEvent::FileDrag(over) => self.on_file_drag(over),
+            UserEvent::FileDrop(paths) => self.on_file_drop(paths),
             UserEvent::Malware { tab, url, kind } => self.on_guard_malware(tab, url, kind),
             UserEvent::Forbidden { tab, url, kind } => {
                 if self.tabs.active_id() == Some(tab) {
@@ -644,6 +675,8 @@ impl App {
             ChromeMsg::CloseOverlay => {
                 if matches!(self.overlay, Some(Overlay::PasswordImport { .. })) {
                     self.close_password_import();
+                } else if matches!(self.overlay, Some(Overlay::BrowserImport { .. })) {
+                    self.close_browser_import();
                 } else if self.vault.is_some() && self.overlay.as_ref().is_some_and(|o| !o.is_locked_screen()) {
                     self.close_devices_overlay();
                 }
@@ -654,6 +687,7 @@ impl App {
             ChromeMsg::MenuItem { item } => self.on_menu_item(item),
             ChromeMsg::Update { action } => return self.on_update_cmd(action),
             ChromeMsg::PwImport { action } => self.on_password_import(action),
+            ChromeMsg::BrowserImport { action, items } => self.on_browser_import(action, items),
             ChromeMsg::BackupPassphrase { passphrase, confirm } => self.on_backup_passphrase(passphrase, confirm),
             // Onglets (`app::onglets`).
             ChromeMsg::NewPrivateTab => self.new_private_tab(),

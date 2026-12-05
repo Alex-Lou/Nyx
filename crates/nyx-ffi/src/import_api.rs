@@ -1,4 +1,5 @@
-//! Import des mots de passe exportés de Chrome ou Brave (CSV) côté Android —
+//! Import des mots de passe exportés d'un autre navigateur ou gestionnaire
+//! (CSV : Chromium, Firefox, Safari, Bitwarden, 1Password, KeePass) côté Android —
 //! helpers Rust **purs** (testés sur l'hôte), appelés par
 //! `jni_exports::import` (objet Kotlin `io.nyx.browser.NyxImport`).
 //!
@@ -54,7 +55,10 @@ impl Importer {
         self.current = None;
         match PasswordImport::from_bytes(bytes) {
             Ok(import) => {
-                let json = import.progress().to_json().to_string();
+                // + format reconnu (« Format reconnu : Firefox »).
+                let mut json = import.progress().to_json();
+                json["formatLabel"] = serde_json::json!(import.format().label());
+                let json = json.to_string();
                 self.current = Some(import);
                 json
             }
@@ -145,7 +149,10 @@ mod tests {
     #[test]
     fn bad_files_and_no_import() {
         let mut imp = Importer::new();
-        assert!(json(&imp.begin(b"a,b\n1,2\n".to_vec()))["error"].as_str().unwrap_or("").contains("Chrome ou Brave"));
+        assert!(json(&imp.begin(b"a,b\n1,2\n".to_vec()))["error"].as_str().unwrap_or("").contains("pas un export"));
+        let ff = b"url,username,password,httpRealm,formActionOrigin,guid,timeCreated,timeLastUsed,timePasswordChanged\n";
+        assert_eq!(json(&imp.begin(ff.to_vec()))["formatLabel"], "Firefox");
+        imp.cancel();
         assert!(!imp.is_active());
         assert_eq!(json(&imp.step(&Session::new()))["error"], "Aucun import en cours");
     }

@@ -47,6 +47,9 @@ const FILES = {
   'onglets.js': ['text/javascript; charset=utf-8', readFileSync(join(chromeDir, 'onglets.js'), 'utf8')],
   'bouclier.css': ['text/css; charset=utf-8', readFileSync(join(chromeDir, 'bouclier.css'), 'utf8')],
   'bouclier.js': ['text/javascript; charset=utf-8', readFileSync(join(chromeDir, 'bouclier.js'), 'utf8')],
+  // Importer depuis un autre navigateur (banc dédié : tests/chrome/import.mjs).
+  'import.css': ['text/css; charset=utf-8', readFileSync(join(chromeDir, 'import.css'), 'utf8')],
+  'import.js': ['text/javascript; charset=utf-8', readFileSync(join(chromeDir, 'import.js'), 'utf8')],
 };
 
 let failures = 0;

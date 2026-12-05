@@ -3,6 +3,8 @@ pub mod backup;
 mod bookmarks;
 mod chrome;
 mod db;
+/// Bases d'autres navigateurs (historique, marque-pages), lues sur copie.
+pub mod foreign;
 mod history;
 pub mod hlc;
 mod key;

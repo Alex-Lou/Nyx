@@ -20,3 +20,6 @@ pub const ONGLETS_JS: &str = include_str!("onglets.js");
 /// avant `chrome.js`.
 pub const BOUCLIER_CSS: &str = include_str!("bouclier.css");
 pub const BOUCLIER_JS: &str = include_str!("bouclier.js");
+/// « Importer depuis un autre navigateur » (écran plein, `browser_import`).
+pub const IMPORT_CSS: &str = include_str!("import.css");
+pub const IMPORT_JS: &str = include_str!("import.js");

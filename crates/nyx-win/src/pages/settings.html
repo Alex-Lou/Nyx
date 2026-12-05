@@ -78,6 +78,13 @@ input:checked + .chip {
 }
 .field:focus { border-color: color-mix(in srgb, var(--nyx-aurora) 40%, transparent); }
 .profiles { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+/* Importer depuis un autre navigateur : pastilles des navigateurs détectés. */
+.browsers { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+.bchip { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--nyx-dim);
+    padding: 3px 9px 3px 3px; border-radius: 999px; background: var(--nyx-raised); border: 1px solid var(--nyx-border); }
+.bdot { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 4px; border-radius: 999px;
+    color: #fff; font-size: 10.5px; font-weight: 700; letter-spacing: -.02em; }
+.browsers .none { font-size: 12px; color: var(--nyx-ghost); }
 .none { font-size: 12px; color: var(--nyx-ghost); font-style: italic; }
 .inline { display: flex; gap: 8px; align-items: center; }
 .inline .field { flex: 1; }
@@ -205,10 +212,12 @@ a.preset { text-decoration: none; }
     <section class="section">
         <div class="section-head">Importer</div>
         <div class="divider"></div>
+        <!-- Importer depuis un autre navigateur (browser_import.rs). -->
         <div class="row">
-            <div class="row-text"><div class="row-label">Importer depuis Chrome</div>
-                <div class="row-desc">Favoris et historique du profil choisi. Fermez Chrome avant d'importer l'historique.</div></div>
-            <div class="profiles">{{CHROME_PROFILES}}</div>
+            <div class="row-text"><div class="row-label">Importer depuis un autre navigateur</div>
+                <div class="row-desc">Favoris, historique et mots de passe de Chrome, Brave, Edge, Opera, Vivaldi, Firefox… Les mots de passe passent par un fichier exporté, guidé pas à pas.</div>
+                <div class="browsers">{{IMPORT_BROWSERS}}</div></div>
+            <button type="button" class="preset" data-action="nyx://import/browsers">Importer…</button>
         </div>
         <div class="row">
             <div class="row-text"><div class="row-label">Importer depuis la capsule Nyx (Linux)</div>
@@ -216,8 +225,8 @@ a.preset { text-decoration: none; }
             <button type="button" class="preset" data-action="nyx://import/capsule">Importer la capsule</button>
         </div>
         <div class="row">
-            <div class="row-text"><div class="row-label">Mots de passe (fichier CSV de Chrome ou Brave)</div>
-                <div class="row-desc">Exportez-les depuis le gestionnaire de mots de passe du navigateur, puis choisissez le fichier. Les identifiants déjà présents ne sont jamais remplacés.</div></div>
+            <div class="row-text"><div class="row-label">Mots de passe (fichier CSV)</div>
+                <div class="row-desc">Export de Chrome, Brave, Edge, Opera, Vivaldi, Firefox, Safari, Bitwarden, 1Password ou KeePass : le format est reconnu tout seul. Les identifiants déjà présents ne sont jamais remplacés.</div></div>
             <button type="button" class="preset" data-action="nyx://import/passwords">Choisir le fichier…</button>
         </div>
     </section>

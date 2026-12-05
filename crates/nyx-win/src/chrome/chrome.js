@@ -396,7 +396,7 @@
         let alt = '';
         let close = 'Fermer';
         if (stage === 'choose') {
-            sub = 'Chrome et Brave chiffrent leurs mots de passe : exportez-les en fichier CSV, puis ' +
+            sub = 'Les navigateurs chiffrent leurs mots de passe : exportez-les en fichier CSV, puis ' +
                 'choisissez ce fichier. Les identifiants déjà enregistrés dans Nyx ne sont jamais remplacés.';
             ok = 'Choisir le fichier…';
             pwOkAction = 'pick';
@@ -647,6 +647,8 @@
             if (window.nyxOnglets) window.nyxOnglets.state(s);
             // NyxGuard : bouclier de la barre d'adresse (bouclier.js).
             if (window.nyxBouclier) window.nyxBouclier.state(s);
+            // Importer depuis un autre navigateur (import.js).
+            if (window.nyxImport) window.nyxImport.state(s);
         },
         toast(text) {
             toastEl.textContent = String(text);
