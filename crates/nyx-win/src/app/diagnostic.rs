@@ -36,6 +36,16 @@ pub(super) fn on_chrome_ready(chrome: &WebView) {
     }
 }
 
+/// Fin du mode détaillé, lisible (« 05/12 à 14:03 ») ; `None` : mode normal.
+pub(super) fn journal_until() -> Option<String> {
+    let now = chrono::Local::now();
+    journal::get().map(|j| j.verbosity().effective(now.timestamp())).and_then(|v| match v {
+        Verbosity::Detailed { until } => chrono::DateTime::from_timestamp(until, 0)
+            .map(|t| t.with_timezone(&chrono::Local).format("%d/%m à %H:%M").to_string()),
+        Verbosity::Normal => None,
+    })
+}
+
 impl App {
     /// Menu ⋮ › « Aide et diagnostic » : page du journal, nouvel onglet.
     pub(super) fn open_diagnostic(&mut self) {
@@ -46,13 +56,7 @@ impl App {
 
     /// Section « Journal de diagnostic » des Paramètres.
     pub(super) fn journal_settings_section(&self) -> String {
-        let now = chrono::Local::now();
-        let until = journal::get().map(|j| j.verbosity().effective(now.timestamp())).and_then(|v| match v {
-            Verbosity::Detailed { until } => chrono::DateTime::from_timestamp(until, 0)
-                .map(|t| t.with_timezone(&chrono::Local).format("%d/%m à %H:%M").to_string()),
-            Verbosity::Normal => None,
-        });
-        diagnostic::settings_section(until.as_deref())
+        diagnostic::settings_section(journal_until().as_deref())
     }
 
     /// Actions des pages du journal et des Paramètres (émetteur interne).

@@ -1,10 +1,19 @@
 //! Pages internes dynamiques (`nyx://settings`, `nyx://bookmarks`,
-//! `nyx://history`) — rendu pur, testé sur l'hôte. Favoris et historique
-//! réutilisent les rendus partagés de `nyx_core::pages` ; les réglages ont un
-//! gabarit Windows (options réellement implémentées ici + imports).
+//! `nyx://history`, `nyx://motsdepasse`) — rendu pur, testé sur l'hôte.
+//! Favoris et historique réutilisent les rendus partagés de
+//! `nyx_core::pages` ; les réglages ont un gabarit Windows rangé en
+//! catégories repliables (`nyx_core::reglages`), avec recherche.
+
+/// Page « Mots de passe » (sites et noms d'utilisateur, sans secret).
+pub mod passwords;
+/// Briques des catégories (cadre, ancres, lignes, sélecteur du splash).
+pub mod sections;
+
+use std::collections::BTreeMap;
 
 use nyx_core::import::browsers::Detected;
 use nyx_core::pages::history::{self, Item};
+use nyx_core::splash::Choice;
 use nyx_core::state::settings::AppSettings;
 use nyx_core::theme;
 use nyx_core::url::html_escape;
@@ -12,6 +21,7 @@ use vault::HistoryEntry;
 
 use crate::devices::{self, DevicesUi};
 use crate::nav::HISTORY_CLEAR_URL;
+use sections::{anchor, category};
 
 const SETTINGS_TEMPLATE: &str = include_str!("settings.html");
 
@@ -32,44 +42,148 @@ pub fn history_html(entries: &[HistoryEntry]) -> String {
     history::html(&items, HISTORY_CLEAR_URL)
 }
 
-/// Page réglages avec les valeurs courantes, les navigateurs détectés
-/// (Importer depuis un autre navigateur), l'état du mot de passe principal (`has_master`), les appareils liés et
-/// la section « À propos » (`about`, déjà rendue par `update::section_html`).
-/// `sections` : sections hors formulaire, déjà rendues (Onglets, puis
-/// Raccourcis de l'accueil et exceptions d'assombrissement).
-pub fn settings_html(
-    s: &AppSettings,
-    browsers: &[Detected],
-    has_master: bool,
-    devices: &DevicesUi,
-    about: &str,
-    coffre: &str,
-    sections: &str,
-) -> String {
-    let chk = |on: bool| if on { " checked" } else { "" };
-    let engine = s.search_engine.id();
+/// Morceaux de la page des Paramètres déjà rendus par leurs modules
+/// (valeurs échappées par eux), et l'état propre à cette page.
+#[derive(Debug, Default)]
+pub struct Parts<'a> {
+    /// Importer depuis un autre navigateur : navigateurs détectés.
+    pub browsers: &'a [Detected],
+    pub has_master: bool,
+    pub devices: Option<&'a DevicesUi>,
+    /// Carte « mise à jour disponible » (`update::top_card`, vide sinon).
+    pub update_card: &'a str,
+    /// Section des mises à jour (`update::section_html`).
+    pub updates: &'a str,
+    /// Une mise à jour attend : « Mises à jour » ouverte d'office.
+    pub update_pending: bool,
+    /// Version courante (« À propos »).
+    pub version: &'a str,
+    /// Adresses + sauvegarde du coffre (`coffre::section_html`).
+    pub coffre: &'a str,
+    /// Lignes des onglets (`session::restore_row`, `session::remote_row`).
+    pub restore: &'a str,
+    pub remote: &'a str,
+    /// Raccourcis de l'accueil + exceptions d'assombrissement.
+    pub raccourcis: &'a str,
+    /// NyxGuard (`bouclier::section_html`) et économie de données.
+    pub nyxguard: &'a str,
+    pub datasaver: &'a str,
+    /// Journal de diagnostic (`diagnostic::settings_section`).
+    pub journal: &'a str,
+    /// Identifiants enregistrés (nombre).
+    pub logins: usize,
+    pub splash: Choice,
+    /// Résumé de chaque catégorie (identifiant → texte), facultatif.
+    pub summaries: BTreeMap<&'static str, String>,
+}
+
+/// Page des Paramètres : barre de recherche, carte de mise à jour, puis
+/// les catégories de `nyx_core::reglages` dans leur ordre.
+pub fn settings_html(s: &AppSettings, p: &Parts<'_>) -> String {
     // Option du desktop sans interrupteur ici : renvoyée telle quelle,
     // sinon `apply_from_url` (case absente = false) l'effacerait.
-    let keep = if s.reject_cookies { "<input type=\"hidden\" name=\"rejectcookies\" value=\"true\">" } else { "" };
+    let keep = if s.reject_cookies { "<input type=\"hidden\" form=\"f\" name=\"rejectcookies\" value=\"true\">" } else { "" };
+    let default_devices = DevicesUi::default();
+    let bodies: [(&str, String); 9] = [
+        ("maj", anchor("maj.auto maj.etat", p.updates)),
+        (
+            "apparence",
+            [
+                sections::splash_picker(p.splash),
+                anchor("apparence.sombre", &crate::darken::settings_row(s.dark_websites)),
+                anchor("apparence.raccourcis", p.raccourcis),
+            ]
+            .concat(),
+        ),
+        (
+            "navigation",
+            [
+                sections::engine_row(s.search_engine.id()),
+                sections::home_row(&s.home_url),
+                anchor("navigation.onglets", p.restore),
+                anchor("navigation.economie", p.datasaver),
+            ]
+            .concat(),
+        ),
+        (
+            "confidentialite",
+            [
+                sections::adblock_row(s.adblock_enabled),
+                anchor("confidentialite.niveau confidentialite.sites confidentialite.toujours", p.nyxguard),
+                sections::third_party_row(s.block_third_party),
+                sections::private_row(s.private_mode),
+                anchor("confidentialite.suggestions", p.remote),
+                anchor("confidentialite.pays", &countries_section()),
+                keep.to_owned(),
+            ]
+            .concat(),
+        ),
+        (
+            "coffre",
+            [
+                anchor("coffre.principal", &nyx_core::pages::master::section(p.has_master, "Windows")),
+                sections::save_passwords_row(s.save_passwords),
+                sections::passwords_row(p.logins),
+                anchor("coffre.adresses coffre.sauvegarde", p.coffre),
+                anchor("coffre.import", &import_section(p.browsers)),
+            ]
+            .concat(),
+        ),
+        ("appareils", anchor("appareils.lies", &devices::section_html(p.devices.unwrap_or(&default_devices)))),
+        ("telechargements", sections::downloads_body()),
+        ("aide", anchor("aide.journal", p.journal)),
+        ("apropos", sections::about_body(p.version)),
+    ];
+    let categories: String = bodies
+        .iter()
+        .map(|(id, body)| {
+            let summary = p.summaries.get(id).map_or("", String::as_str);
+            category(id, summary, *id == "maj" && p.update_pending, body)
+        })
+        .collect();
     SETTINGS_TEMPLATE
         .replace("{{TOKENS}}", theme::ROOT)
-        .replace("{{ENGINE_DDG}}", chk(engine == "ddg"))
-        .replace("{{ENGINE_BRAVE}}", chk(engine == "brave"))
-        .replace("{{ENGINE_ECOSIA}}", chk(engine == "ecosia"))
-        .replace("{{HOME_URL}}", &html_escape(&s.home_url))
-        .replace("{{ADBLOCK}}", chk(s.adblock_enabled))
-        .replace("{{BLOCKAUTH}}", chk(s.block_third_party))
-        .replace("{{SAVEPW}}", chk(s.save_passwords))
-        .replace("{{PRIVATE}}", chk(s.private_mode))
-        .replace("{{KEEP}}", keep)
-        .replace("{{DARK}}", &crate::darken::settings_row(s.dark_websites))
-        .replace("{{IMPORT_BROWSERS}}", &crate::browser_import::settings_chips(browsers))
-        .replace("{{MASTER}}", &nyx_core::pages::master::section(has_master, "Windows"))
-        .replace("{{DEVICES}}", &devices::section_html(devices))
-        .replace("{{COFFRE}}", coffre)
-        .replace("{{SECTIONS}}", sections)
-        .replace("{{ABOUT}}", about)
-        .replace("{{COUNTRIES}}", &countries_html(&nyx_core::guard_api::countries_json()))
+        .replace("{{SPLASH_JS}}", nyx_core::newtab_assets::SPLASH_JS)
+        .replace("{{UPDATE_CARD}}", p.update_card)
+        .replace("{{CATEGORIES}}", &categories)
+}
+
+/// « Pays bloqués » : chaque case émet `nyx://guard/tld?t=…&on=0|1` (Nyx
+/// revalide l'origine), appliquée tout de suite à tous les onglets.
+fn countries_section() -> String {
+    format!(
+        "<section class=\"section\" id=\"pays\"><div class=\"section-head\">Pays bloqués</div><div class=\"divider\"></div>\
+         <div class=\"row-text\"><div class=\"row-desc\">Les sites dont l'adresse se termine par un domaine coché sont bloqués \
+         partout : pages, contenus intégrés, téléchargements, redirections, sans exception. Toujours bloqués : réseaux anonymes \
+         et racines non officielles (.onion, .i2p, .loki, .bit…) et leurs passerelles web.</div>\
+         <div class=\"row-desc warn\">Limite : seuls les noms sont filtrés. Un site de ces pays hébergé sous .com, ou joint par \
+         son adresse IP, n'est pas détecté.</div></div>{}\
+         <div class=\"row\"><div class=\"row-text\"></div>\
+         <button type=\"button\" class=\"preset\" data-action=\"nyx://guard/tld-reset\">Revenir à la présélection</button></div></section>",
+        countries_html(&nyx_core::guard_api::countries_json())
+    )
+}
+
+/// « Importer » : autre navigateur (pastilles des navigateurs détectés),
+/// capsule Linux, fichier CSV.
+fn import_section(browsers: &[Detected]) -> String {
+    format!(
+        "<section class=\"section\" id=\"importer\"><div class=\"section-head\">Importer</div><div class=\"divider\"></div>\
+         <div class=\"row\"><div class=\"row-text\"><div class=\"row-label\">Importer depuis un autre navigateur</div>\
+         <div class=\"row-desc\">Favoris, historique et mots de passe de Chrome, Brave, Edge, Opera, Vivaldi, Firefox… \
+         Les mots de passe passent par un fichier exporté, guidé pas à pas.</div>\
+         <div class=\"browsers\">{}</div></div>\
+         <button type=\"button\" class=\"preset\" data-action=\"nyx://import/browsers\">Importer…</button></div>\
+         <div class=\"row\"><div class=\"row-text\"><div class=\"row-label\">Importer depuis la capsule Nyx (Linux)</div>\
+         <div class=\"row-desc\">Mots de passe, favoris, historique et réglages du coffre WSL « NyxCapsule ». Le coffre source \
+         n'est jamais modifié.</div></div>\
+         <button type=\"button\" class=\"preset\" data-action=\"nyx://import/capsule\">Importer la capsule</button></div>\
+         <div class=\"row\"><div class=\"row-text\"><div class=\"row-label\">Mots de passe (fichier CSV)</div>\
+         <div class=\"row-desc\">Export de Chrome, Brave, Edge, Opera, Vivaldi, Firefox, Safari, Bitwarden, 1Password ou KeePass : \
+         le format est reconnu tout seul. Les identifiants déjà présents ne sont jamais remplacés.</div></div>\
+         <button type=\"button\" class=\"preset\" data-action=\"nyx://import/passwords\">Choisir le fichier…</button></div></section>",
+        crate::browser_import::settings_chips(browsers)
+    )
 }
 
 /// Section « Pays bloqués » : régions repliables (`<details>`), un drapeau
@@ -123,19 +237,18 @@ mod tests {
             dark_websites: true,
             ..AppSettings::default()
         };
-        let onglets = crate::session::settings_section(crate::session::Prefs::default());
-        let sections = format!("{onglets}<p id=\"contenu\"></p>");
-        let html = settings_html(&s, &[], false, &DevicesUi::default(), "<section id=\"about\"></section>", "", &sections);
+        let restore = crate::session::restore_row(crate::session::Prefs::default());
+        let parts = Parts { restore: &restore, updates: "<section id=\"about\"></section>", ..Parts::default() };
+        let html = settings_html(&s, &parts);
         assert!(!html.contains("{{"), "placeholders");
-        assert!(html.contains("id=\"onglets\"") && html.contains("nyx://onglets/restore?on="), "section Onglets");
+        assert!(html.contains("nyx://onglets/restore?on="), "ligne des onglets");
         assert!(html.contains("value=\"ddg\" checked"));
         assert!(html.contains("name=\"adblock\" value=\"true\" checked"));
         assert!(!html.contains("name=\"savepw\" value=\"true\" checked"));
-        // Assombrissement : vraie case du formulaire (plus un champ caché).
-        assert!(html.contains("<input type=\"checkbox\" name=\"dark\" value=\"true\" checked>"));
+        // Assombrissement : vraie case du formulaire (caché, champs reliés par form="f").
+        assert!(html.contains("<input type=\"checkbox\" form=\"f\" name=\"dark\" value=\"true\" checked>"));
         assert!(!html.contains("type=\"hidden\" name=\"dark\""));
-        let form_end = html.find("</form>").unwrap();
-        assert!(html.find("name=\"dark\"").unwrap() < form_end && html.find("id=\"contenu\"").unwrap() > form_end);
+        assert!(html.contains("<form id=\"f\" hidden></form>"));
         assert!(!html.contains("\"><script>"));
         assert!(html.contains("Aucun navigateur détecté"));
         assert!(html.contains("data-action=\"nyx://import/browsers\""));
@@ -148,6 +261,33 @@ mod tests {
         assert!(html.contains("[data-toggle]"), "interrupteurs hors formulaire");
         assert!(html.contains("id=\"pays\"") && html.contains("data-tld=\"xn--p1ai\" checked>.рф"), "pays bloqués");
         assert!(html.contains("data-action=\"nyx://guard/tld-reset\""));
+        // Script du splash recopié en ligne (aperçu) ; CSP : aucun script externe.
+        assert!(html.contains("window.NyxSplash") && !html.contains("<script src="));
+    }
+
+    /// Catégories dans l'ordre de l'index, « Mises à jour » en tête,
+    /// ouverte quand une mise à jour attend ; recherche en haut.
+    #[test]
+    fn categories_in_order() {
+        let parts = Parts { update_card: "<div id=\"update-card\"></div>", update_pending: true, ..Parts::default() };
+        let html = settings_html(&AppSettings::default(), &parts);
+        let mut at = 0;
+        for c in nyx_core::reglages::CATEGORIES {
+            let pos = html.find(&format!("id=\"cat-{}\"", c.id)).unwrap_or_else(|| panic!("{}", c.id));
+            assert!(pos > at, "ordre : {}", c.id);
+            at = pos;
+        }
+        assert!(html.contains("<section class=\"cat open\" id=\"cat-maj\""));
+        assert_eq!(html.matches("class=\"cat open\"").count(), 1);
+        let search = html.find("id=\"q\"").expect("recherche");
+        assert!(search < html.find("id=\"update-card\"").unwrap() && html.find("id=\"update-card\"").unwrap() < html.find("id=\"cat-maj\"").unwrap());
+        let closed = settings_html(&AppSettings::default(), &Parts::default());
+        assert!(!closed.contains("class=\"cat open\""));
+        // Ancres de recherche : chaque réglage Windows est relié.
+        for e in nyx_core::reglages::ENTRIES.iter().filter(|e| e.on & nyx_core::reglages::WINDOWS != 0) {
+            let tagged = html.split("data-s=\"").skip(1).any(|t| t.split('"').next().unwrap().split(' ').any(|id| id == e.id));
+            assert!(tagged, "{} sans ancre", e.id);
+        }
     }
 
     #[test]
@@ -163,19 +303,19 @@ mod tests {
     #[test]
     fn detected_browsers_are_chips() {
         let kind = nyx_core::import::browsers::kind("opera-gx").expect("kind");
-        let d = Detected { kind, profiles: Vec::new(), exe: Some(PathBuf::from("/x/opera.exe")) };
-        let html = settings_html(&AppSettings::default(), &[d], true, &DevicesUi::default(), "", "", "");
+        let d = [Detected { kind, profiles: Vec::new(), exe: Some(PathBuf::from("/x/opera.exe")) }];
+        let html = settings_html(&AppSettings::default(), &Parts { browsers: &d, has_master: true, ..Parts::default() });
         assert!(html.contains("<span class=\"bdot\" style=\"background:#fa1e4e\">GX</span>Opera GX"), "{html}");
         assert!(!html.contains("Aucun navigateur détecté"));
         assert!(html.contains("data-action=\"nyx://master/remove\""));
     }
 
-    /// NyxGuard (`bouclier::section_html`) dans la vraie page des
-    /// Paramètres ; écrite dans `NYX_SETTINGS_OUT` si la variable existe
-    /// (banc Playwright `tests/chrome/run.mjs`).
+    /// Page complète (toutes les sections remplies) pour le banc
+    /// Playwright `tests/chrome/run.mjs` : écrite dans `NYX_SETTINGS_OUT`
+    /// si la variable existe.
     #[test]
     fn settings_page_for_harness() {
-        use crate::bouclier::{section_html, ListsStatus, Prefs, Section};
+        use crate::bouclier::{datasaver_row, section_html, ListsStatus, Prefs, Section};
         use nyx_core::filter_lists::Level;
         let status = ListsStatus { updating: false, updated_at: 1_780_000_000, failed: vec!["urlhaus".into()] };
         let https = vec!["vieux-site.example".to_owned()];
@@ -186,7 +326,40 @@ mod tests {
             allow: "lemonde.fr\nvideo.example\n",
             https: &https,
         });
-        let html = settings_html(&AppSettings::default(), &[], false, &DevicesUi::default(), "", "", &guard);
+        let tabs = crate::session::Prefs::default();
+        let (restore, remote) = (crate::session::restore_row(tabs), crate::session::remote_row(tabs));
+        let updater = crate::update::Updater::default();
+        let updates = crate::update::section_html(&updater, true, true, Some("05/12/2026 09:12"));
+        let raccourcis = crate::home::settings_section(nyx_core::home_shortcuts::Mode::Discret, 5, &crate::darken::forget_row(2));
+        let coffre = crate::coffre::section_html(&[], true);
+        let journal = crate::diagnostic::settings_section(None);
+        let datasaver = datasaver_row(false);
+        let summaries = BTreeMap::from([
+            ("maj", "Nyx v0.15.4 · vérification automatique".to_owned()),
+            ("apparence", "Constellation · sites assombris".to_owned()),
+            ("navigation", "DuckDuckGo · onglets rouverts".to_owned()),
+            ("confidentialite", "NyxGuard : Standard · 18\u{202f}342 bloquées".to_owned()),
+            ("coffre", "Sans mot de passe principal · 12 identifiants".to_owned()),
+            ("appareils", "Aucun appareil lié".to_owned()),
+            ("telechargements", "Programmes vérifiés".to_owned()),
+            ("aide", "Journal : mode normal".to_owned()),
+            ("apropos", "Nyx v0.15.4 · une lumière plus douce".to_owned()),
+        ]);
+        let parts = Parts {
+            updates: &updates,
+            version: "v0.15.4",
+            coffre: &coffre,
+            restore: &restore,
+            remote: &remote,
+            raccourcis: &raccourcis,
+            nyxguard: &guard,
+            datasaver: &datasaver,
+            journal: &journal,
+            logins: 12,
+            summaries,
+            ..Parts::default()
+        };
+        let html = settings_html(&AppSettings::default(), &parts);
         assert!(html.contains("id=\"nyxguard\"") && html.find("id=\"nyxguard\"") < html.find("id=\"pays\""));
         assert!(!html.contains("{{"));
         if let Some(path) = std::env::var_os("NYX_SETTINGS_OUT") {

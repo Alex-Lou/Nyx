@@ -198,7 +198,8 @@ pub struct Section<'a> {
     pub https: &'a [String],
 }
 
-fn number_fr(n: u64) -> String {
+/// Nombre à la française (espace fine insécable entre les milliers).
+pub fn number_fr(n: u64) -> String {
     let digits = n.to_string();
     let mut out = String::new();
     for (i, c) in digits.chars().enumerate() {
@@ -224,6 +225,18 @@ fn site_rows(hosts: &[String], action: &str, button: &str) -> String {
             )
         })
         .collect()
+}
+
+/// « Économie de données » (Paramètres › Navigation ; action
+/// `nyx://bouclier/economie?on=`, préférence NyxGuard).
+pub fn datasaver_row(on: bool) -> String {
+    format!(
+        "<div class=\"row\"><div class=\"row-text\"><div class=\"row-label\">Économie de données — images chargées au clic</div>\
+         <div class=\"row-desc\">Les images ne sont plus chargées d'office : un cadre les remplace, cliquez dessus pour charger l'image. \
+         Les vidéos ne démarrent plus seules. Vaut à partir du prochain chargement de chaque page.</div></div>\
+         <label class=\"toggle\"><input type=\"checkbox\" data-toggle=\"nyx://bouclier/economie?on=\"{}><span class=\"slider\"></span></label></div>",
+        if on { " checked" } else { "" }
+    )
 }
 
 /// Section « NyxGuard » (hors formulaire ; actions `nyx://bouclier/…`,
@@ -255,7 +268,6 @@ pub fn section_html(d: &Section<'_>) -> String {
             site_rows(d.https, "http", "HTTPS d'abord")
         )
     };
-    let ds = if d.prefs.datasaver { " checked" } else { "" };
     let error = error_text(d.status);
     format!(
         "<section class=\"section\" id=\"nyxguard\">\
@@ -277,10 +289,6 @@ pub fn section_html(d: &Section<'_>) -> String {
          <div class=\"stack\"><div class=\"row-text\"><div class=\"row-label\">Toujours actifs</div>\
          <div class=\"row-desc\">HTTPS d'abord (repli « Continuer en HTTP » proposé, pour la session), alertes avant un programme \
          téléchargé, anti-empreinte (coupé avec « Autoriser ce site »), sites dangereux, sosies et IP brutes signalés.</div></div>{https_html}</div>\
-         <div class=\"row\"><div class=\"row-text\"><div class=\"row-label\">Économie de données — images chargées au clic</div>\
-         <div class=\"row-desc\">Les images ne sont plus chargées d'office : un cadre les remplace, cliquez dessus pour charger l'image. \
-         Les vidéos ne démarrent plus seules. Vaut à partir du prochain chargement de chaque page.</div></div>\
-         <label class=\"toggle\"><input type=\"checkbox\" data-toggle=\"nyx://bouclier/economie?on=\"{ds}><span class=\"slider\"></span></label></div>\
          <script>window.nyxGuardStatus=function(s){{var t=document.getElementById('ng-status'),e=document.getElementById('ng-error'),\
          b=document.getElementById('ng-update');if(!s||!t)return;t.textContent=String(s.text||'');e.textContent=String(s.error||'');\
          e.hidden=!s.error;b.disabled=!!s.updating;}};</script>\
@@ -436,14 +444,15 @@ mod tests {
         assert!(html.contains("&lt;b&gt;x&lt;/b&gt;") && !html.contains("<b>x</b>"), "hôtes échappés");
         assert!(html.contains("data-action=\"nyx://bouclier/sites/tout\">Tout réactiver"));
         assert!(html.contains("data-action=\"nyx://bouclier/http?h=plain.example\""));
-        assert!(html.contains("data-toggle=\"nyx://bouclier/economie?on=\" checked>"));
+        assert!(!html.contains("economie"), "économie de données : Paramètres › Navigation");
+        assert!(datasaver_row(true).contains("data-toggle=\"nyx://bouclier/economie?on=\" checked>"));
         assert!(html.contains("Dernière mise à jour impossible : urlhaus") && !html.contains("id=\"ng-error\" hidden"));
         assert!(html.contains("href=\"#pays\""));
         assert!(html.contains("Mettre à jour les listes"));
         let empty = section_html(&Section { allow: "", https: &[], prefs: Prefs::default(), ..d });
         assert!(empty.contains("Sites autorisés : 0") && !empty.contains("Tout réactiver"));
         assert!(empty.contains("data-action=\"nyx://bouclier/niveau?v=standard\" checked>"));
-        assert!(empty.contains("data-toggle=\"nyx://bouclier/economie?on=\"><span"));
+        assert!(datasaver_row(false).contains("data-toggle=\"nyx://bouclier/economie?on=\"><span"));
     }
 
     #[test]

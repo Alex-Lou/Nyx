@@ -7,7 +7,9 @@
 // vérifie les commandes émises, fait une capture de chaque état et exige 0
 // erreur de console. Puis la section NyxGuard de la vraie page des
 // Paramètres (rendue par Rust : test `settings_page_for_harness`, CSP des
-// pages internes) : niveau, listes, sites autorisés, économie de données.
+// pages internes) : niveau, listes, sites autorisés, puis l'économie de
+// données (catégorie « Navigation »). Catégories, recherche et sélecteur
+// de l'animation d'ouverture : tests/chrome/reglages.mjs.
 //
 // Usage (depuis la racine du dépôt) :
 //   NODE_PATH=$(npm root -g) node tests/chrome/run.mjs [dossier des captures]
@@ -419,8 +421,6 @@ await sec.getByText('Tout réactiver').click();
 check((await actions()).includes('nyx://bouclier/sites/tout'), '« Tout réactiver »');
 await sec.locator('[data-action="nyx://bouclier/http?h=vieux-site.example"]').click();
 check((await actions()).includes('nyx://bouclier/http?h=vieux-site.example'), 'HTTPS d’abord rétabli pour un site');
-await sec.locator('.toggle').click();
-check((await actions()).includes('nyx://bouclier/economie?on=1'), 'économie de données activée');
 await settings.evaluate(() => window.nyxGuardStatus({ text: 'Mise à jour des listes…', error: '', updating: true }));
 check(await sec.locator('#ng-update').isDisabled() && await sec.locator('#ng-error').isHidden(), 'état poussé par Nyx : bouton grisé pendant la mise à jour');
 check((await sec.locator('#ng-status').textContent()) === 'Mise à jour des listes…', 'état « Mise à jour des listes… »');
@@ -433,6 +433,13 @@ const secBox = await sec.boundingBox();
 const secShot = join(out, '15-parametres-nyxguard.png');
 await settings.screenshot({ path: secShot, clip: { x: secBox.x, y: secBox.y, width: secBox.width, height: Math.min(secBox.height, 1400) } });
 console.log(`     capture : ${secShot}`);
+// Économie de données : rangée dans « Navigation » (bouclier::datasaver_row).
+await settings.click('#cat-navigation .cat-head');
+const saver = settings.locator('[data-s~="navigation.economie"] .toggle');
+await saver.waitFor({ state: 'visible' });
+await saver.click();
+check((await actions()).includes('nyx://bouclier/economie?on=1'), 'économie de données activée (catégorie Navigation)');
+check(await sec.locator('[data-toggle*="economie"]').count() === 0, 'plus dans la section NyxGuard');
 check(serrors.length === 0, `Paramètres : 0 erreur de console${serrors.length ? ' : ' + serrors.join(' | ') : ''}`);
 
 await browser.close();

@@ -163,6 +163,7 @@ impl App {
         let asset = match (&self.vault, page) {
             (_, Dynamic::Reader(token)) => return self.serve_reader(&token, responder),
             (None, _) | (_, Dynamic::Page(_)) => Asset::not_found(),
+            (Some(_), Dynamic::Passwords) => self.passwords_page(),
             (Some(_), Dynamic::Source(tab)) => {
                 Asset::page_with_csp(source::page_html(self.snapshots.get(tab)), source::SOURCE_CSP)
             }

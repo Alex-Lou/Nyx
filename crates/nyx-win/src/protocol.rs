@@ -79,6 +79,9 @@ pub enum Dynamic {
     Console(TabId, Filter),
     /// Page de lecture (`nyx://lecture?a=<jeton>` ; jeton vide si invalide).
     Reader(String),
+    /// « Mots de passe » (`nyx://motsdepasse`) : sites et noms
+    /// d'utilisateur du coffre, jamais les secrets.
+    Passwords,
 }
 
 /// Routage du protocole `nyx`.
@@ -123,6 +126,7 @@ pub fn internal_route(host: &str, path: &str, query: &str) -> Route {
         ("settings", _) => Dynamic::Page(Page::Settings),
         ("bookmarks", _) => Dynamic::Page(Page::Bookmarks),
         ("history", _) => Dynamic::Page(Page::History),
+        (crate::reglages::PASSWORDS_PATH, _) => Dynamic::Passwords,
         (nav::SOURCE_PATH, Some(tab)) => Dynamic::Source(tab),
         (crate::reader::READER_PATH, _) => Dynamic::Reader(crate::reader::token_param(query)),
         (nav::CONSOLE_PATH, Some(tab)) => {
@@ -278,6 +282,13 @@ mod tests {
         assert_eq!(chrome_asset("localhost", "/bouclier.js").mime, "text/javascript; charset=utf-8");
         assert_eq!(chrome_asset("localhost", "/bouclier.css").status, 200);
         assert!(index.body.contains("src=\"bouclier.js\"") && index.body.contains("href=\"bouclier.css\""));
+    }
+
+    /// Page « Mots de passe » rendue par l'app.
+    #[test]
+    fn passwords_route() {
+        assert_eq!(internal_route("localhost", "/motsdepasse", ""), Route::Dynamic(Dynamic::Passwords));
+        assert_eq!(body(internal_route("evil", "/motsdepasse", "")).status, 404);
     }
 
     #[test]

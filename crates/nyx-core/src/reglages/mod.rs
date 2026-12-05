@@ -27,6 +27,12 @@ mod tests {
     use super::*;
     use std::collections::BTreeSet;
 
+    const WINDOWS_TEMPLATE: &str = include_str!("../../../nyx-win/src/pages/settings.html");
+    const WINDOWS_SECTIONS: &[&str] = &[
+        include_str!("../../../nyx-win/src/pages/mod.rs"),
+        include_str!("../../../nyx-win/src/pages/sections.rs"),
+    ];
+
     #[test]
     fn ids_are_unique_and_well_formed() {
         let cats: BTreeSet<&str> = CATEGORIES.iter().map(|c| c.id).collect();
@@ -49,6 +55,15 @@ mod tests {
             for a in *alts {
                 assert_eq!(fold::fold(a), *a, "expression non repliée : {a}");
             }
+        }
+    }
+
+    /// Chaque réglage Windows est relié à un élément (`data-s`).
+    #[test]
+    fn windows_links_every_entry() {
+        let all: String = std::iter::once(WINDOWS_TEMPLATE).chain(WINDOWS_SECTIONS.iter().copied()).collect();
+        for e in ENTRIES.iter().filter(|e| e.on & WINDOWS != 0) {
+            assert!(all.contains(e.id), "Windows : {} non relié", e.id);
         }
     }
 

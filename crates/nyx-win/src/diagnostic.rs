@@ -423,7 +423,7 @@ mod tests {
         std::fs::write(dir.join("export.html"), export_html(&text)).unwrap();
         let s = nyx_core::state::settings::AppSettings::default();
         let section = settings_section(Some("05/12 à 14:03"));
-        let html = crate::pages::settings_html(&s, &[], false, &crate::devices::DevicesUi::default(), "", "", &section);
+        let html = crate::pages::settings_html(&s, &crate::pages::Parts { journal: &section, ..Default::default() });
         std::fs::write(dir.join("settings.html"), html).unwrap();
     }
 

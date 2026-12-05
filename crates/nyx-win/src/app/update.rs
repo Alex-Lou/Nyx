@@ -24,7 +24,7 @@ fn now_secs() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
-fn current_version() -> String {
+pub(super) fn current_version() -> String {
     nyx_update::build_version().map(|v| v.tag()).unwrap_or_default()
 }
 
@@ -345,17 +345,20 @@ impl App {
         }
     }
 
-    /// Section « À propos » des Paramètres.
-    pub(super) fn about_html(&self) -> String {
-        let auto = self
-            .vault
+    /// Vérification automatique des mises à jour (réglage du coffre).
+    pub(super) fn update_auto(&self) -> bool {
+        self.vault
             .as_ref()
-            .is_none_or(|v| update::auto_enabled(v.setting(update::AUTO_KEY).ok().flatten().as_deref()));
+            .is_none_or(|v| update::auto_enabled(v.setting(update::AUTO_KEY).ok().flatten().as_deref()))
+    }
+
+    /// Section « Mises à jour » des Paramètres.
+    pub(super) fn updates_html(&self) -> String {
         let last = self.updater.last_check.and_then(|s| {
             let secs = i64::try_from(s).ok()?;
             let utc = chrono::DateTime::from_timestamp(secs, 0)?;
             Some(utc.with_timezone(&chrono::Local).format("%d/%m/%Y %H:%M").to_string())
         });
-        update::section_html(&self.updater, nyx_update::enabled(), auto, &current_version(), last.as_deref())
+        update::section_html(&self.updater, nyx_update::enabled(), self.update_auto(), last.as_deref())
     }
 }

@@ -8,7 +8,7 @@
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 html, body { background: var(--nyx-void); color: var(--nyx-text); }
 body {
-    font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+    font-family: Inter, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
     -webkit-font-smoothing: antialiased; padding: 0 0 96px; min-height: 100vh;
 }
 body::before {
@@ -17,22 +17,117 @@ body::before {
         radial-gradient(ellipse 60% 45% at 20% 0%, color-mix(in srgb, var(--nyx-nebula) 8%, transparent), transparent 60%),
         radial-gradient(ellipse 50% 40% at 90% 100%, color-mix(in srgb, var(--nyx-aurora) 5%, transparent), transparent 60%);
 }
-.wrap { position: relative; z-index: 1; max-width: 620px; margin: 0 auto; padding: 64px 28px 0; }
+.wrap { position: relative; z-index: 1; max-width: 680px; margin: 0 auto; padding: 56px 24px 0; }
 .title {
     font-size: 30px; font-weight: 200; letter-spacing: .14em;
     background: linear-gradient(135deg, var(--nyx-star), var(--nyx-aurora));
     -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent;
 }
 .subtitle { color: var(--nyx-ghost); font-size: 12.5px; margin-top: 6px; letter-spacing: .03em; }
-.section { margin-top: 44px; }
-.section-head { font-size: 11px; font-weight: 600; letter-spacing: .2em; text-transform: uppercase; color: var(--nyx-nebula); margin-bottom: 12px; }
+
+/* ── Recherche : barre collée en haut, verre dépoli ─────────────────── */
+.search {
+    position: sticky; top: 0; z-index: 20; margin: 22px -12px 0; padding: 12px;
+    background: color-mix(in srgb, var(--nyx-void) 72%, transparent);
+    -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
+}
+.search-box {
+    display: flex; align-items: center; gap: 10px; padding: 0 14px; height: 46px; border-radius: 14px;
+    background: color-mix(in srgb, var(--nyx-raised) 78%, transparent);
+    border: 1px solid color-mix(in srgb, var(--nyx-border) 90%, transparent);
+    transition: border-color .2s ease, box-shadow .2s ease;
+}
+.search-box:focus-within {
+    border-color: color-mix(in srgb, var(--nyx-aurora) 45%, transparent);
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--nyx-aurora) 8%, transparent);
+}
+.search-box svg { width: 18px; height: 18px; flex-shrink: 0; fill: none; stroke: var(--nyx-dim); stroke-width: 1.8; stroke-linecap: round; }
+#q { flex: 1; min-width: 0; background: none; border: 0; outline: none; color: var(--nyx-text); font: inherit; font-size: 14.5px; }
+#q::placeholder { color: var(--nyx-ghost); }
+#q::-webkit-search-cancel-button { display: none; }
+#q-clear { background: none; border: 0; color: var(--nyx-dim); font-size: 18px; line-height: 1; cursor: pointer; padding: 4px; }
+#q-clear[hidden] { display: none; }
+
+.results { margin-top: 10px; padding: 8px; border-radius: 16px;
+    background: color-mix(in srgb, var(--nyx-surface) 70%, transparent);
+    border: 1px solid color-mix(in srgb, var(--nyx-border) 70%, transparent); }
+.results[hidden] { display: none; }
+.res-group { font-size: 10.5px; font-weight: 600; letter-spacing: .18em; text-transform: uppercase; color: var(--nyx-nebula); padding: 8px 10px 4px; }
+.res {
+    display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 10px; border-radius: 10px;
+    background: none; border: 0; color: var(--nyx-text); font: inherit; font-size: 13.5px; text-align: left; cursor: pointer;
+}
+.res:hover, .res:focus-visible { background: color-mix(in srgb, var(--nyx-aurora) 8%, transparent); outline: none; }
+.res .res-sub { margin-left: auto; color: var(--nyx-dim); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 55%; }
+.res .pw-dot { width: 24px; height: 24px; border-radius: 7px; display: grid; place-items: center; flex-shrink: 0; font-size: 11.5px; font-weight: 600;
+    color: var(--nyx-void); background: linear-gradient(135deg, var(--nyx-nebula), var(--nyx-aurora)); }
+.res .pw-text { min-width: 0; display: flex; flex-direction: column; }
+.res .pw-text span:last-child { color: var(--nyx-dim); font-size: 12px; }
+.res-note { color: var(--nyx-dim); font-size: 12.5px; padding: 8px 10px; }
+
+/* ── Carte « mise à jour disponible » : toujours visible, en tête ───── */
+.update-card {
+    display: flex; align-items: center; gap: 12px; margin-top: 18px; padding: 14px 16px; border-radius: 16px; font-size: 14px;
+    background: color-mix(in srgb, var(--nyx-aurora) 8%, var(--nyx-surface));
+    border: 1px solid color-mix(in srgb, var(--nyx-aurora) 35%, transparent);
+}
+.uc-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--nyx-aurora); box-shadow: 0 0 12px var(--nyx-aurora); flex-shrink: 0; }
+.uc-text { flex: 1; }
+
+/* ── Catégories (accordéon) ─────────────────────────────────────────── */
+.cats { margin-top: 18px; display: flex; flex-direction: column; gap: 10px; }
+.cat {
+    border-radius: 18px; overflow: hidden;
+    background: color-mix(in srgb, var(--nyx-surface) 62%, transparent);
+    border: 1px solid color-mix(in srgb, var(--nyx-border) 75%, transparent);
+    transition: border-color .25s ease, background .25s ease;
+}
+.cat[hidden] { display: none; }
+.cat.open { border-color: color-mix(in srgb, var(--nyx-nebula) 30%, transparent); background: color-mix(in srgb, var(--nyx-surface) 82%, transparent); }
+.cat-h { font: inherit; }
+.cat-head {
+    display: flex; align-items: center; gap: 14px; width: 100%; padding: 14px 16px; background: none; border: 0;
+    color: inherit; font: inherit; text-align: left; cursor: pointer;
+}
+.cat-head:focus-visible { outline: 2px solid color-mix(in srgb, var(--nyx-aurora) 55%, transparent); outline-offset: -2px; border-radius: 18px; }
+.cat-icon {
+    width: 38px; height: 38px; border-radius: 12px; display: grid; place-items: center; flex-shrink: 0;
+    background: color-mix(in srgb, var(--nyx-nebula) 12%, transparent);
+    border: 1px solid color-mix(in srgb, var(--nyx-nebula) 22%, transparent);
+}
+.cat-icon svg { width: 20px; height: 20px; fill: none; stroke: var(--nyx-star); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.cat.open .cat-icon svg { stroke: var(--nyx-aurora); }
+.cat-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.cat-title { font-size: 15px; font-weight: 500; }
+.cat-sum { font-size: 12px; color: var(--nyx-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cat-chev { width: 9px; height: 9px; border-right: 1.6px solid var(--nyx-dim); border-bottom: 1.6px solid var(--nyx-dim);
+    transform: rotate(45deg) translate(-2px, -2px); transition: transform .28s cubic-bezier(.22,1,.36,1); flex-shrink: 0; margin-right: 4px; }
+.cat.open .cat-chev { transform: rotate(225deg) translate(-2px, -2px); }
+/* Ouverture : grille 0fr → 1fr (une seule propriété, pas de mesure en JS). */
+.cat-body { display: grid; grid-template-rows: 0fr; transition: grid-template-rows .3s cubic-bezier(.22,1,.36,1); }
+.cat.open .cat-body { grid-template-rows: 1fr; }
+.cat-inner { min-height: 0; overflow: hidden; padding: 0 18px; visibility: hidden; transition: visibility 0s linear .3s; }
+.cat.open .cat-inner { visibility: visible; transition-delay: 0s; padding-bottom: 14px; }
+body.instant .cat-body, body.instant .cat-chev, body.instant .cat-inner { transition: none; }
+.cat-inner > .anchor:first-child > .section, .cat-inner > .anchor:first-child .section { margin-top: 6px; }
+
+.anchor { border-radius: 12px; margin: 0 -10px; padding: 0 10px; transition: background .6s ease, box-shadow .6s ease; }
+body.searching .anchor.hit { background: color-mix(in srgb, var(--nyx-aurora) 6%, transparent); box-shadow: inset 2px 0 0 var(--nyx-aurora); }
+.anchor.flash { animation: flash 1.8s ease; }
+@keyframes flash {
+    0%, 30% { background: color-mix(in srgb, var(--nyx-aurora) 16%, transparent); box-shadow: inset 2px 0 0 var(--nyx-aurora); }
+    100% { background: transparent; box-shadow: inset 2px 0 0 transparent; }
+}
+
+.section { margin-top: 22px; }
+.section-head { font-size: 10.5px; font-weight: 600; letter-spacing: .2em; text-transform: uppercase; color: var(--nyx-nebula); margin-bottom: 8px; }
 .divider {
-    height: 1px; margin-bottom: 22px;
+    height: 1px; margin-bottom: 10px;
     background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--nyx-nebula) 35%, transparent),
                 color-mix(in srgb, var(--nyx-aurora) 22%, transparent), transparent);
 }
 .row { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 12px 2px; }
-.row + .row { border-top: 1px solid color-mix(in srgb, var(--nyx-border) 40%, transparent); }
+.row + .row, .anchor + .anchor > .row:first-child { border-top: 1px solid color-mix(in srgb, var(--nyx-border) 40%, transparent); }
 .row-text { flex: 1; min-width: 0; }
 .row-label { font-size: 14px; }
 .row-desc { font-size: 12px; color: var(--nyx-dim); margin-top: 3px; line-height: 1.45; }
@@ -65,12 +160,15 @@ input:checked + .chip {
     border-color: color-mix(in srgb, var(--nyx-aurora) 55%, transparent);
 }
 .toggle input:checked + .slider::before { transform: translateX(20px); background: var(--nyx-aurora); }
-.stack { display: flex; flex-direction: column; gap: 12px; padding: 6px 2px; }
+.toggle input:focus-visible + .slider { outline: 2px solid color-mix(in srgb, var(--nyx-aurora) 55%, transparent); outline-offset: 2px; }
+.stack { display: flex; flex-direction: column; gap: 12px; padding: 10px 2px; }
 .preset {
     padding: 7px 14px; border-radius: 9px; cursor: pointer; font-size: 12.5px; font-family: inherit;
     background: var(--nyx-raised); border: 1px solid var(--nyx-border); color: var(--nyx-dim); transition: all .2s ease;
 }
 .preset:hover { color: var(--nyx-text); border-color: color-mix(in srgb, var(--nyx-nebula) 30%, transparent); }
+.preset.accent { background: var(--nyx-aurora); border-color: var(--nyx-aurora); color: var(--nyx-void); font-weight: 600; }
+.preset.accent:hover { color: var(--nyx-void); filter: brightness(1.08); }
 .field {
     width: 100%; padding: 11px 14px; border-radius: 10px; color: var(--nyx-text); outline: none;
     background: var(--nyx-raised); border: 1px solid var(--nyx-border);
@@ -108,6 +206,28 @@ input:checked + .chip {
 .ng-site .row-label { font-family: "Cascadia Mono", Consolas, monospace; font-size: 13px; }
 a.preset { text-decoration: none; }
 .preset:disabled { opacity: .5; cursor: default; }
+
+/* ── Animation d'ouverture : vignettes et aperçu en direct ──────────── */
+.sp-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+.sp-tile {
+    display: flex; flex-direction: column; align-items: center; gap: 7px; padding: 6px 6px 9px; border-radius: 14px; cursor: pointer;
+    background: var(--nyx-raised); border: 1px solid var(--nyx-border); color: var(--nyx-dim); font: inherit; font-size: 12.5px;
+    transition: border-color .2s ease, transform .2s cubic-bezier(.22,1,.36,1), color .2s ease;
+}
+.sp-tile:hover { transform: translateY(-2px); color: var(--nyx-text); }
+.sp-tile img, .sp-none { width: 100%; aspect-ratio: 3 / 5; border-radius: 10px; object-fit: cover; display: block; background: var(--nyx-bg2, #05070b); }
+.sp-none { display: grid; place-items: center; font-size: 22px; color: var(--nyx-ghost); }
+.sp-tile.on { border-color: color-mix(in srgb, var(--nyx-aurora) 55%, transparent); color: var(--nyx-aurora); }
+.sp-tile.on .sp-name::after { content: ' ✓'; }
+.sp-preview { display: flex; gap: 18px; align-items: center; padding: 12px; border-radius: 16px;
+    background: color-mix(in srgb, var(--nyx-void) 55%, transparent); border: 1px solid color-mix(in srgb, var(--nyx-border) 80%, transparent); }
+.sp-preview[hidden] { display: none; }
+.sp-frame { width: 150px; height: 250px; border-radius: 18px; flex-shrink: 0; cursor: pointer; overflow: hidden;
+    background: var(--nyx-bg2, #05070b); box-shadow: 0 0 0 1px var(--nyx-border), 0 18px 40px rgba(0,0,0,.45);
+    display: grid; place-items: center; color: var(--nyx-dim); font-size: 12px; text-align: center; }
+.sp-side { flex: 1; display: flex; flex-direction: column; gap: 6px; }
+.sp-side .profiles { justify-content: flex-start; margin-top: 10px; }
+
 #saved {
     position: fixed; top: 22px; right: 26px; z-index: 30; padding: 8px 14px; border-radius: 20px; font-size: 12px;
     background: color-mix(in srgb, var(--nyx-aurora) 10%, transparent);
@@ -115,131 +235,51 @@ a.preset { text-decoration: none; }
     opacity: 0; transform: translateY(-6px); transition: opacity .35s, transform .35s;
 }
 #saved.show { opacity: 1; transform: translateY(0); }
+@media (max-width: 560px) { .sp-grid { grid-template-columns: repeat(2, 1fr); } .sp-preview { flex-direction: column; } }
+@media (prefers-reduced-motion: reduce) {
+    .cat-body, .cat-chev, .cat-inner, .chip, .slider, .slider::before, .sp-tile, .anchor { transition: none; }
+    .anchor.flash { animation: none; background: color-mix(in srgb, var(--nyx-aurora) 10%, transparent); }
+}
 </style>
 </head>
-<body>
+<body class="instant">
 <div id="saved">Enregistré</div>
 <div class="wrap">
     <h1 class="title">Paramètres</h1>
     <p class="subtitle">Enregistrement automatique dans le coffre chiffré.</p>
 
-    <form id="f" autocomplete="off">
-        <section class="section">
-            <div class="section-head">Recherche</div>
-            <div class="divider"></div>
-            <div class="row">
-                <div class="row-text"><div class="row-label">Moteur par défaut</div>
-                    <div class="row-desc">Utilisé depuis la barre d'adresse. Aucun Google.</div></div>
-                <div class="chips">
-                    <label><input type="radio" name="engine" value="ddg"{{ENGINE_DDG}}><span class="chip">DuckDuckGo</span></label>
-                    <label><input type="radio" name="engine" value="brave"{{ENGINE_BRAVE}}><span class="chip">Brave</span></label>
-                    <label><input type="radio" name="engine" value="ecosia"{{ENGINE_ECOSIA}}><span class="chip">Ecosia</span></label>
-                </div>
-            </div>
-        </section>
-
-        <section class="section">
-            <div class="section-head">Accueil</div>
-            <div class="divider"></div>
-            <div class="stack">
-                <div class="row-text"><div class="row-label">Page d'accueil</div>
-                    <div class="row-desc">Chargée par le bouton Accueil et au démarrage.</div></div>
-                <input type="text" name="home" id="home" class="field" placeholder="https://…  ou  nyx://newtab" value="{{HOME_URL}}">
-            </div>
-        </section>
-
-        <section class="section">
-            <div class="section-head">Confidentialité &amp; sécurité</div>
-            <div class="divider"></div>
-            <div class="row">
-                <div class="row-text"><div class="row-label">NyxGuard</div>
-                    <div class="row-desc">Bloque pubs, traqueurs, popups et sites dangereux. Niveau, listes et sites autorisés : section NyxGuard plus bas.</div></div>
-                <label class="toggle"><input type="checkbox" name="adblock" value="true"{{ADBLOCK}}><span class="slider"></span></label>
-            </div>
-            <div class="row">
-                <div class="row-text"><div class="row-label">Bloquer les connexions tierces</div>
-                    <div class="row-desc">Se connecter avec Google / Meta / Apple et leurs SDK.</div></div>
-                <label class="toggle"><input type="checkbox" name="blockauth" value="true"{{BLOCKAUTH}}><span class="slider"></span></label>
-            </div>
-            <div class="row">
-                <div class="row-text"><div class="row-label">Proposer d'enregistrer les mots de passe</div>
-                    <div class="row-desc">Après une connexion, Nyx demande s'il doit enregistrer ou mettre à jour l'identifiant.</div></div>
-                <input type="hidden" name="savepw" value="false"><label class="toggle"><input type="checkbox" name="savepw" value="true"{{SAVEPW}}><span class="slider"></span></label>
-            </div>
-            <div class="row">
-                <div class="row-text"><div class="row-label">Navigation privée</div>
-                    <div class="row-desc">Aucun historique enregistré, aucun pré-remplissage automatique.</div></div>
-                <label class="toggle"><input type="checkbox" name="private" value="true"{{PRIVATE}}><span class="slider"></span></label>
-            </div>
-            {{KEEP}}
-        </section>
-
-        <section class="section">
-            <div class="section-head">Apparence</div>
-            <div class="divider"></div>
-            {{DARK}}
-        </section>
-    </form>
-    <!-- Hors formulaire : Onglets (session::settings_section, interrupteurs
-         nyx://onglets/…), puis Raccourcis de l'accueil et exceptions
-         d'assombrissement (actions nyx://confort/…). Nyx revalide l'origine. -->
-    {{SECTIONS}}
-
-    <!-- Pays bloqués : chaque case émet nyx://guard/tld?t=…&on=0|1 (Nyx
-         revalide l'origine), appliquée tout de suite à tous les onglets. -->
-    <section class="section" id="pays">
-        <div class="section-head">Pays bloqués</div>
-        <div class="divider"></div>
-        <div class="row-text"><div class="row-desc">Les sites dont l'adresse se termine par un domaine coché sont bloqués partout : pages, contenus intégrés, téléchargements, redirections, sans exception. Toujours bloqués : réseaux anonymes et racines non officielles (.onion, .i2p, .loki, .bit…) et leurs passerelles web.</div>
-            <div class="row-desc warn">Limite : seuls les noms sont filtrés. Un site de ces pays hébergé sous .com, ou joint par son adresse IP, n'est pas détecté.</div></div>
-        {{COUNTRIES}}
-        <div class="row"><div class="row-text"></div>
-            <button type="button" class="preset" data-action="nyx://guard/tld-reset">Revenir à la présélection</button></div>
-    </section>
-
-    <!-- Mot de passe principal : les boutons n'émettent qu'une action
-         nyx://master/… ; la saisie se fait dans le chrome (origine nyxui). -->
-    {{MASTER}}
-
-    <!-- Appareils liés : actions nyx://devices/… ; QR, code à 6 chiffres et
-         confirmation de retrait s'affichent dans le chrome (origine nyxui). -->
-    {{DEVICES}}
-
-    <!-- Adresses et sauvegarde du coffre (coffre::section_html) : actions
-         nyx://coffre/… ; phrase de passe saisie dans le chrome (nyxui). -->
-    {{COFFRE}}
-
-    <section class="section">
-        <div class="section-head">Importer</div>
-        <div class="divider"></div>
-        <!-- Importer depuis un autre navigateur (browser_import.rs). -->
-        <div class="row">
-            <div class="row-text"><div class="row-label">Importer depuis un autre navigateur</div>
-                <div class="row-desc">Favoris, historique et mots de passe de Chrome, Brave, Edge, Opera, Vivaldi, Firefox… Les mots de passe passent par un fichier exporté, guidé pas à pas.</div>
-                <div class="browsers">{{IMPORT_BROWSERS}}</div></div>
-            <button type="button" class="preset" data-action="nyx://import/browsers">Importer…</button>
+    <!-- Recherche : réglages (index nyx_core::reglages, synonymes) et
+         identifiants du coffre ouvert (site ou nom, jamais le mot de passe).
+         Chaque frappe émet nyx://reglages/chercher ; Nyx répond par
+         window.nyxReglages.results(numéro, résultats). -->
+    <div class="search" role="search">
+        <div class="search-box">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
+            <input id="q" type="search" placeholder="Rechercher un réglage, un mot de passe…" aria-label="Rechercher dans les paramètres"
+                   aria-controls="results" autocomplete="off" spellcheck="false" maxlength="120">
+            <button type="button" id="q-clear" aria-label="Effacer la recherche" hidden>×</button>
         </div>
-        <div class="row">
-            <div class="row-text"><div class="row-label">Importer depuis la capsule Nyx (Linux)</div>
-                <div class="row-desc">Mots de passe, favoris, historique et réglages du coffre WSL « NyxCapsule ». Le coffre source n'est jamais modifié.</div></div>
-            <button type="button" class="preset" data-action="nyx://import/capsule">Importer la capsule</button>
-        </div>
-        <div class="row">
-            <div class="row-text"><div class="row-label">Mots de passe (fichier CSV)</div>
-                <div class="row-desc">Export de Chrome, Brave, Edge, Opera, Vivaldi, Firefox, Safari, Bitwarden, 1Password ou KeePass : le format est reconnu tout seul. Les identifiants déjà présents ne sont jamais remplacés.</div></div>
-            <button type="button" class="preset" data-action="nyx://import/passwords">Choisir le fichier…</button>
-        </div>
-    </section>
+        <div class="results" id="results" aria-live="polite" hidden></div>
+    </div>
 
-    <!-- À propos : version, mises à jour intégrées (actions nyx://update/…). -->
-    {{ABOUT}}
+    {{UPDATE_CARD}}
+
+    <!-- Formulaire des réglages du coffre : vide, ses champs (form="f")
+         sont répartis dans les catégories. -->
+    <form id="f" hidden></form>
+
+    <div class="cats">{{CATEGORIES}}</div>
 </div>
 
+<!-- Animation d'ouverture : nyx_core::newtab_assets::SPLASH_JS, recopié
+     en ligne (la CSP des pages internes n'admet aucun script externe). -->
+<script>{{SPLASH_JS}}</script>
 <script>
 (function () {
     'use strict';
     const form = document.getElementById('f');
     const ind = document.getElementById('saved');
+    const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
     let timer;
 
     // Action interne : canal natif WebView2 ; Nyx revalide l'origine.
@@ -257,7 +297,7 @@ a.preset { text-decoration: none; }
     }
 
     form.addEventListener('submit', (e) => { e.preventDefault(); save(); });
-    form.querySelectorAll('input').forEach((el) => el.addEventListener('change', save));
+    Array.from(form.elements).forEach((el) => el.addEventListener('change', save));
     document.querySelectorAll('[data-action]').forEach((btn) =>
         btn.addEventListener('click', () => nyxAction(btn.dataset.action)));
     // Pays bloqués : une case = un domaine national.
@@ -280,6 +320,206 @@ a.preset { text-decoration: none; }
     if (devname) {
         document.getElementById('devname-save').addEventListener('click', rename);
         devname.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); rename(); } });
+    }
+
+    // ── Catégories (accordéon) ──────────────────────────────────────────
+    // Une catégorie ouverte à la fois ; la dernière ouverte est retenue sur
+    // ce PC seulement (stockage local de la page, rien dans le coffre).
+    const KEY = 'nyx.reglages.ouverte';
+    const cats = Array.from(document.querySelectorAll('.cat'));
+    let searching = false;
+    const stored = () => { try { return localStorage.getItem(KEY) || ''; } catch (e) { return ''; } };
+    const remember = (id) => {
+        try { if (id) localStorage.setItem(KEY, id); else localStorage.removeItem(KEY); } catch (e) { /* stockage refusé */ }
+    };
+    function setOpen(cat, open) {
+        cat.classList.toggle('open', open);
+        cat.querySelector('.cat-head').setAttribute('aria-expanded', open ? 'true' : 'false');
+    }
+    cats.forEach((cat) => cat.querySelector('.cat-head').addEventListener('click', () => {
+        const open = !cat.classList.contains('open');
+        if (!searching) {
+            cats.forEach((c) => { if (c !== cat) setOpen(c, false); });
+            remember(open ? cat.dataset.cat : '');
+        }
+        setOpen(cat, open);
+    }));
+
+    /** Ouvre la catégorie de `el`, y fait défiler la page, l'éclaire. */
+    function reveal(el, flash) {
+        if (!el) return;
+        const cat = el.closest('.cat');
+        if (cat) {
+            cat.hidden = false;
+            if (!cat.classList.contains('open')) {
+                if (!searching) {
+                    cats.forEach((c) => { if (c !== cat) setOpen(c, false); });
+                    remember(cat.dataset.cat);
+                }
+                setOpen(cat, true);
+            }
+        }
+        // Après l'ouverture (0,3 s), pour viser la position finale.
+        setTimeout(() => {
+            el.scrollIntoView({ block: 'center', behavior: reduce ? 'auto' : 'smooth' });
+            if (flash) {
+                el.classList.remove('flash');
+                void el.offsetWidth;
+                el.classList.add('flash');
+                setTimeout(() => el.classList.remove('flash'), 1900);
+            }
+        }, document.body.classList.contains('instant') ? 0 : 320);
+    }
+
+    // Liens internes (#pays, #nyxguard…) : catégorie ouverte d'abord.
+    document.querySelectorAll('a[href^="#"]').forEach((a) => a.addEventListener('click', (e) => {
+        const target = document.getElementById(a.getAttribute('href').slice(1));
+        if (!target) return;
+        e.preventDefault();
+        reveal(target, true);
+    }));
+
+    // Au chargement : la cible de l'adresse (#pays, #cat-coffre…), sinon la
+    // dernière catégorie ouverte ; aucune animation avant la première image.
+    const hashTarget = location.hash.length > 1 && document.getElementById(decodeURIComponent(location.hash.slice(1)));
+    if (hashTarget) {
+        const cat = hashTarget.classList.contains('cat') ? hashTarget : hashTarget.closest('.cat');
+        if (cat) setOpen(cat, true);
+        hashTarget.scrollIntoView({ block: 'start' });
+    } else {
+        const last = cats.find((c) => c.dataset.cat === stored());
+        if (last) setOpen(last, true);
+    }
+    requestAnimationFrame(() => requestAnimationFrame(() => document.body.classList.remove('instant')));
+    // Page déjà ouverte, nouvelle cible (#pays depuis une page d'alerte…).
+    addEventListener('hashchange', () => {
+        const target = location.hash.length > 1 && document.getElementById(decodeURIComponent(location.hash.slice(1)));
+        if (target) reveal(target, true);
+    });
+
+    // ── Recherche ───────────────────────────────────────────────────────
+    const q = document.getElementById('q');
+    const clear = document.getElementById('q-clear');
+    const results = document.getElementById('results');
+    let seq = 0, debounce = 0;
+
+    function el(tag, cls, text) {
+        const e = document.createElement(tag);
+        if (cls) e.className = cls;
+        if (text !== undefined) e.textContent = text;
+        return e;
+    }
+
+    function endSearch() {
+        searching = false;
+        document.body.classList.remove('searching');
+        results.hidden = true;
+        results.replaceChildren();
+        document.querySelectorAll('.anchor.hit').forEach((a) => a.classList.remove('hit'));
+        const last = stored();
+        cats.forEach((c) => { c.hidden = false; setOpen(c, c.dataset.cat === last); });
+    }
+
+    function ask() {
+        const text = q.value.trim();
+        if (!text) { endSearch(); return; }
+        seq += 1;
+        nyxAction('nyx://reglages/chercher?n=' + seq + '&q=' + encodeURIComponent(text));
+    }
+
+    q.addEventListener('input', () => {
+        clear.hidden = !q.value;
+        clearTimeout(debounce);
+        if (!q.value.trim()) { endSearch(); return; }
+        debounce = setTimeout(ask, 120);
+    });
+    q.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') { q.value = ''; clear.hidden = true; endSearch(); }
+        if (e.key === 'Enter') { const first = results.querySelector('.res'); if (first) first.click(); }
+    });
+    clear.addEventListener('click', () => { q.value = ''; clear.hidden = true; endSearch(); q.focus(); });
+
+    /** Réponse de Nyx (reglages::Results) ; réponse périmée ignorée. */
+    function render(n, r) {
+        if (n !== seq || !q.value.trim() || !r) return;
+        searching = true;
+        document.body.classList.add('searching');
+        const shown = new Set(r.categories || []);
+        cats.forEach((c) => { const on = shown.has(c.dataset.cat); c.hidden = !on; setOpen(c, on); });
+        document.querySelectorAll('.anchor.hit').forEach((a) => a.classList.remove('hit'));
+        const items = [];
+        (r.settings || []).forEach((h) => {
+            const target = document.querySelector('[data-s~="' + CSS.escape(h.id) + '"]');
+            if (target) target.classList.add('hit');
+            const b = el('button', 'res');
+            b.type = 'button';
+            b.append(el('span', '', h.title), el('span', 'res-sub', h.categoryTitle));
+            b.addEventListener('click', () => reveal(target || document.getElementById('cat-' + h.category), true));
+            items.push(b);
+        });
+        const frag = [];
+        if (items.length) frag.push(el('div', 'res-group', 'Réglages'), ...items);
+        if (r.passwords && r.passwords.length) {
+            frag.push(el('div', 'res-group', 'Mots de passe enregistrés'));
+            r.passwords.forEach((p) => {
+                const b = el('button', 'res');
+                b.type = 'button';
+                const text = el('span', 'pw-text');
+                text.append(el('span', '', p.title), el('span', '', p.username || p.site));
+                b.append(el('span', 'pw-dot', (p.title || '?').charAt(0).toUpperCase()), text, el('span', 'res-sub', p.site));
+                b.addEventListener('click', () => nyxAction('nyx://reglages/motsdepasse?id=' + encodeURIComponent(p.id)));
+                frag.push(b);
+            });
+            if (r.morePasswords > 0) {
+                const more = el('button', 'res', 'Voir les ' + r.morePasswords + ' autres…');
+                more.type = 'button';
+                more.addEventListener('click', () => nyxAction('nyx://reglages/motsdepasse'));
+                frag.push(more);
+            }
+        }
+        if (r.locked) frag.push(el('div', 'res-note', 'Déverrouillez le coffre pour chercher dans vos mots de passe'));
+        if (!frag.length) frag.push(el('div', 'res-note', 'Aucun réglage ne correspond à « ' + q.value.trim() + ' ».'));
+        results.replaceChildren(...frag);
+        results.hidden = false;
+    }
+    window.nyxReglages = { results: render };
+
+    // ── Animation d'ouverture : aperçu en direct, Valider / Annuler ────
+    const preview = document.getElementById('sp-preview');
+    if (preview && window.NyxSplash) {
+        const frame = document.getElementById('sp-frame');
+        const tiles = Array.from(document.querySelectorAll('.sp-tile'));
+        let run = null, chosen = '';
+        const stop = () => { if (run) { run.destroy(); run = null; } frame.textContent = ''; };
+        const close = () => { stop(); preview.hidden = true; chosen = ''; };
+        tiles.forEach((t) => t.addEventListener('click', () => {
+            stop();
+            chosen = t.dataset.splash;
+            document.getElementById('sp-title').textContent = t.dataset.label;
+            document.getElementById('sp-desc').textContent = t.dataset.desc;
+            preview.hidden = false;
+            preview.scrollIntoView({ block: 'nearest', behavior: reduce ? 'auto' : 'smooth' });
+            if (chosen === 'aucune') frame.textContent = 'Démarrage instantané';
+            else run = window.NyxSplash.play(frame, { choice: chosen, small: true });
+        }));
+        frame.addEventListener('click', () => { if (run) run.replay(); });
+        document.getElementById('sp-cancel').addEventListener('click', close);
+        document.getElementById('sp-ok').addEventListener('click', () => {
+            if (!chosen) return;
+            nyxAction('nyx://reglages/splash?v=' + chosen);
+            // Résumé de « Apparence » (« Ouverture : … · … ») tenu à jour.
+            const sum = document.querySelector('#cat-apparence .cat-sum');
+            const label = tiles.find((t) => t.dataset.splash === chosen).dataset.label;
+            if (sum) sum.textContent = sum.textContent.replace(/^Ouverture : [^·]*/, 'Ouverture : ' + label + ' ');
+            tiles.forEach((t) => {
+                const on = t.dataset.splash === chosen;
+                t.classList.toggle('on', on);
+                t.setAttribute('aria-checked', on ? 'true' : 'false');
+            });
+            close();
+        });
+        // Page quittée : contexte WebGL de l'aperçu rendu.
+        addEventListener('pagehide', stop);
     }
 })();
 </script>

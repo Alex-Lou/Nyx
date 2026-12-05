@@ -21,6 +21,8 @@ mod guard;
 /// Onglets : session, privés, fermés récemment, suggestions, vue des onglets.
 mod onglets;
 mod pw_import;
+/// Paramètres en catégories : page, recherche, mots de passe, splash.
+mod reglages;
 mod sync;
 mod tools;
 mod update;
