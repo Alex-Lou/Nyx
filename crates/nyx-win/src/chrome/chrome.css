@@ -501,3 +501,8 @@ html, body {
 }
 .pwimp-progress[hidden], .pwimp-summary[hidden], .pwimp-steps[hidden], .pwimp-warn[hidden] { display: none; }
 @media (prefers-reduced-motion: reduce) { #pwimp-fill { transition: none; } }
+
+/* Animation d'ouverture (ouverture.js) : par-dessus tout le chrome, agrandi
+   à la fenêtre entière par Nyx le temps de la scène. */
+#ouverture { position: fixed; inset: 0; z-index: 1000; cursor: default; }
+#ouverture[hidden] { display: none; }

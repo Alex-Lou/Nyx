@@ -496,27 +496,8 @@ impl App {
     pub(super) fn serve(&self, page: Page, responder: Responder) {
         let asset = match (&self.vault, page) {
             (None, _) => Asset::not_found(),
-            (Some(v), Page::Settings) => {
-                // Importer depuis un autre navigateur : pastilles des navigateurs détectés.
-                let browsers = nyx_core::import::browsers::detect(&crate::browser_import::env_roots());
-                Asset::page(pages::settings_html(
-                    &self.settings.borrow(),
-                    &browsers,
-                    v.has_master_password(),
-                    &self.devices,
-                    &self.about_html(),
-                    &self.coffre_section(),
-                    // Onglets, contenu, NyxGuard (`app::bouclier`), puis le journal de
-                    // diagnostic, juste avant « Pays bloqués ».
-                    &format!(
-                        "{}{}{}{}",
-                        self.onglets_section(),
-                        self.contenu_settings_html(),
-                        self.bouclier_settings_html(),
-                        self.journal_settings_section()
-                    ),
-                ))
-            }
+            // Paramètres en catégories (`app::reglages`).
+            (Some(v), Page::Settings) => Asset::page(self.settings_page(v)),
             (Some(_), Page::Bookmarks) => Asset::page(nyx_core::pages::bookmarks::page_html(&self.bookmarks.borrow())),
             (Some(v), Page::History) => {
                 Asset::page(pages::history_html(&v.recent_history(pages::HISTORY_SHOWN).unwrap_or_default()))
@@ -587,6 +568,7 @@ impl App {
             Action::Confort(op) => self.on_confort_action(op),
             Action::Journal(op) => self.on_journal_op(tab, op),
             Action::Bouclier(op) => self.on_bouclier_action(op),
+            Action::Reglages(op) => self.on_reglages_op(tab, op),
             Action::BlockedTldsReset => {
                 self.set_blocked_tld(None);
                 if let Some(t) = self.tabs.get(tab) {

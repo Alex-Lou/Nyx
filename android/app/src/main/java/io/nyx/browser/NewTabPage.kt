@@ -16,9 +16,10 @@ import java.io.IOException
  * la palette Nyx substituée au placeholder `{{TOKENS}}` (même rendu que le
  * desktop, via `nyx_core::theme`).
  *
- * Seuls `newtab.html` et les scripts de ses fonds animés
- * (`newtab/<nom>.js`, liste blanche [NEWTAB_SCRIPTS], identique à
- * `nyx_core::newtab_assets` — vérifié par un test Rust) sont exposés : toute
+ * Seuls `newtab.html`, les scripts de ses fonds animés
+ * (`newtab/<nom>.js`, liste blanche [NEWTAB_SCRIPTS]) et l'animation
+ * d'ouverture (`splash/<nom>`, liste blanche [SPLASH_FILES]), identiques à
+ * `nyx_core::newtab_assets` — vérifié par un test Rust, sont exposés : toute
  * autre ressource de ce domaine répond 404, pour qu'un site distant ne
  * puisse pas sonder les assets. Le nom demandé n'est jamais utilisé pour
  * construire un chemin : seul un nom de la liste est ouvert.
@@ -44,12 +45,19 @@ object NewTabPage {
         "shortcuts.js",
     )
     private const val SCRIPT_DIR = "newtab/"
+
+    /** Animation d'ouverture (cf. [SplashOverlay], [SplashPicker]). */
+    private val SPLASH_FILES = setOf("splash.html", "splash.js")
+    private const val SPLASH_DIR = "splash/"
+    private const val SPLASH_PAGE = "splash/splash.html"
+    const val SPLASH_URL = "https://$HOST/$SPLASH_PAGE"
     const val FONT_DIGITS = "/wuos/font-digits"
 
     /** Rendu + état WuOS (ou `Unit` : thème Nyx) qui l'a produit. */
     private class Rendered(val key: Any, val bytes: ByteArray)
 
     @Volatile private var cached: Rendered? = null
+    @Volatile private var cachedSplash: Rendered? = null
 
     fun isNewTab(url: String?): Boolean =
         url != null && url.startsWith("https://$HOST/")
@@ -66,7 +74,7 @@ object NewTabPage {
                     "newtab.html" -> htmlResponse(appContext)
                     FONT_TEXT.removePrefix("/") -> fontResponse(NyxTheme.wuState(appContext)?.textFont)
                     FONT_DIGITS.removePrefix("/") -> fontResponse(NyxTheme.wuState(appContext)?.digitsFont)
-                    else -> scriptResponse(appContext, path)
+                    else -> splashResponse(appContext, path) ?: scriptResponse(appContext, path)
                 }
             })
             .build()
@@ -96,6 +104,27 @@ object NewTabPage {
         val name = NEWTAB_SCRIPTS.firstOrNull { it == path.substring(SCRIPT_DIR.length) } ?: return null
         return try {
             WebResourceResponse("text/javascript", "utf-8", context.assets.open(SCRIPT_DIR + name))
+        } catch (e: IOException) {
+            null
+        }
+    }
+
+    /**
+     * Animation d'ouverture : page (palette substituée, comme la page
+     * Nouvel onglet) ou script, liste blanche [SPLASH_FILES] ; null → 404.
+     */
+    private fun splashResponse(context: Context, path: String): WebResourceResponse? {
+        if (!path.startsWith(SPLASH_DIR)) return null
+        val name = SPLASH_FILES.firstOrNull { it == path.substring(SPLASH_DIR.length) } ?: return null
+        if (name == "splash.html") {
+            val state = NyxTheme.wuState(context)
+            val key: Any = state ?: Unit
+            val hit = cachedSplash?.takeIf { it.key === key }
+            val bytes = hit?.bytes ?: render(context, state, asset = SPLASH_PAGE).also { cachedSplash = Rendered(key, it) }
+            return WebResourceResponse("text/html", "utf-8", ByteArrayInputStream(bytes))
+        }
+        return try {
+            WebResourceResponse("text/javascript", "utf-8", context.assets.open(SPLASH_DIR + name))
         } catch (e: IOException) {
             null
         }
@@ -133,8 +162,8 @@ object NewTabPage {
 
     private const val TOKENS = "{{TOKENS}}"
 
-    private fun render(context: Context, state: WuLookState?, raw: String? = null): ByteArray {
-        val template = raw ?: context.assets.open("newtab.html").bufferedReader(Charsets.UTF_8).use { it.readText() }
+    private fun render(context: Context, state: WuLookState?, raw: String? = null, asset: String = "newtab.html"): ByteArray {
+        val template = raw ?: context.assets.open(asset).bufferedReader(Charsets.UTF_8).use { it.readText() }
         val page = if (state == null) {
             NyxCore.safeRenderPage(template)
         } else {

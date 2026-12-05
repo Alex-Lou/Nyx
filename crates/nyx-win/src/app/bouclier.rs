@@ -149,6 +149,23 @@ impl App {
         bouclier::section_html(&Section { prefs, status: &status, page_blocked, allow: &self.guard_allow, https: &https })
     }
 
+    /// « Économie de données » (Paramètres › Navigation).
+    pub(super) fn datasaver_settings_html(&self) -> String {
+        bouclier::datasaver_row(self.bouclier.prefs.datasaver)
+    }
+
+    /// Résumé de la catégorie « Confidentialité et sécurité ».
+    pub(super) fn guard_summary(&self, enabled: bool) -> String {
+        if !enabled {
+            return "NyxGuard coupé".to_owned();
+        }
+        let level = match self.bouclier.prefs.level {
+            Level::Strict => "Strict",
+            _ => "Standard",
+        };
+        format!("NyxGuard : {level} · {} bloquées", bouclier::number_fr(guard::total()))
+    }
+
     pub(super) fn on_bouclier_action(&mut self, op: BouclierOp) {
         match op {
             BouclierOp::Level(level) => {

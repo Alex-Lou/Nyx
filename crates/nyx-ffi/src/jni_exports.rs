@@ -25,6 +25,8 @@ mod import;
 mod journal;
 /// `io.nyx.browser.NyxReader` : mode lecture (nettoyage de l'article).
 mod reader;
+/// Recherche des Paramètres (méthode de `NyxCore`).
+mod reglages;
 /// Pack « sûreté & défense » : pays bloqués, sosies, HTTPS, téléchargements, empreinte.
 mod secu;
 /// `io.nyx.browser.NyxVault` (coffre SQLCipher).

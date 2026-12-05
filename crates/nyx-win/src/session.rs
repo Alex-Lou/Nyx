@@ -119,26 +119,37 @@ impl TabsOp {
     }
 }
 
-/// Section « Onglets » des Paramètres (interrupteurs hors formulaire :
-/// actions `nyx://onglets/…`, revalidées par `nav`).
-pub fn settings_section(prefs: Prefs) -> String {
-    let chk = |on: bool| if on { " checked" } else { "" };
+fn chk(on: bool) -> &'static str {
+    if on {
+        " checked"
+    } else {
+        ""
+    }
+}
+
+/// « Rouvrir les onglets au démarrage » (Paramètres › Navigation ;
+/// interrupteur hors formulaire : `nyx://onglets/restore?on=`, revalidé
+/// par `nav`).
+pub fn restore_row(prefs: Prefs) -> String {
     format!(
-        r#"<section class="section" id="onglets">
-        <div class="section-head">Onglets</div>
-        <div class="divider"></div>
-        <div class="row">
+        r#"<div class="row">
             <div class="row-text"><div class="row-label">Rouvrir les onglets au démarrage</div>
                 <div class="row-desc">Les onglets normaux et la liste « Fermé récemment » reviennent au lancement suivant ; seul l'onglet affiché se recharge. Jamais les onglets privés. Liste chiffrée par Windows (DPAPI), sur cet ordinateur seulement.</div></div>
             <label class="toggle"><input type="checkbox" data-toggle="nyx://onglets/restore?on="{}><span class="slider"></span></label>
-        </div>
-        <div class="row">
+        </div>"#,
+        chk(prefs.restore)
+    )
+}
+
+/// « Suggestions de recherche DuckDuckGo » (Paramètres › Confidentialité ;
+/// `nyx://onglets/remote?on=`).
+pub fn remote_row(prefs: Prefs) -> String {
+    format!(
+        r#"<div class="row">
             <div class="row-text"><div class="row-label">Suggestions de recherche DuckDuckGo</div>
                 <div class="row-desc">Le texte tapé dans la barre d'adresse est envoyé à DuckDuckGo, sans cookie, pour proposer des recherches. Jamais une adresse ni un mot de passe probable, jamais dans un onglet privé. Les favoris et l'historique, eux, sont toujours proposés sans réseau.</div></div>
             <label class="toggle"><input type="checkbox" data-toggle="nyx://onglets/remote?on="{}><span class="slider"></span></label>
-        </div>
-    </section>"#,
-        chk(prefs.restore),
+        </div>"#,
         chk(prefs.remote)
     )
 }
@@ -678,7 +689,7 @@ mod tests {
         TabsOp::Restore(false).apply(&mut q);
         assert_eq!(q, Prefs { restore: false, remote: true });
         assert!(PREFS_KEY.starts_with("local."), "jamais synchronisé");
-        let html = settings_section(Prefs::default());
+        let html = restore_row(Prefs::default()) + &remote_row(Prefs::default());
         assert!(html.contains("Rouvrir les onglets au démarrage"));
         assert!(html.contains(r#"data-toggle="nyx://onglets/restore?on=" checked>"#), "{html}");
         assert!(html.contains(r#"data-toggle="nyx://onglets/remote?on=">"#), "coupé par défaut");

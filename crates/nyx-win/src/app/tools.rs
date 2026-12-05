@@ -46,6 +46,8 @@ impl App {
     pub(super) fn apply_menu_region(&self) {
         let size = self.window_size();
         let extra = match self.menu_view() {
+            // Animation d'ouverture : toute la fenêtre (`app::splash`).
+            _ if self.splash_active() => Some((0.0, 0.0, size.width, size.height)),
             Some(view) => Some(menu::rect(&view, size.width, chrome::HEIGHT)),
             // Bulle du bouclier NyxGuard (`app::bouclier`).
             None if self.shield_open() => self.shield_rect(size.width),
@@ -163,6 +165,7 @@ impl App {
         let asset = match (&self.vault, page) {
             (_, Dynamic::Reader(token)) => return self.serve_reader(&token, responder),
             (None, _) | (_, Dynamic::Page(_)) => Asset::not_found(),
+            (Some(_), Dynamic::Passwords) => self.passwords_page(),
             (Some(_), Dynamic::Source(tab)) => {
                 Asset::page_with_csp(source::page_html(self.snapshots.get(tab)), source::SOURCE_CSP)
             }

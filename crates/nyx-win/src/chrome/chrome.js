@@ -649,6 +649,8 @@
             if (window.nyxBouclier) window.nyxBouclier.state(s);
             // Importer depuis un autre navigateur (import.js).
             if (window.nyxImport) window.nyxImport.state(s);
+            // Animation d'ouverture au démarrage (ouverture.js).
+            if (window.nyxOuverture) window.nyxOuverture.state(s);
         },
         toast(text) {
             toastEl.textContent = String(text);

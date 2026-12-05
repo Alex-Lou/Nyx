@@ -265,14 +265,11 @@ pub fn cleanup(current: &Path, update_dir: Option<&Path>) -> bool {
 
 // ── Section « À propos » des Paramètres ─────────────────────────────────
 
-/// Section HTML (valeurs échappées). `enabled` : clé publique compilée ;
-/// `auto` : vérification automatique ; `last_check` : déjà formatée.
-pub fn section_html(updater: &Updater, enabled: bool, auto: bool, current: &str, last_check: Option<&str>) -> String {
-    let mut rows = format!(
-        "<div class=\"row\"><div class=\"row-text\"><div class=\"row-label\">Version</div>\
-         <div class=\"row-desc\">Nyx {}</div></div></div>",
-        html_escape(current)
-    );
+/// Section HTML (Paramètres › Mises à jour ; valeurs échappées).
+/// `enabled` : clé publique compilée ; `auto` : vérification automatique ;
+/// `last_check` : déjà formatée. La version est dans « À propos ».
+pub fn section_html(updater: &Updater, enabled: bool, auto: bool, last_check: Option<&str>) -> String {
+    let mut rows = String::new();
     if !enabled {
         rows.push_str(&format!(
             "<div class=\"row\"><div class=\"row-text\"><div class=\"row-label\">Mises à jour</div>\
@@ -321,10 +318,51 @@ pub fn section_html(updater: &Updater, enabled: bool, auto: bool, current: &str,
 }
 
 fn wrap(rows: &str) -> String {
+    format!("<section class=\"section\" id=\"about\">{rows}</section>")
+}
+
+/// Carte « Nyx vX est disponible » en haut des Paramètres, hors des
+/// catégories (vide sans mise à jour en attente). Mêmes actions que la
+/// section (`nyx://update/install`).
+pub fn top_card(updater: &Updater, enabled: bool) -> String {
+    if !enabled {
+        return String::new();
+    }
+    let (text, button) = match &updater.stage {
+        Stage::Available(m) => (format!("Nyx {} est disponible.", m.version), true),
+        Stage::Failed(m, _) => (format!("Nyx {} : la dernière tentative a échoué.", m.version), true),
+        Stage::Downloading(m, p) => (format!("Téléchargement de Nyx {} : {p} %", m.version), false),
+        Stage::Ready(m, _) => (format!("Nyx {} est prêt : redémarrez depuis le bandeau.", m.version), false),
+        Stage::Idle | Stage::Checking { .. } => return String::new(),
+    };
+    let button = if button {
+        "<button type=\"button\" class=\"preset accent\" data-action=\"nyx://update/install\">Mettre à jour</button>"
+    } else {
+        ""
+    };
     format!(
-        "<section class=\"section\" id=\"about\"><div class=\"section-head\">À propos</div>\
-         <div class=\"divider\"></div>{rows}</section>"
+        "<div class=\"update-card\" id=\"update-card\" role=\"status\"><span class=\"uc-dot\" aria-hidden=\"true\"></span>\
+         <span class=\"uc-text\">{}</span>{button}</div>",
+        html_escape(&text)
     )
+}
+
+/// Résumé de la catégorie « Mises à jour » (`current` : version courante).
+pub fn summary(updater: &Updater, enabled: bool, auto: bool, current: &str) -> String {
+    match &updater.stage {
+        _ if !enabled => format!("Nyx {current} · mises à jour par la page officielle"),
+        Stage::Available(m) | Stage::Failed(m, _) => format!("Nyx {} disponible", m.version),
+        Stage::Downloading(m, p) => format!("Téléchargement de Nyx {} · {p} %", m.version),
+        Stage::Ready(m, _) => format!("Nyx {} prêt à redémarrer", m.version),
+        Stage::Checking { .. } => "Vérification en cours…".to_owned(),
+        Stage::Idle if auto => format!("Nyx {current} · vérification automatique"),
+        Stage::Idle => format!("Nyx {current} · vérification manuelle"),
+    }
+}
+
+/// Une mise à jour attend : la catégorie s'ouvre d'elle-même.
+pub fn pending(updater: &Updater) -> bool {
+    matches!(updater.stage, Stage::Available(_) | Stage::Failed(..) | Stage::Downloading(..) | Stage::Ready(..))
 }
 
 #[cfg(test)]
@@ -456,19 +494,27 @@ mod tests {
 
     #[test]
     fn about_section() {
-        let off = section_html(&Updater::default(), false, true, "v0.3.2", None);
-        assert!(off.contains("Nyx v0.3.2") && off.contains("indisponibles"));
+        let off = section_html(&Updater::default(), false, true, None);
+        assert!(off.contains("indisponibles") && !off.contains("Version"));
         assert!(off.contains(nyx_update::DOWNLOAD_PAGE) && !off.contains("data-toggle"));
 
-        let idle = section_html(&Updater::default(), true, true, "v0.3.2", Some("30/11 12:00"));
+        let idle = section_html(&Updater::default(), true, true, Some("30/11 12:00"));
         assert!(idle.contains("data-toggle=\"nyx://update/auto?on=\" checked"));
         assert!(idle.contains("data-action=\"nyx://update/check\"") && idle.contains("30/11 12:00"));
-        let manual = section_html(&Updater::default(), true, false, "v0.3.2", None);
+        let manual = section_html(&Updater::default(), true, false, None);
         assert!(!manual.contains(" checked") && manual.contains("Aucune vérification"));
 
         let u = Updater { stage: Stage::Available(manifest("v0.4.0")), ..Updater::default() };
-        let avail = section_html(&u, true, true, "<b>", None);
+        let avail = section_html(&u, true, true, None);
         assert!(avail.contains("data-action=\"nyx://update/install\"") && avail.contains("v0.4.0"));
-        assert!(avail.contains("&lt;b&gt;") && !avail.contains("<b>"));
+        // Carte du haut : seulement quand une version attend.
+        assert_eq!(top_card(&Updater::default(), true), "");
+        assert_eq!(top_card(&u, false), "");
+        let card = top_card(&u, true);
+        assert!(card.contains("Nyx v0.4.0 est disponible.") && card.contains("data-action=\"nyx://update/install\""));
+        assert!(pending(&u) && !pending(&Updater::default()));
+        assert_eq!(summary(&u, true, true, "<b>"), "Nyx v0.4.0 disponible");
+        assert_eq!(summary(&Updater::default(), true, true, "v0.3.2"), "Nyx v0.3.2 · vérification automatique");
+        assert!(summary(&Updater::default(), false, true, "v0.3.2").contains("page officielle"));
     }
 }

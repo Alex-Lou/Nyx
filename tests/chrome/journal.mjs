@@ -108,7 +108,10 @@ await page.addInitScript(() => {
   window.chrome.webview = { postMessage: (m) => window.__sent.push(JSON.parse(m)) };
 });
 await page.goto('https://nyx.localhost/settings');
+// Catégorie « Aide et diagnostic » (accordéon) : ouverte d'un clic.
+await page.click('#cat-aide .cat-head');
 const section = page.locator('#diagnostic');
+await section.waitFor({ state: 'visible' });
 check(await section.count() === 1, 'section « Journal de diagnostic »');
 check((await section.textContent()).includes("Actif jusqu'au 05/12 à 14:03."), 'fin du mode détaillé affichée');
 check(await section.locator('input[type=checkbox]').isChecked(), 'interrupteur « Mode détaillé » coché');

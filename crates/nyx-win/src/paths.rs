@@ -44,6 +44,12 @@ pub fn guard_prefs_path(localappdata: Option<&str>) -> Option<String> {
     localappdata.filter(|a| !a.trim().is_empty()).map(|a| win_join(a, &["Nyx", "nyxguard-prefs.txt"]))
 }
 
+/// `%LOCALAPPDATA%\Nyx\splash.txt` : animation d'ouverture choisie (lue
+/// avant l'ouverture du coffre), locale, jamais synchronisée.
+pub fn splash_path(localappdata: Option<&str>) -> Option<String> {
+    localappdata.filter(|a| !a.trim().is_empty()).map(|a| win_join(a, &["Nyx", "splash.txt"]))
+}
+
 /// Emplacements candidats du coffre de la capsule, par ordre de préférence
 /// (`\\wsl.localhost` depuis Windows 11 / WSL récent, `\\wsl$` sinon).
 pub fn capsule_vault_candidates() -> [String; 2] {

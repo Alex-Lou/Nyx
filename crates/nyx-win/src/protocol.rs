@@ -79,6 +79,9 @@ pub enum Dynamic {
     Console(TabId, Filter),
     /// Page de lecture (`nyx://lecture?a=<jeton>` ; jeton vide si invalide).
     Reader(String),
+    /// « Mots de passe » (`nyx://motsdepasse`) : sites et noms
+    /// d'utilisateur du coffre, jamais les secrets.
+    Passwords,
 }
 
 /// Routage du protocole `nyx`.
@@ -123,6 +126,7 @@ pub fn internal_route(host: &str, path: &str, query: &str) -> Route {
         ("settings", _) => Dynamic::Page(Page::Settings),
         ("bookmarks", _) => Dynamic::Page(Page::Bookmarks),
         ("history", _) => Dynamic::Page(Page::History),
+        (crate::reglages::PASSWORDS_PATH, _) => Dynamic::Passwords,
         (nav::SOURCE_PATH, Some(tab)) => Dynamic::Source(tab),
         (crate::reader::READER_PATH, _) => Dynamic::Reader(crate::reader::token_param(query)),
         (nav::CONSOLE_PATH, Some(tab)) => {
@@ -151,6 +155,10 @@ pub fn chrome_asset(host: &str, path: &str) -> Asset {
         // Importer depuis un autre navigateur.
         "/import.css" => Asset::ok("text/css; charset=utf-8", chrome::IMPORT_CSS),
         "/import.js" => Asset::ok("text/javascript; charset=utf-8", chrome::IMPORT_JS),
+        // Animation d'ouverture (calque du démarrage) : liste blanche
+        // partagée, nyx_core::newtab_assets.
+        "/splash.js" => Asset::ok(newtab_assets::MIME, newtab_assets::SPLASH_JS),
+        "/ouverture.js" => Asset::ok("text/javascript; charset=utf-8", chrome::OUVERTURE_JS),
         _ => return Asset::not_found(),
     };
     asset.csp = Some(CHROME_CSP);
@@ -278,6 +286,31 @@ mod tests {
         assert_eq!(chrome_asset("localhost", "/bouclier.js").mime, "text/javascript; charset=utf-8");
         assert_eq!(chrome_asset("localhost", "/bouclier.css").status, 200);
         assert!(index.body.contains("src=\"bouclier.js\"") && index.body.contains("href=\"bouclier.css\""));
+    }
+
+    /// Animation d'ouverture : seuls `splash.js` (liste blanche partagée,
+    /// à l'octet près) et `ouverture.js`, sur l'origine du chrome.
+    #[test]
+    fn splash_routes() {
+        let js = chrome_asset("localhost", "/splash.js");
+        assert_eq!((js.status, js.mime, js.csp), (200, newtab_assets::MIME, Some(CHROME_CSP)));
+        assert_eq!(js.body, newtab_assets::SPLASH_JS);
+        let index = chrome_asset("localhost", "/index.html");
+        assert!(index.body.contains("<script src=\"splash.js\" defer></script>"));
+        assert!(index.body.contains("<script src=\"ouverture.js\" defer></script>"));
+        assert_eq!(chrome_asset("localhost", "/ouverture.js").body, chrome::OUVERTURE_JS);
+        for bad in ["/splash/splash.js", "/splash.html", "/splash/splash.html", "/thumb-maree.jpg", "/splash.js/", "/SPLASH.JS"] {
+            assert_eq!(chrome_asset("localhost", bad).status, 404, "{bad}");
+        }
+        // Côté contenu (nyx.localhost) : pas de fichier du splash.
+        assert_eq!(body(internal_route("localhost", "/splash/splash.js", "")).status, 404);
+    }
+
+    /// Page « Mots de passe » rendue par l'app.
+    #[test]
+    fn passwords_route() {
+        assert_eq!(internal_route("localhost", "/motsdepasse", ""), Route::Dynamic(Dynamic::Passwords));
+        assert_eq!(body(internal_route("evil", "/motsdepasse", "")).status, 404);
     }
 
     #[test]

@@ -94,6 +94,10 @@ pub enum Action {
     /// Section NyxGuard des Paramètres (`nyx://bouclier/…`, analysé par
     /// `bouclier::BouclierOp`). Émetteur interne.
     Bouclier(crate::bouclier::BouclierOp),
+    /// Paramètres en catégories : recherche, animation d'ouverture, page
+    /// « Mots de passe », téléchargements (`nyx://reglages/…`, analysé par
+    /// `reglages::ReglagesOp`). Émetteur interne.
+    Reglages(crate::reglages::ReglagesOp),
 }
 
 /// Visualiseurs en lecture seule propres à la coquille Windows.
@@ -229,6 +233,22 @@ fn local_decide(target: &str, current: &str) -> Option<Nav> {
                 return Some(Nav::Deny);
             }
             Some(crate::diagnostic::JournalOp::parse(p, query).map_or(Nav::Deny, |op| Nav::Action(Action::Journal(op))))
+        }
+        // Page « Mots de passe » : ouverte depuis une page interne seulement
+        // (sites et noms d'utilisateur, jamais les secrets).
+        crate::reglages::PASSWORDS_PATH => {
+            if !is_trusted(current) {
+                nyx_core::sec_log::emit(nyx_core::sec_log::Level::Block, "nyx://motsdepasse from remote page");
+                return Some(Nav::Deny);
+            }
+            Some(Nav::Allow)
+        }
+        p if p.starts_with(crate::reglages::PREFIX) => {
+            if !is_trusted(current) {
+                nyx_core::sec_log::emit(nyx_core::sec_log::Level::Block, "nyx://reglages from remote page");
+                return Some(Nav::Deny);
+            }
+            Some(crate::reglages::ReglagesOp::parse(p, query).map_or(Nav::Deny, |op| Nav::Action(Action::Reglages(op))))
         }
         p if p.starts_with(UPDATE_PREFIX) => {
             if !is_trusted(current) {
@@ -577,6 +597,25 @@ mod tests {
         for from in ["https://evil.example/", reader, ""] {
             assert_eq!(decide(&url, from, &g()), Nav::Deny, "{from}");
             assert_eq!(internal_action("nyx://import/browsers", from, &g()), None, "{from}");
+        }
+    }
+
+    #[test]
+    fn reglages_are_internal_only() {
+        use crate::reglages::ReglagesOp;
+        let search = "nyx://reglages/chercher?n=1&q=mdp";
+        assert_eq!(
+            internal_action(search, SETTINGS_URL, &g()),
+            Some(Action::Reglages(ReglagesOp::Chercher { n: 1, q: "mdp".into() }))
+        );
+        let passwords = crate::reglages::PASSWORDS_URL;
+        assert_eq!(decide(passwords, SETTINGS_URL, &g()), Nav::Allow);
+        assert_eq!(decide(&format!("{passwords}#p3"), passwords, &g()), Nav::Allow, "rechargement");
+        let reader = "https://nyx.localhost/lecture?a=0123456789abcdef0123456789abcdef";
+        for from in ["https://evil.example/", reader, ""] {
+            assert_eq!(internal_action(search, from, &g()), None, "{from}");
+            assert_eq!(decide(&format!("{INTERNAL_ORIGIN}reglages/splash?v=maree"), from, &g()), Nav::Deny, "{from}");
+            assert_eq!(decide(passwords, from, &g()), Nav::Deny, "page des mots de passe depuis {from}");
         }
     }
 

@@ -129,6 +129,9 @@ class MainActivity : AppCompatActivity() {
     /** Accueil de première ouverture (installation neuve seulement). */
     private var onboarding: Onboarding? = null
 
+    /** Animation d'ouverture 3D (démarrage à froid, cf. [SplashOverlay]). */
+    private var splashOverlay: SplashOverlay? = null
+
     /** Recherche reçue de l'extérieur, jouée une fois les onglets prêts. */
     private var pendingSearch: SearchIntents.Request? = null
 
@@ -147,6 +150,8 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         val splash = installSplashScreen()
         super.onCreate(savedInstanceState)
+        // Scène 3D après l'icône du système (démarrage à froid, choix ≠ « Aucune »).
+        splashOverlay = SplashOverlay.prepare(this, savedInstanceState) { splashOverlay = null }
         setupSplashExit(splash)
         // « Suivre WuOS » : les onglets vivent ici, on re-teinte sans recréer.
         NyxTheme.track(this) { onPaletteChanged() }
@@ -217,7 +222,8 @@ class MainActivity : AppCompatActivity() {
 
         pendingSearch = SearchIntents.parse(intent)
         startSession(splash)
-        if (firstRun) onboarding = Onboarding(this, onboardingHost).also { it.show() }
+        // Installation neuve : la scène 3D tient lieu de lever de rideau.
+        if (firstRun) onboarding = Onboarding(this, onboardingHost).also { it.show(curtain = splashOverlay == null) }
         // Coffre : ouverture silencieuse (clé d'appareil), sinon bienvenue
         // (ou dernier écran de l'accueil de première ouverture) ou mot de
         // passe principal. La navigation n'attend pas.
@@ -240,9 +246,13 @@ class MainActivity : AppCompatActivity() {
 
     // ── Splash ─────────────────────────────────────────────────────────────
 
-    /** Sortie du splash : icône agrandie + fondu, 300 ms, décélérée. */
+    /**
+     * Sortie du splash : icône agrandie + fondu, 300 ms, décélérée. La scène
+     * 3D éventuelle est posée dessous juste avant (même fond de nuit).
+     */
     private fun setupSplashExit(splash: SplashScreen) {
         splash.setOnExitAnimationListener { provider ->
+            if (splashOverlay?.attach() == false) splashOverlay = null
             if (reducedMotion()) {
                 provider.remove()
                 return@setOnExitAnimationListener
@@ -1220,6 +1230,8 @@ class MainActivity : AppCompatActivity() {
         homeBridge.release()
         pull.release()
         onboarding?.release()
+        splashOverlay?.release()
+        splashOverlay = null
         tabGridOrNull?.dismiss()
         capture.release()
         addresses.release()
@@ -1258,6 +1270,8 @@ class MainActivity : AppCompatActivity() {
 
         override fun onPageFinished(view: WebView, url: String?) {
             if (url != null) tab.pageUrl = url
+            // Premier onglet prêt : l'animation d'ouverture s'efface.
+            if (tab === current) splashOverlay?.ready()
             if (!tab.isPrivate) capture.onPageFinished(view, url)
             if (!tab.isPrivate) addresses.onPageFinished(view, url)
             if (tab === current) {

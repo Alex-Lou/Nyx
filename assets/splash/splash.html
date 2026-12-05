@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<!-- Animation d'ouverture (Android : calque de démarrage et aperçu des
+     Paramètres). Aucune ressource réseau : seul splash.js, servi par la
+     liste blanche (NewTabPage.kt / nyx_core::newtab_assets). Paramètres
+     lus par le script : ?v=eclipse|constellation|maree&mode=full|preview|still -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Nyx</title>
+{{TOKENS}}
+<style>
+html, body { margin: 0; height: 100%; overflow: hidden; background: var(--nyx-bg2, #05070b); }
+#splash { position: fixed; inset: 0; }
+</style>
+</head>
+<body>
+<div id="splash" data-nyx-splash></div>
+<script src="/splash/splash.js"></script>
+</body>
+</html>

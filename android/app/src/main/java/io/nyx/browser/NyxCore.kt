@@ -165,6 +165,16 @@ object NyxCore {
     fun safeHighlight(source: String): IntArray =
         if (loaded) highlightHtml(source) ?: IntArray(0) else IntArray(0)
 
+    /**
+     * Recherche des Paramètres (`nyx_core::reglages`) : JSON des résultats.
+     * [logins] : `[{id, domain, username}]` du coffre ouvert, `""` s'il est
+     * verrouillé. `""` sans la bibliothèque.
+     */
+    @JvmStatic external fun settingsSearch(query: String, logins: String): String?
+
+    fun safeSettingsSearch(query: String, logins: String): String =
+        if (loaded) settingsSearch(query, logins).orEmpty() else ""
+
     fun safeRenderPage(template: String): String =
         if (loaded) renderPage(template) ?: template else template
 

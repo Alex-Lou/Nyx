@@ -105,6 +105,9 @@ mod bouclier;
 /// Vidéo : arguments du runtime (son automatique, touches multimédia),
 /// incrustation, plein écran.
 mod media;
+/// Paramètres en catégories : actions de la page, recherche, page « Mots
+/// de passe », animation d'ouverture ; exécution dans `app::reglages`.
+mod reglages;
 
 #[cfg(windows)]
 mod app;

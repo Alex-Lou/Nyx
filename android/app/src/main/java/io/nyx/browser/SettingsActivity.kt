@@ -17,6 +17,10 @@ import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.SwitchCompat
 import com.google.android.material.button.MaterialButton
+import java.text.NumberFormat
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
  * Réglages Android, persistés dans le coffre (clé `app_settings`, même
@@ -25,13 +29,20 @@ import com.google.android.material.button.MaterialButton
  * accès aux appareils liés ([DevicesActivity]). Hors coffre (préférences
  * locales, jamais synchronisées) : Version ordinateur par défaut et
  * applis web installées ([WebAppStore]), mises à jour intégrées
- * ([UpdateChecker], section « À propos »).
+ * ([UpdateChecker]), animation d'ouverture ([SplashPrefs]).
  * Chaque changement est enregistré aussitôt ; Rust l'applique à la barre
  * d'adresse et au bloqueur.
+ *
+ * Rangement : catégories repliables ([ReglagesAccordion], identifiants de
+ * `nyx_core::reglages`), « Mises à jour » en tête et la carte « Mettre à
+ * jour » au-dessus de tout ; recherche en haut ([ReglagesSearch]). Chaque
+ * réglage de l'index est relié à sa vue par [anchor] (vérifié par un test
+ * Rust).
  */
 class SettingsActivity : AppCompatActivity() {
 
     private lateinit var content: LinearLayout
+    private lateinit var scroll: ScrollView
     private var applying = false
 
     private lateinit var engines: RadioGroup
@@ -43,6 +54,12 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var desktopDefault: SwitchCompat
     private lateinit var videoPip: SwitchCompat
     private lateinit var guard: GuardSettings
+    private lateinit var accordion: ReglagesAccordion
+    private lateinit var search: ReglagesSearch
+    private lateinit var picker: SplashPicker
+
+    /** Réglage de l'index (`nyx_core::reglages`) → sa vue. */
+    private val anchors = LinkedHashMap<String, View>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -51,45 +68,69 @@ class SettingsActivity : AppCompatActivity() {
         val root = NyxUi.root(this)
         root.addView(NyxUi.header(this, getString(R.string.settings_title)))
         // Tablette : colonne centrée, largeur bornée (pas de lignes étirées).
-        content = NyxUi.MaxWidthLinearLayout(this, resources.getDimensionPixelSize(R.dimen.content_max_width)).apply {
+        val maxWidth = resources.getDimensionPixelSize(R.dimen.content_max_width)
+        content = NyxUi.MaxWidthLinearLayout(this, maxWidth).apply {
             orientation = LinearLayout.VERTICAL
+            setPadding(0, 0, 0, NyxUi.dp(this@SettingsActivity, 24))
         }
-        root.addView(
-            ScrollView(this).apply {
-                addView(
-                    content,
-                    FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                        Gravity.CENTER_HORIZONTAL,
-                    ),
-                )
-            },
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f),
-        )
-        setContentView(root)
+        scroll = ScrollView(this).apply {
+            addView(
+                content,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    Gravity.CENTER_HORIZONTAL,
+                ),
+            )
+        }
         build()
+        // Recherche : hors défilement, toujours visible sous l'en-tête.
+        root.addView(FrameLayout(this).apply {
+            addView(
+                NyxUi.MaxWidthLinearLayout(this@SettingsActivity, maxWidth).apply { addView(search.bar, matchWrap()) },
+                FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL),
+            )
+        })
+        root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        setContentView(root)
     }
 
     /** Réglages reçus d'un autre appareil : écran relu. */
     private val onSynced: (SyncRepo.Last) -> Unit = { if (it.changed) refresh() }
 
     /** Vérification / téléchargement de mise à jour : section relue. */
-    private val onUpdate: () -> Unit = { renderAbout() }
+    private val onUpdate: () -> Unit = {
+        renderAbout()
+        refreshSummaries()
+    }
+
+    /** Listes, niveau, compteur NyxGuard : résumé relu. */
+    private val onGuard: () -> Unit = { refreshSummaries() }
 
     override fun onStart() {
         super.onStart()
         SyncRepo.addListener(onSynced)
         NyxGuardAndroid.addListener(guard.listener)
+        NyxGuardAndroid.addListener(onGuard)
         UpdateChecker.addListener(onUpdate)
         refresh()
+        search.refresh()
     }
 
     override fun onStop() {
         SyncRepo.removeListener(onSynced)
         NyxGuardAndroid.removeListener(guard.listener)
+        NyxGuardAndroid.removeListener(onGuard)
         UpdateChecker.removeListener(onUpdate)
+        // Aperçu de l'animation : WebView détruite dès que l'écran est caché.
+        picker.release()
         super.onStop()
+    }
+
+    override fun onDestroy() {
+        search.release()
+        picker.release()
+        super.onDestroy()
     }
 
     override fun onPause() {
@@ -97,24 +138,127 @@ class SettingsActivity : AppCompatActivity() {
         super.onPause()
     }
 
-    private fun build() {
-        val pad = NyxUi.dp(this, 16)
+    private fun matchWrap() =
+        LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
 
-        // Mises à jour : toujours la première section, visible sans défiler.
-        // Carte « Mettre à jour » quand une version attend, puis version,
-        // vérification automatique et « Vérifier maintenant ».
-        content.addView(NyxUi.section(this, getString(R.string.settings_updates)))
+    /** Relie [view] aux réglages [ids] de l'index (recherche). */
+    private fun <V : View> anchor(view: V, vararg ids: String): V {
+        for (id in ids) anchors[id] = view
+        return view
+    }
+
+    /** Bloc vertical relié à [ids], ajouté à [parent]. */
+    private fun block(parent: LinearLayout, vararg ids: String): LinearLayout {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        parent.addView(anchor(box, *ids), matchWrap())
+        return box
+    }
+
+    private fun build() {
+        // Carte « Mettre à jour » : hors catégories, au-dessus de tout,
+        // seulement quand une version attend.
         content.addView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             tag = UPDATE_TOP_TAG
             visibility = View.GONE
         })
-        content.addView(LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            tag = ABOUT_TAG
+        accordion = ReglagesAccordion(this, content)
+        search = ReglagesSearch(this, accordion, anchors, scroll, content)
+        picker = SplashPicker(this) { refreshSummaries() }
+        content.addView(search.results, matchWrap().apply {
+            val m = NyxUi.dp(this@SettingsActivity, 12)
+            setMargins(m, 0, m, m / 2)
         })
 
-        content.addView(NyxUi.section(this, getString(R.string.settings_search)))
+        buildUpdates(accordion.add("maj", R.string.reglages_cat_maj, R.drawable.ic_reglages_maj))
+        buildAppearance(accordion.add("apparence", R.string.reglages_cat_apparence, R.drawable.ic_reglages_apparence))
+        buildNavigation(accordion.add("navigation", R.string.reglages_cat_navigation, R.drawable.ic_reglages_navigation))
+        buildPrivacy(accordion.add("confidentialite", R.string.reglages_cat_confidentialite, R.drawable.ic_reglages_confidentialite))
+        buildVault(accordion.add("coffre", R.string.reglages_cat_coffre, R.drawable.ic_reglages_coffre))
+
+        val devices = accordion.add("appareils", R.string.reglages_cat_appareils, R.drawable.ic_reglages_appareils)
+        devices.addView(anchor(
+            linkRow(R.string.settings_linked_devices, R.string.settings_linked_devices_desc) {
+                startActivity(Intent(this, DevicesActivity::class.java))
+            },
+            "appareils.lies",
+        ))
+
+        val downloads = accordion.add("telechargements", R.string.reglages_cat_telechargements, R.drawable.ic_reglages_telechargements)
+        downloads.addView(anchor(
+            linkRow(R.string.reglages_downloads_row, R.string.reglages_downloads_row_desc) {
+                startActivity(Intent(this, DownloadsActivity::class.java))
+            },
+            "telechargements.liste",
+        ))
+
+        // Journal de diagnostic : mode détaillé, afficher, partager, effacer.
+        NyxLogSettings.build(this, block(accordion.add("aide", R.string.reglages_cat_aide, R.drawable.ic_reglages_aide), "aide.journal"))
+
+        val about = accordion.add("apropos", R.string.reglages_cat_apropos, R.drawable.ic_reglages_apropos)
+        about.addView(anchor(
+            NyxUi.row(this).apply {
+                addView(
+                    NyxUi.twoLines(this@SettingsActivity, getString(R.string.settings_version), UpdateChecker.currentVersion(this@SettingsActivity)),
+                    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+                )
+            },
+            "apropos.version",
+        ))
+        about.addView(noteView(getString(R.string.reglages_about_tagline)))
+
+        // Mise à jour en attente : « Mises à jour » ouverte d'office.
+        accordion.restore(forced = if (updatePending()) "maj" else null)
+    }
+
+    /** Vérification automatique, état, « Vérifier maintenant » (renderAbout). */
+    private fun buildUpdates(body: LinearLayout) {
+        body.addView(anchor(
+            LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                tag = ABOUT_TAG
+            },
+            "maj.auto", "maj.etat",
+        ))
+    }
+
+    /** Animation d'ouverture, WuOS, sites assombris, raccourcis de l'accueil. */
+    private fun buildAppearance(body: LinearLayout) {
+        body.addView(anchor(picker.build(), "apparence.splash"))
+        val pad = NyxUi.dp(this, 16)
+        val installed = WuLook.installed
+        val wuos = block(body, "apparence.wuos")
+        wuos.addView(
+            SwitchCompat(this).apply {
+                text = getString(R.string.settings_follow_wuos)
+                textSize = 15f
+                setTextColor(NyxUi.color(this@SettingsActivity, R.color.nyx_text))
+                setPadding(pad, pad / 2, pad, 0)
+                isEnabled = installed
+                isChecked = installed && NyxTheme.followPref(this@SettingsActivity)
+                NyxTheme.tint(this, NyxTheme.of(this@SettingsActivity))
+                setOnCheckedChangeListener { _, checked ->
+                    if (installed) NyxTheme.setFollow(this@SettingsActivity, checked)
+                }
+            },
+            matchWrap(),
+        )
+        val theme = NyxTheme.wuState(this)?.palette?.theme.orEmpty()
+        val desc = when {
+            !installed -> getString(R.string.settings_follow_wuos_absent)
+            theme.isNotEmpty() -> getString(R.string.settings_follow_wuos_named, theme)
+            else -> getString(R.string.settings_follow_wuos_desc)
+        }
+        wuos.addView(noteView(desc))
+        body.addView(anchor(SiteDarkening.settingsView(this), "apparence.sombre"))
+        ComfortSettings.buildShortcuts(this, block(body, "apparence.raccourcis"))
+    }
+
+    /** Moteur, accueil, onglets, version ordinateur, vidéo, barre, gestes, données, applis web. */
+    private fun buildNavigation(body: LinearLayout) {
+        val pad = NyxUi.dp(this, 16)
+        val engineBox = block(body, "navigation.moteur")
+        engineBox.addView(NyxUi.section(this, getString(R.string.settings_search)))
         engines = RadioGroup(this).apply {
             setPadding(pad, 0, pad, 0)
             for ((id, label) in ENGINES) {
@@ -126,11 +270,15 @@ class SettingsActivity : AppCompatActivity() {
                     NyxTheme.tint(this, NyxTheme.of(this@SettingsActivity))
                 })
             }
-            setOnCheckedChangeListener { _, _ -> save() }
+            setOnCheckedChangeListener { _, _ ->
+                save()
+                refreshSummaries()
+            }
         }
-        content.addView(engines)
+        engineBox.addView(engines)
 
-        content.addView(NyxUi.section(this, getString(R.string.settings_home)))
+        val homeBox = block(body, "navigation.accueil")
+        homeBox.addView(NyxUi.section(this, getString(R.string.settings_home)))
         home = EditText(this).apply {
             setHint(R.string.settings_home_hint)
             setSingleLine(true)
@@ -147,198 +295,128 @@ class SettingsActivity : AppCompatActivity() {
             }
             setOnFocusChangeListener { _, focused -> if (!focused) saveHome() }
         }
-        content.addView(
+        homeBox.addView(
             home,
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, NyxUi.dp(this, 44)).apply {
-                setMargins(pad, 0, pad, 0)
+                setMargins(pad, 0, pad, pad / 2)
             },
         )
 
-        content.addView(NyxUi.section(this, getString(R.string.settings_privacy)))
-        adblock = addSwitch(getString(R.string.settings_adblock))
-        savePasswords = addSwitch(getString(R.string.settings_save_passwords))
-        // Suggestions DuckDuckGo (préférence locale, coupée par défaut).
-        suggestRemote = SwitchCompat(this).apply {
-            text = getString(R.string.settings_suggest_remote)
-            textSize = 15f
-            setTextColor(NyxUi.color(this@SettingsActivity, R.color.nyx_text))
-            setPadding(pad, pad / 2, pad, 0)
-            NyxTheme.tint(this, NyxTheme.of(this@SettingsActivity))
-            setOnCheckedChangeListener { _, checked ->
-                if (!applying) Suggestions.setRemoteEnabled(this@SettingsActivity, checked)
-            }
-        }
-        content.addView(suggestRemote, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        content.addView(noteView(getString(R.string.settings_suggest_remote_desc)))
-
-        // NyxGuard : niveau, listes, compteurs, sites autorisés.
-        guard = GuardSettings(this, intent.getIntExtra(GuardSettings.EXTRA_PAGE_BLOCKED, 0))
-        guard.build(content)
-
-        buildAppearance()
-        content.addView(SiteDarkening.settingsView(this))
-
-        content.addView(NyxUi.section(this, getString(R.string.settings_browsing)))
         // « Retrouver ses onglets » (TabSession) : actif par défaut.
-        restoreTabs = SwitchCompat(this).apply {
-            text = getString(R.string.settings_restore_tabs)
-            textSize = 15f
-            setTextColor(NyxUi.color(this@SettingsActivity, R.color.nyx_text))
-            val pad = NyxUi.dp(this@SettingsActivity, 16)
-            setPadding(pad, pad / 2, pad, 0)
-            NyxTheme.tint(this, NyxTheme.of(this@SettingsActivity))
-            setOnCheckedChangeListener { _, checked ->
-                if (!applying) TabSession.setEnabled(this@SettingsActivity, checked)
-            }
+        val tabsBox = block(body, "navigation.onglets")
+        restoreTabs = switchView(R.string.settings_restore_tabs) { checked ->
+            TabSession.setEnabled(this, checked)
+            refreshSummaries()
         }
-        content.addView(restoreTabs, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        content.addView(noteView(getString(R.string.settings_restore_tabs_desc)))
+        tabsBox.addView(restoreTabs, matchWrap())
+        tabsBox.addView(noteView(getString(R.string.settings_restore_tabs_desc)))
 
-        desktopDefault = SwitchCompat(this).apply {
-            text = getString(R.string.settings_desktop_default)
-            textSize = 15f
-            setTextColor(NyxUi.color(this@SettingsActivity, R.color.nyx_text))
-            val pad = NyxUi.dp(this@SettingsActivity, 16)
-            setPadding(pad, pad / 2, pad, 0)
-            NyxTheme.tint(this, NyxTheme.of(this@SettingsActivity))
-            setOnCheckedChangeListener { _, checked ->
-                if (!applying) DesktopMode.setDefault(this@SettingsActivity, checked)
-            }
-        }
-        content.addView(desktopDefault, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        content.addView(LinearLayout(this).apply {
+        val desktopBox = block(body, "navigation.ordinateur")
+        desktopDefault = switchView(R.string.settings_desktop_default) { checked -> DesktopMode.setDefault(this, checked) }
+        desktopBox.addView(desktopDefault, matchWrap())
+        desktopBox.addView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             tag = DESKTOP_TAG
         })
 
-        videoPip = SwitchCompat(this).apply {
-            text = getString(R.string.settings_video_pip)
-            textSize = 15f
-            setTextColor(NyxUi.color(this@SettingsActivity, R.color.nyx_text))
-            val pad = NyxUi.dp(this@SettingsActivity, 16)
-            setPadding(pad, pad, pad, 0)
-            NyxTheme.tint(this, NyxTheme.of(this@SettingsActivity))
-            setOnCheckedChangeListener { _, checked ->
-                if (!applying) VideoPip.setEnabled(this@SettingsActivity, checked)
-            }
-        }
-        content.addView(videoPip, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        content.addView(TextView(this).apply {
-            text = getString(R.string.settings_video_pip_desc)
-            textSize = 13f
-            setTextColor(NyxUi.color(this@SettingsActivity, R.color.nyx_dim))
-            val pad = NyxUi.dp(this@SettingsActivity, 16)
-            setPadding(pad, 0, pad, 0)
-        })
+        val pipBox = block(body, "navigation.pip")
+        videoPip = switchView(R.string.settings_video_pip) { checked -> VideoPip.setEnabled(this, checked) }
+        pipBox.addView(videoPip, matchWrap())
+        pipBox.addView(noteView(getString(R.string.settings_video_pip_desc)))
+
+        // Confort : barre d'adresse et gestes (ComfortSettings).
+        ComfortSettings.buildToolbar(this, block(body, "navigation.barre"))
+        ComfortSettings.buildGestures(this, block(body, "navigation.gestes"))
         // Économie de données : images au toucher (cf. DataSaver).
-        content.addView(DataSaver.settingsView(this))
+        body.addView(anchor(DataSaver.settingsView(this), "navigation.economie"))
 
-        // Confort : barre d'adresse, gestes, raccourcis de l'accueil (ComfortSettings).
-        ComfortSettings.build(this, content)
-
-        content.addView(NyxUi.section(this, getString(R.string.settings_webapps)))
-        content.addView(LinearLayout(this).apply {
+        val appsBox = block(body, "navigation.applis")
+        appsBox.addView(NyxUi.section(this, getString(R.string.settings_webapps)))
+        appsBox.addView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             tag = APPS_TAG
         })
+    }
 
-        content.addView(NyxUi.section(this, getString(R.string.settings_master)))
-        content.addView(LinearLayout(this).apply {
+    /** NyxGuard, pays bloqués, protections toujours actives, suggestions. */
+    private fun buildPrivacy(body: LinearLayout) {
+        adblock = switchView(R.string.settings_adblock) { _ ->
+            save()
+            refreshSummaries()
+        }
+        body.addView(anchor(adblock, "confidentialite.nyxguard"), matchWrap())
+        // NyxGuard : niveau, listes, compteurs, pays bloqués, sites autorisés.
+        guard = GuardSettings(this, intent.getIntExtra(GuardSettings.EXTRA_PAGE_BLOCKED, 0))
+        guard.build(block(body, "confidentialite.niveau", "confidentialite.sites", "confidentialite.pays"))
+        body.addView(anchor(noteView(getString(R.string.reglages_always_on)), "confidentialite.toujours"))
+        // Suggestions DuckDuckGo (préférence locale, coupée par défaut).
+        val suggestBox = block(body, "confidentialite.suggestions")
+        suggestRemote = switchView(R.string.settings_suggest_remote) { checked -> Suggestions.setRemoteEnabled(this, checked) }
+        suggestBox.addView(suggestRemote, matchWrap())
+        suggestBox.addView(noteView(getString(R.string.settings_suggest_remote_desc)))
+    }
+
+    /** Mot de passe principal, capture, mots de passe, adresses, sauvegarde, import. */
+    private fun buildVault(body: LinearLayout) {
+        val masterBox = block(body, "coffre.principal")
+        masterBox.addView(NyxUi.section(this, getString(R.string.settings_master)))
+        masterBox.addView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             tag = MASTER_TAG
         })
-
-        content.addView(NyxUi.section(this, getString(R.string.settings_import)))
-        content.addView(NyxUi.row(this).apply {
-            isClickable = true
-            isFocusable = true
-            setOnClickListener {
-                startActivity(Intent(this@SettingsActivity, PasswordImportActivity::class.java))
-            }
-            addView(
-                NyxUi.twoLines(
-                    this@SettingsActivity,
-                    getString(R.string.settings_import_passwords),
-                    getString(R.string.settings_import_passwords_desc),
-                ),
-                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
-            )
-        })
-
+        savePasswords = switchView(R.string.settings_save_passwords) { _ -> save() }
+        body.addView(anchor(savePasswords, "coffre.capture"), matchWrap())
+        body.addView(anchor(
+            linkRow(R.string.reglages_passwords_row, R.string.reglages_passwords_row_desc) {
+                openLibrary(LibraryActivity.MODE_PASSWORDS)
+            },
+            "coffre.liste",
+        ))
+        body.addView(anchor(
+            linkRow(R.string.reglages_addresses_row, R.string.reglages_addresses_row_desc) {
+                openLibrary(LibraryActivity.MODE_ADDRESSES)
+            },
+            "coffre.adresses",
+        ))
         // Sauvegarde du coffre (cf. BackupActivity).
-        content.addView(NyxUi.section(this, getString(R.string.backup_title)))
-        content.addView(NyxUi.row(this).apply {
-            isClickable = true
-            isFocusable = true
-            setOnClickListener {
-                startActivity(Intent(this@SettingsActivity, BackupActivity::class.java))
-            }
-            addView(
-                NyxUi.twoLines(
-                    this@SettingsActivity,
-                    getString(R.string.backup_export),
-                    getString(R.string.backup_settings_desc),
-                ),
-                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
-            )
-        })
-
-        // Journal de diagnostic : mode détaillé, afficher, partager, effacer.
-        NyxLogSettings.build(this, content)
-
-        content.addView(NyxUi.section(this, getString(R.string.settings_sync)))
-        content.addView(NyxUi.row(this).apply {
-            isClickable = true
-            isFocusable = true
-            setOnClickListener {
-                startActivity(Intent(this@SettingsActivity, DevicesActivity::class.java))
-            }
-            addView(
-                NyxUi.twoLines(
-                    this@SettingsActivity,
-                    getString(R.string.settings_linked_devices),
-                    getString(R.string.settings_linked_devices_desc),
-                ),
-                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
-            )
-        })
+        body.addView(anchor(
+            linkRow(R.string.backup_export, R.string.backup_settings_desc) {
+                startActivity(Intent(this, BackupActivity::class.java))
+            },
+            "coffre.sauvegarde",
+        ))
+        body.addView(anchor(
+            linkRow(R.string.settings_import_passwords, R.string.settings_import_passwords_desc) {
+                startActivity(Intent(this, PasswordImportActivity::class.java))
+            },
+            "coffre.import",
+        ))
     }
 
-    /**
-     * « Suivre le thème de WuOS » : actif par défaut quand le lanceur WuOS
-     * (provider authentique) est installé ; grisé et expliqué sinon.
-     */
-    private fun buildAppearance() {
-        val pad = NyxUi.dp(this, 16)
-        val installed = WuLook.installed
-        content.addView(NyxUi.section(this, getString(R.string.settings_appearance)))
-        content.addView(
-            SwitchCompat(this).apply {
-                text = getString(R.string.settings_follow_wuos)
-                textSize = 15f
-                setTextColor(NyxUi.color(this@SettingsActivity, R.color.nyx_text))
-                setPadding(pad, pad / 2, pad, 0)
-                isEnabled = installed
-                isChecked = installed && NyxTheme.followPref(this@SettingsActivity)
-                NyxTheme.tint(this, NyxTheme.of(this@SettingsActivity))
-                setOnCheckedChangeListener { _, checked ->
-                    if (installed) NyxTheme.setFollow(this@SettingsActivity, checked)
-                }
-            },
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+    private fun openLibrary(mode: String) {
+        startActivity(Intent(this, LibraryActivity::class.java).putExtra(LibraryActivity.EXTRA_MODE, mode))
+    }
+
+    /** Rangée cliquable deux lignes (ouvre un écran). */
+    private fun linkRow(title: Int, subtitle: Int, onClick: () -> Unit): LinearLayout = NyxUi.row(this).apply {
+        isClickable = true
+        isFocusable = true
+        setOnClickListener { onClick() }
+        addView(
+            NyxUi.twoLines(this@SettingsActivity, getString(title), getString(subtitle)),
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
         )
-        val theme = NyxTheme.wuState(this)?.palette?.theme.orEmpty()
-        val desc = when {
-            !installed -> getString(R.string.settings_follow_wuos_absent)
-            theme.isNotEmpty() -> getString(R.string.settings_follow_wuos_named, theme)
-            else -> getString(R.string.settings_follow_wuos_desc)
-        }
-        content.addView(TextView(this).apply {
-            text = desc
-            textSize = 13f
-            setTextColor(NyxUi.color(this@SettingsActivity, R.color.nyx_dim))
-            setPadding(pad, 0, pad, pad / 2)
-        })
+    }
+
+    /** Interrupteur ; [onChange] ignoré pendant [refresh]. */
+    private fun switchView(label: Int, onChange: (Boolean) -> Unit): SwitchCompat = SwitchCompat(this).apply {
+        text = getString(label)
+        textSize = 15f
+        setTextColor(NyxUi.color(this@SettingsActivity, R.color.nyx_text))
+        val pad = NyxUi.dp(this@SettingsActivity, 16)
+        setPadding(pad, pad / 2, pad, pad / 2)
+        NyxTheme.tint(this, NyxTheme.of(this@SettingsActivity))
+        setOnCheckedChangeListener { _, checked -> if (!applying) onChange(checked) }
     }
 
     /** Explication atténuée sous un réglage. */
@@ -348,20 +426,6 @@ class SettingsActivity : AppCompatActivity() {
         setTextColor(NyxUi.color(this@SettingsActivity, R.color.nyx_dim))
         val pad = NyxUi.dp(this@SettingsActivity, 16)
         setPadding(pad, 0, pad, pad / 2)
-    }
-
-    private fun addSwitch(label: String): SwitchCompat {
-        val s = SwitchCompat(this).apply {
-            text = label
-            textSize = 15f
-            setTextColor(NyxUi.color(this@SettingsActivity, R.color.nyx_text))
-            val pad = NyxUi.dp(this@SettingsActivity, 16)
-            setPadding(pad, pad / 2, pad, pad / 2)
-            NyxTheme.tint(this, NyxTheme.of(this@SettingsActivity))
-            setOnCheckedChangeListener { _, _ -> save() }
-        }
-        content.addView(s, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        return s
     }
 
     /** Recharge l'écran depuis le coffre. */
@@ -389,6 +453,65 @@ class SettingsActivity : AppCompatActivity() {
         renderDesktop()
         renderApps()
         renderAbout()
+        refreshSummaries()
+    }
+
+    // ── Résumés des catégories ───────────────────────────────────────────
+
+    private fun refreshSummaries() {
+        val version = UpdateChecker.currentVersion(this)
+        val open = VaultRepo.isOpen
+        val s = VaultRepo.settings()
+        val update = UpdateChecker.state
+        accordion.setSummary("maj", when {
+            !UpdateChecker.enabled() -> getString(R.string.reglages_sum_maj_off, version)
+            update is UpdateChecker.State.Available -> getString(R.string.reglages_sum_maj_available, update.release.version)
+            UpdateChecker.autoCheck(this) -> getString(R.string.reglages_sum_maj_auto, version)
+            else -> getString(R.string.reglages_sum_maj_manual, version)
+        })
+        val colors = getString(if (NyxTheme.of(this).following) R.string.reglages_sum_wuos else R.string.reglages_sum_nyx)
+        accordion.setSummary("apparence", getString(R.string.reglages_sum_apparence, SplashPrefs.label(this, SplashPrefs.choice(this)), colors))
+        val engine = ENGINES.firstOrNull { it.first == s.engine }?.second ?: ENGINES[0].second
+        accordion.setSummary(
+            "navigation",
+            getString(if (TabSession.enabled(this)) R.string.reglages_sum_navigation_restore else R.string.reglages_sum_navigation_home, engine),
+        )
+        val level = getString(
+            if (NyxGuardAndroid.level() == NyxGuardAndroid.LEVEL_STRICT) R.string.reglages_sum_guard_strict else R.string.reglages_sum_guard_standard,
+        )
+        accordion.setSummary(
+            "confidentialite",
+            if (open && !s.adblock) {
+                getString(R.string.reglages_sum_guard_off)
+            } else {
+                getString(R.string.reglages_sum_guard, level, NumberFormat.getIntegerInstance().format(NyxGuardAndroid.total()))
+            },
+        )
+        accordion.setSummary("coffre", if (!open) {
+            getString(R.string.reglages_sum_coffre_locked)
+        } else {
+            val count = VaultRepo.logins().size
+            val logins = resources.getQuantityString(R.plurals.reglages_sum_logins, count, count)
+            getString(if (s.master) R.string.reglages_sum_coffre_master else R.string.reglages_sum_coffre_device, logins)
+        })
+        accordion.setSummary("appareils", getString(R.string.reglages_sum_appareils))
+        accordion.setSummary("telechargements", getString(R.string.reglages_sum_telechargements))
+        val until = NyxLog.detailedUntil()
+        accordion.setSummary(
+            "aide",
+            if (until > 0L) {
+                getString(R.string.reglages_sum_aide_detailed, SimpleDateFormat("dd/MM 'à' HH:mm", Locale.FRANCE).format(Date(until)))
+            } else {
+                getString(R.string.reglages_sum_aide_normal)
+            },
+        )
+        accordion.setSummary("apropos", getString(R.string.reglages_sum_apropos, version))
+    }
+
+    private fun updatePending(): Boolean = UpdateChecker.enabled() && when (UpdateChecker.state) {
+        is UpdateChecker.State.Available, is UpdateChecker.State.Failed,
+        is UpdateChecker.State.Downloading, is UpdateChecker.State.Installing -> true
+        else -> false
     }
 
     /**
@@ -448,12 +571,12 @@ class SettingsActivity : AppCompatActivity() {
         box.addView(
             card,
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                setMargins(pad, NyxUi.dp(this@SettingsActivity, 4), pad, NyxUi.dp(this@SettingsActivity, 4))
+                setMargins(NyxUi.dp(this@SettingsActivity, 12), NyxUi.dp(this@SettingsActivity, 4), NyxUi.dp(this@SettingsActivity, 12), NyxUi.dp(this@SettingsActivity, 8))
             },
         )
     }
 
-    /** Version, « Vérifier les mises à jour », « Vérifier maintenant », état. */
+    /** « Vérifier les mises à jour », état, « Vérifier maintenant » (la version est dans « À propos »). */
     private fun renderAbout() {
         renderUpdateTop()
         val box = content.findViewWithTag<LinearLayout>(ABOUT_TAG) ?: return
@@ -467,12 +590,6 @@ class SettingsActivity : AppCompatActivity() {
                 setPadding(pad, 0, pad, pad / 2)
             }
         }
-        box.addView(NyxUi.row(this).apply {
-            addView(
-                NyxUi.twoLines(this@SettingsActivity, getString(R.string.settings_version), UpdateChecker.currentVersion(this@SettingsActivity)),
-                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
-            )
-        })
         if (!UpdateChecker.enabled()) {
             box.addView(note(getString(R.string.settings_update_disabled)))
             return
@@ -485,9 +602,12 @@ class SettingsActivity : AppCompatActivity() {
                 setPadding(pad, pad / 2, pad, 0)
                 isChecked = UpdateChecker.autoCheck(this@SettingsActivity)
                 NyxTheme.tint(this, NyxTheme.of(this@SettingsActivity))
-                setOnCheckedChangeListener { _, checked -> UpdateChecker.setAutoCheck(this@SettingsActivity, checked) }
+                setOnCheckedChangeListener { _, checked ->
+                    UpdateChecker.setAutoCheck(this@SettingsActivity, checked)
+                    refreshSummaries()
+                }
             },
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+            matchWrap(),
         )
         box.addView(note(getString(R.string.settings_update_auto_desc)))
         val status = when (val s = UpdateChecker.state) {
@@ -508,7 +628,7 @@ class SettingsActivity : AppCompatActivity() {
         }
         box.addView(note(status))
         val action = when (UpdateChecker.state) {
-            // « Mettre à jour » : dans la carte juste au-dessus.
+            // « Mettre à jour » : dans la carte tout en haut.
             is UpdateChecker.State.Available, is UpdateChecker.State.Failed -> null
             is UpdateChecker.State.Idle ->
                 NyxUi.textButton(this, getString(R.string.settings_update_now)) {
@@ -597,7 +717,10 @@ class SettingsActivity : AppCompatActivity() {
         if (!open) {
             box.addView(NyxUi.placeholder(this, getString(R.string.vault_locked)))
             box.addView(NyxUi.textButton(this, getString(R.string.vault_unlock_title)) {
-                VaultDialogs.unlock(this, null) { refresh() }
+                VaultDialogs.unlock(this, null) {
+                    refresh()
+                    search.refresh()
+                }
             })
             return
         }

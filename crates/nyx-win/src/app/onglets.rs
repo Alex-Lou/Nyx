@@ -389,9 +389,10 @@ impl App {
         }
     }
 
-    /// Section « Onglets » des Paramètres.
-    pub(super) fn onglets_section(&self) -> String {
-        session::settings_section(self.onglets.prefs)
+    /// Lignes des onglets des Paramètres : rouvrir au démarrage
+    /// (Navigation), suggestions DuckDuckGo (Confidentialité).
+    pub(super) fn onglets_rows(&self) -> (String, String) {
+        (session::restore_row(self.onglets.prefs), session::remote_row(self.onglets.prefs))
     }
 }
 

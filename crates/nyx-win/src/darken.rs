@@ -150,8 +150,8 @@ pub fn toggled_text(host: &str, skipped: bool) -> String {
     }
 }
 
-/// Ligne « Assombrir les sites sans thème sombre » des Paramètres (dans le
-/// formulaire des réglages : case `dark`).
+/// Ligne « Assombrir les sites sans thème sombre » des Paramètres (case
+/// `dark` du formulaire des réglages, `form="f"`).
 pub fn settings_row(enabled: bool) -> String {
     let checked = if enabled { " checked" } else { "" };
     format!(
@@ -159,7 +159,7 @@ pub fn settings_row(enabled: bool) -> String {
          <div class=\"row-desc\">Les pages claires sont inversées en sombre (images et vidéos gardent leurs couleurs). \
          Les sites qui ont leur propre thème sombre ne sont pas retouchés. Exception pour un site : menu ⋮ › « Ne pas assombrir ce site ».</div>\
          <div class=\"row-desc\">Approximation : WebView2 n'a pas d'assombrissement natif ; certaines pages peuvent mal le supporter.</div></div>\
-         <label class=\"toggle\"><input type=\"checkbox\" name=\"dark\" value=\"true\"{checked}><span class=\"slider\"></span></label></div>"
+         <label class=\"toggle\"><input type=\"checkbox\" form=\"f\" name=\"dark\" value=\"true\"{checked}><span class=\"slider\"></span></label></div>"
     )
 }
 

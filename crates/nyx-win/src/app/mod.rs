@@ -21,6 +21,10 @@ mod guard;
 /// Onglets : session, privés, fermés récemment, suggestions, vue des onglets.
 mod onglets;
 mod pw_import;
+/// Paramètres en catégories : page, recherche, mots de passe, splash.
+mod reglages;
+/// Animation d'ouverture au démarrage (calque dans le chrome).
+mod splash;
 mod sync;
 mod tools;
 mod update;
@@ -122,6 +126,8 @@ pub enum UserEvent {
     /// NyxGuard : listes, compteur de la page, plein écran, incrustation
     /// (cf. `app::bouclier`).
     Guard(bouclier::Event),
+    /// Animation d'ouverture : délai maximal écoulé (`app::splash`).
+    SplashTimeout,
 }
 
 /// Question en attente sous la barre (une à la fois).
@@ -207,6 +213,8 @@ struct App {
     contenu: contenu::State,
     /// NyxGuard : préférences, bouclier, plein écran (cf. `app::bouclier`).
     bouclier: bouclier::State,
+    /// Animation d'ouverture au démarrage (`app::splash`).
+    splash: splash::Phase,
     /// Journal de diagnostic : note la fermeture (détruit en dernier).
     _journal: diagnostic::Session,
 }
@@ -272,8 +280,10 @@ pub fn run() -> Result<(), String> {
         onglets: onglets::State::default(),
         contenu: contenu::State::default(),
         bouclier: bouclier::State::default(),
+        splash: splash::Phase::Off,
         _journal: diagnostic::Session,
     };
+    app.splash_start();
     app.init_bouclier();
     app.layout();
     app.start_vault();
@@ -448,8 +458,12 @@ impl App {
         self.apply_fullscreen();
         // Menu ⋮, suggestions ou bulle du bouclier : chrome sur toute la
         // fenêtre, découpé à la barre + au menu (ou à la liste, à la bulle).
+        // Animation d'ouverture (`app::splash`) : de même, toute la fenêtre.
         let expanded = !self.in_fullscreen()
-            && (self.menu_open || self.shield_open() || (self.overlay.is_none() && self.onglets.dropdown.is_open()));
+            && (self.menu_open
+                || self.shield_open()
+                || self.splash_active()
+                || (self.overlay.is_none() && self.onglets.dropdown.is_open()));
         let chrome_height = if expanded { size.height } else { self.chrome_height() };
         let _ = self.chrome.set_bounds(rect(0.0, 0.0, size.width, chrome_height));
         self.apply_menu_region();
@@ -476,6 +490,7 @@ impl App {
         let view = content::build(&self.window, &mut self.context, &self.proxy, id, url, bounds, visible, private)
             .inspect_err(|e| crate::journal::erreur(crate::journal::area::ONGLETS, format!("Onglet {id} : création impossible : {e}")))?;
         self.tabs.open_with(view, url, private);
+        self.splash_keep_on_top();
         crate::journal::info(crate::journal::area::ONGLETS, format!("Onglet {id} ouvert{}", if private { " (privé)" } else { "" }));
         if activate {
             self.select(id);
@@ -558,6 +573,7 @@ impl App {
                 }
                 self.refresh(tab);
                 if !loading {
+                    self.splash_page_ready(tab);
                     self.after_load(tab);
                     // NyxGuard : compteur total enregistré de temps en temps.
                     self.save_bouclier(false);
@@ -589,6 +605,7 @@ impl App {
                 self.toast(&format!("{prefix} : {name}"));
             }
             UserEvent::Shortcut(s) => self.on_shortcut(s),
+            UserEvent::SplashTimeout => self.splash_end(),
             UserEvent::Action { tab, action } => self.on_action(tab, action),
             UserEvent::Credential { host, username, password } => self.on_credential(host, username, password),
             UserEvent::Serve { page, responder } => match page {
@@ -671,6 +688,7 @@ impl App {
                 self.close_grid();
             }
             ChromeMsg::Downloads => self.active_view().into_iter().for_each(webview2::open_downloads),
+            ChromeMsg::SplashDone => self.splash_end(),
             ChromeMsg::ToggleBookmark => self.toggle_bookmark(),
             ChromeMsg::PromptAnswer { id, yes, value } => self.on_prompt_answer(id, yes, value),
             ChromeMsg::Unlock { passphrase } => self.on_unlock(passphrase),
@@ -784,6 +802,7 @@ impl App {
             private: active.is_some_and(|t| t.private),
             can_reopen: self.vault.is_some() && !self.onglets.closed.is_empty(),
             shield: if self.in_fullscreen() { None } else { self.shield_view() },
+            splash: splash::chrome_value(self.splash),
         };
         if self.last_state.as_ref() == Some(&state) {
             return;

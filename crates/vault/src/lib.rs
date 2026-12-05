@@ -24,7 +24,7 @@ pub use addresses::Address;
 pub use chrome::read_chrome_history;
 pub use key::{Key, Passphrase, RawKey, RAW_KEY_LEN};
 pub use history::VisitedUrl;
-pub use models::{Bookmark, HistoryEntry, Password};
+pub use models::{Bookmark, HistoryEntry, Login, Password};
 pub use passwords::ImportOutcome;
 pub use sync::{ApplyStats, Change, Record, RecordData, Table};
 pub use tab_queue::{QueuedTab, ReceivedTab};
@@ -125,6 +125,11 @@ impl Vault {
 
     pub fn list_password_domains(&self) -> Result<Vec<String>> {
         passwords::list_domains(&self.conn)
+    }
+
+    /// Identifiants (site, nom d'utilisateur), sans les mots de passe.
+    pub fn list_logins(&self) -> Result<Vec<Login>> {
+        passwords::list_logins(&self.conn)
     }
 
     pub fn update_password(&self, id: i64, new_password: &str) -> Result<()> {

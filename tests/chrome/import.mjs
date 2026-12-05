@@ -46,6 +46,9 @@ const FILES = {
   'bouclier.js': file('bouclier.js', 'text/javascript; charset=utf-8'),
   'import.css': file('import.css', 'text/css; charset=utf-8'),
   'import.js': file('import.js', 'text/javascript; charset=utf-8'),
+  // Animation d'ouverture (banc dédié : tests/chrome/splash.mjs).
+  'splash.js': ['text/javascript; charset=utf-8', readFileSync(join(root, 'assets', 'splash', 'splash.js'), 'utf8')],
+  'ouverture.js': file('ouverture.js', 'text/javascript; charset=utf-8'),
 };
 
 let failures = 0;

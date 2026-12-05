@@ -40,6 +40,9 @@ pub enum ChromeMsg {
     SelectTab { id: TabId },
     /// Ouvre le panneau de téléchargements natif de WebView2.
     Downloads,
+    /// Animation d'ouverture terminée (fondu fini, contexte WebGL rendu) :
+    /// le chrome peut reprendre sa hauteur.
+    SplashDone,
     /// Étoile : ajoute / retire la page courante des favoris.
     ToggleBookmark,
     /// Réponse à la question affichée (enregistrer un mot de passe, site
@@ -357,6 +360,9 @@ pub struct ChromeState {
     pub can_reopen: bool,
     /// NyxGuard : bouclier de la barre d'adresse (`None` : page interne).
     pub shield: Option<crate::bouclier::ShieldView>,
+    /// Animation d'ouverture : scène à jouer (`constellation`…), `fin`
+    /// (fondu demandé), ou rien (cf. `app::splash`).
+    pub splash: Option<&'static str>,
 }
 
 /// Script de mise à jour du chrome.
@@ -397,6 +403,7 @@ mod tests {
         assert_eq!(ChromeMsg::parse(r#"{"cmd":"selectTab","id":0}"#), Some(ChromeMsg::SelectTab { id: 0 }));
         assert_eq!(ChromeMsg::parse(r#"{"cmd":"newTab"}"#), Some(ChromeMsg::NewTab));
         assert_eq!(ChromeMsg::parse(r#"{"cmd":"downloads"}"#), Some(ChromeMsg::Downloads));
+        assert_eq!(ChromeMsg::parse(r#"{"cmd":"splashDone"}"#), Some(ChromeMsg::SplashDone));
         assert_eq!(ChromeMsg::parse(r#"{"cmd":"toggleBookmark"}"#), Some(ChromeMsg::ToggleBookmark));
         assert_eq!(
             ChromeMsg::parse(r#"{"cmd":"promptAnswer","id":7,"yes":true}"#),

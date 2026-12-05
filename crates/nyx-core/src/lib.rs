@@ -26,9 +26,13 @@ pub mod pages;
 pub mod permissions;
 pub mod reader;
 pub mod reader_prepare;
+/// Paramètres en catégories et leur recherche (réglages, identifiants).
+pub mod reglages;
 pub mod sec_log;
 pub mod security;
 pub mod site_data_policy;
+/// Animation d'ouverture : choix, durées.
+pub mod splash;
 pub mod state;
 /// Suggestions de la barre d'adresse (classement local, règles distantes).
 pub mod suggest;
