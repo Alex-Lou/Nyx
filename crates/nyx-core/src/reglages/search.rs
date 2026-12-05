@@ -94,15 +94,19 @@ fn category_text(c: &Category) -> String {
     fold(&format!("{} {}", c.title, c.keywords.join(" ")))
 }
 
-/// Pertinence d'un réglage (0 : pas trouvé). Titre > mots clés > texte.
+/// Pertinence d'un réglage (0 : pas trouvé). Titre > mots clés > texte ;
+/// le nom de sa catégorie complète une recherche (« mot de passe
+/// principal ») mais ne suffit pas seul : « mot » montre la catégorie,
+/// pas chacun de ses réglages.
 fn score(e: &Entry, terms: &[Term]) -> u32 {
     let title = fold(e.title);
     let keys = fold(&e.keywords.join(" "));
     let desc = fold(e.desc);
     let cat = index::category(e.category).map(category_text).unwrap_or_default();
     let mut total = 0;
+    let mut own = false;
     for t in terms {
-        total += if t.hits(&title) {
+        let points = if t.hits(&title) {
             4
         } else if t.hits(&keys) {
             3
@@ -113,8 +117,14 @@ fn score(e: &Entry, terms: &[Term]) -> u32 {
         } else {
             return 0;
         };
+        own |= points > 1;
+        total += points;
     }
-    total
+    if own {
+        total
+    } else {
+        0
+    }
 }
 
 fn login_hit(l: &Login) -> LoginHit {
@@ -246,6 +256,16 @@ mod tests {
         assert!(sombre.categories.contains(&"apparence"));
         assert!(ids(&search("dark", WINDOWS, None)).contains(&"apparence.sombre"));
         assert!(ids(&search("splash", ANDROID, None)).contains(&"apparence.splash"));
+    }
+
+    #[test]
+    fn category_name_alone_lists_no_setting() {
+        // « mot » : catégorie du coffre, et ses réglages qui parlent de mots de passe.
+        let r = search("mot", WINDOWS, None);
+        assert!(r.categories.contains(&"coffre"));
+        assert!(ids(&r).contains(&"coffre.principal") && !ids(&r).contains(&"coffre.adresses"), "{r:?}");
+        // Catégorie + réglage : « confidentialité pays ».
+        assert_eq!(search("confidentialité pays", WINDOWS, None).settings[0].id, "confidentialite.pays");
     }
 
     #[test]
