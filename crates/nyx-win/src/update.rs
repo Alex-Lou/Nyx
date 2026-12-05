@@ -100,6 +100,10 @@ pub struct Updater {
     pub dismissed: bool,
     /// Dernière vérification réussie (secondes Unix).
     pub last_check: Option<u64>,
+    /// Mise à jour automatique : l'exe a déjà été remplacé sur le disque ;
+    /// la nouvelle version démarre au prochain lancement (ou tout de suite
+    /// avec « Redémarrer »).
+    pub applied: bool,
 }
 
 /// Étape affichée par le bandeau.

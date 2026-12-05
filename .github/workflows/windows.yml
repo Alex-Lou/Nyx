@@ -11,6 +11,7 @@ on:
       - "assets/update-pubkey.txt"
       - "VERSION"
       - "assets/**"
+      - "packaging/**"
       - "Cargo.toml"
       - ".github/workflows/windows.yml"
   workflow_dispatch:
@@ -61,10 +62,26 @@ jobs:
           cp target/release/nyx-win.exe dist/Nyx.exe
           ls -l dist
 
+      # Installateur (packaging/windows/nyx.iss) : installation par
+      # utilisateur, menu Démarrer, désinstallation propre.
+      - name: Nyx-Setup.exe
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress | Out-Null
+          }
+          $v = (Get-Content VERSION -Raw).Trim().TrimStart('v')
+          & $iscc /Qp "/DNyxVersion=$v" packaging\windows\nyx.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-ChildItem dist
+
       - uses: actions/upload-artifact@v4
         with:
           name: nyx-windows
-          path: dist/Nyx.exe
+          path: |
+            dist/Nyx.exe
+            dist/Nyx-Setup.exe
           if-no-files-found: error
           retention-days: 30
 

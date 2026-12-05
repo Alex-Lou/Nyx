@@ -149,7 +149,9 @@ impl App {
         let auto = update::auto_enabled(vault.setting(update::AUTO_KEY).ok().flatten().as_deref());
         self.updater.last_check =
             vault.setting(update::LAST_KEY).ok().flatten().and_then(|s| s.trim().parse().ok());
-        if auto && nyx_update::check_due(self.updater.last_check, now_secs()) {
+        // Automatique : vérifiée à chaque lancement (un seul petit fichier
+        // signé).
+        if auto {
             self.check_updates(false);
         }
     }
@@ -182,7 +184,6 @@ impl App {
         };
         let asset = manifest.windows.clone();
         self.updater.stage = Stage::Downloading(manifest, 0);
-        self.updater.dismissed = false;
         let proxy = self.proxy.clone();
         let spawned = std::thread::Builder::new().name("nyx-update-download".into()).spawn(move || {
             let result = download(&asset, &dest, &proxy).map(|()| dest);
@@ -212,8 +213,16 @@ impl App {
                         }
                         match found {
                             Some(m) => {
-                                self.toast(&format!("Nyx {} est disponible", m.version));
                                 self.updater.stage = Stage::Available(m);
+                                // Automatique : téléchargée, vérifiée et posée
+                                // en silence ; rien à cliquer.
+                                if self.update_auto() {
+                                    self.updater.dismissed = true;
+                                    return self.start_download();
+                                }
+                                if let Some(m) = self.updater.manifest() {
+                                    self.toast(&format!("Nyx {} est disponible", m.version));
+                                }
                             }
                             None => {
                                 self.updater.stage = Stage::Idle;
@@ -245,10 +254,14 @@ impl App {
                     Ok(_) => crate::journal::info(crate::journal::area::MISES_A_JOUR, format!("Nyx {} téléchargé et vérifié", m.version)),
                     Err(e) => crate::journal::erreur(crate::journal::area::MISES_A_JOUR, format!("Téléchargement de {} en échec : {e}", m.version)),
                 }
+                let auto = self.updater.dismissed && self.update_auto();
                 self.updater.stage = match result {
                     Ok(path) => Stage::Ready(m, path),
                     Err(e) => Stage::Failed(m, e),
                 };
+                if auto && matches!(self.updater.stage, Stage::Ready(..)) {
+                    self.apply_silently();
+                }
                 self.updater.dismissed = false;
             }
         }
@@ -310,7 +323,38 @@ impl App {
     /// Remplace l'exe par la version vérifiée. `true` : fait, Nyx doit se
     /// fermer puis se relancer. Dossier non modifiable → explication +
     /// page de téléchargement.
+    /// Mise à jour automatique : l'exe est remplacé tout de suite sur le
+    /// disque (Windows autorise le renommage d'un exe en cours d'exécution).
+    /// Nyx continue normalement ; le prochain lancement est la nouvelle
+    /// version. Échec → bandeau classique, rien n'est perdu.
+    fn apply_silently(&mut self) {
+        let Stage::Ready(m, path) = &self.updater.stage else { return };
+        let (manifest, path) = (m.clone(), path.clone());
+        let Ok(exe) = std::env::current_exe() else { return };
+        match update::swap_exe(&exe, &path, &manifest.windows) {
+            Ok(()) => {
+                crate::journal::info(
+                    crate::journal::area::MISES_A_JOUR,
+                    format!("Nyx {} installé en arrière-plan (actif au prochain lancement)", manifest.version),
+                );
+                let _ = std::fs::remove_file(&path);
+                self.updater.applied = true;
+                self.toast(&format!("Nyx {} est installé : il sera utilisé au prochain lancement", manifest.version));
+            }
+            Err(e) => {
+                crate::journal::avert(
+                    crate::journal::area::MISES_A_JOUR,
+                    format!("Installation automatique de {} impossible : {e}", manifest.version),
+                );
+            }
+        }
+    }
+
     fn install_and_restart(&mut self) -> bool {
+        if self.updater.applied {
+            self.restart = true;
+            return true;
+        }
         let Stage::Ready(m, path) = &self.updater.stage else { return false };
         let (manifest, path) = (m.clone(), path.clone());
         let Ok(exe) = std::env::current_exe() else { return false };

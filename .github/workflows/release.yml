@@ -46,8 +46,9 @@ jobs:
         run: |
           mkdir -p out
           cp dist/nyx-windows/Nyx.exe out/Nyx.exe
+          cp dist/nyx-windows/Nyx-Setup.exe out/Nyx-Setup.exe
           cp dist/nyx-android/Nyx.apk out/Nyx.apk
-          (cd out && sha256sum Nyx.exe Nyx.apk > SHA256SUMS.txt)
+          (cd out && sha256sum Nyx-Setup.exe Nyx.exe Nyx.apk > SHA256SUMS.txt)
           ls -l out
 
       # Mises à jour intégrées (docs/updates.md) : latest.json signé par la
@@ -141,6 +142,7 @@ jobs:
 
             Une nuit façonnée par Cybwu.
           files: |
+            out/Nyx-Setup.exe
             out/Nyx.exe
             out/Nyx.apk
             out/SHA256SUMS.txt
