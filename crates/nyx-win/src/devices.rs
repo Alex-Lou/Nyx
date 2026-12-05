@@ -4,6 +4,7 @@
 
 use nyx_core::url::{form_decode, form_encode, html_escape};
 
+use crate::firewall;
 use crate::sync_service::{DeviceRow, Event, LastSync};
 
 /// Action demandée par la page Réglages (déjà autorisée par
@@ -12,6 +13,8 @@ use crate::sync_service::{DeviceRow, Event, LastSync};
 pub enum DeviceOp {
     Pair,
     Sync,
+    /// « Autoriser Nyx dans le pare-feu » (invite UAC de Windows).
+    Firewall,
     Rename(String),
     /// Ouvre la confirmation (dans le chrome) ; rien n'est retiré ici.
     Revoke(String),
@@ -33,6 +36,7 @@ impl DeviceOp {
         match op {
             "pair" => Some(Self::Pair),
             "sync" => Some(Self::Sync),
+            "firewall" => Some(Self::Firewall),
             "rename" => {
                 let name: String = query_value(rest, "name")?.trim().chars().take(64).collect();
                 (!name.is_empty()).then_some(Self::Rename(name))
@@ -57,6 +61,13 @@ pub struct DevicesUi {
     pub error: Option<String>,
     /// Synchronisation manuelle en cours.
     pub syncing: bool,
+    /// Réseau actif en profil « Public » (`None` : inconnu).
+    pub public_network: Option<bool>,
+    /// Dernier appairage expiré sans qu'aucun téléphone n'ait pu se
+    /// connecter : pare-feu probable.
+    pub nobody_came: bool,
+    /// Adresses `ip:port` de ce PC (dernière offre affichée).
+    pub addrs: Vec<String>,
 }
 
 impl DevicesUi {
@@ -78,7 +89,18 @@ impl DevicesUi {
                 self.error = Some(msg.clone());
                 self.port = None;
             }
-            Event::PairOffer { .. } | Event::PairCode { .. } | Event::PairDone(_) | Event::Notice(_) => {}
+            Event::Network { public } => self.public_network = *public,
+            Event::PairOffer { addrs, .. } => self.addrs.clone_from(addrs),
+            Event::PairDone { result, nobody_came } => {
+                // Un téléphone est passé : plus de soupçon ; une annulation
+                // ne prouve rien.
+                if result.is_ok() {
+                    self.nobody_came = false;
+                } else if *nobody_came {
+                    self.nobody_came = true;
+                }
+            }
+            Event::PairVerify { .. } | Event::PairWaiting | Event::Notice(_) => {}
         }
         *self != before
     }
@@ -137,9 +159,38 @@ pub fn section_html(ui: &DevicesUi) -> String {
     };
     let service = match (&ui.error, ui.port) {
         (Some(e), _) => format!("<div class=\"row-desc warn\">{}</div>", html_escape(e)),
+        (None, Some(p)) if !ui.addrs.is_empty() => format!(
+            "<div class=\"row-desc\">Service actif sur le réseau local : {} (port TCP {p}).</div>",
+            html_escape(&ui.addrs.join(", "))
+        ),
         (None, Some(p)) => format!("<div class=\"row-desc\">Service actif sur le port {p} (réseau local).</div>"),
         (None, None) => "<div class=\"row-desc\">Démarrage du service…</div>".to_string(),
     };
+    let mut warnings = String::new();
+    if ui.public_network == Some(true) {
+        warnings.push_str(&format!(
+            "<div class=\"row-desc warn\">Le réseau de ce PC est en profil « Public » : Windows y bloque les \
+             téléphones. Passez-le en « Privé » : {}</div>",
+            html_escape(firewall::PRIVATE_PROFILE_STEPS)
+        ));
+    }
+    if ui.nobody_came {
+        warnings.push_str(
+            "<div class=\"row-desc warn\">Lors du dernier essai, aucun téléphone n'a pu joindre ce PC : \
+             le pare-feu Windows bloque probablement Nyx.</div>",
+        );
+    }
+    let troubleshoot = format!(
+        "<div class=\"row\"><div class=\"row-text\"><div class=\"row-label\">Le téléphone ne trouve pas ce PC ?</div>\
+         {warnings}<div class=\"row-desc\">Même Wi-Fi des deux côtés (pas de Wi-Fi « invité » qui isole les appareils, pas de VPN), \
+         réseau en profil « Privé » : {private}</div>\
+         <div class=\"row-desc\">Pare-feu : « Autoriser Nyx dans le pare-feu » ajoute une règle pour Nyx seul, sur les \
+         réseaux privés seulement ; Windows demande l'accord d'un administrateur. Sans droits administrateur : {manual}</div>\
+         </div>\
+         <button type=\"button\" class=\"preset\" data-action=\"nyx://devices/firewall\">Autoriser Nyx dans le pare-feu</button></div>",
+        private = html_escape(firewall::PRIVATE_PROFILE_STEPS),
+        manual = html_escape(firewall::MANUAL_STEPS),
+    );
     format!(
         "<section class=\"section\" id=\"devices\">\
          <div class=\"section-head\">Appareils liés</div><div class=\"divider\"></div>\
@@ -154,6 +205,7 @@ pub fn section_html(ui: &DevicesUi) -> String {
          de bout en bout, sans compte ni serveur.</div></div></div>\
          <div class=\"row\"><button type=\"button\" class=\"preset\" data-action=\"nyx://devices/pair\">Ajouter un téléphone</button>\
          <button type=\"button\" class=\"preset\" data-action=\"nyx://devices/sync\">Synchroniser maintenant</button></div>\
+         {troubleshoot}\
          </section>",
         name = html_escape(ui.my_name()),
         last = html_escape(&last),
@@ -183,6 +235,7 @@ mod tests {
         assert_eq!(DeviceOp::parse("nyx://devices/revoke?id=0123abcd"), Some(DeviceOp::Revoke("0123abcd".into())));
         assert_eq!(DeviceOp::parse("nyx://devices/revoke?id=a%22b"), None);
         assert_eq!(DeviceOp::parse("nyx://devices/revoke?id="), None);
+        assert_eq!(DeviceOp::parse("nyx://devices/firewall"), Some(DeviceOp::Firewall));
         assert_eq!(DeviceOp::parse("nyx://devices/wipe"), None);
         assert_eq!(DeviceOp::parse("nyx://settings"), None);
     }
@@ -204,6 +257,46 @@ mod tests {
         assert!(!ui.apply(&Event::Notice("x".into())));
         assert!(ui.apply(&Event::Failed("Coffre inaccessible".into())));
         assert_eq!(ui.port, None);
+
+        // Dépannage : profil réseau, adresses, appairage sans visiteur.
+        assert!(ui.apply(&Event::Network { public: Some(true) }));
+        let offer = Event::PairOffer {
+            offer: "nyxpair:v1:x".into(),
+            qr_svg: String::new(),
+            code: "123456".into(),
+            addrs: vec!["192.168.1.20:47420".into()],
+            expires_at_ms: 1,
+        };
+        assert!(ui.apply(&offer));
+        assert_eq!(ui.addrs, vec!["192.168.1.20:47420".to_string()]);
+        assert!(ui.apply(&Event::PairDone { result: Err("x".into()), nobody_came: true }));
+        assert!(ui.nobody_came);
+        assert!(!ui.apply(&Event::PairDone { result: Err("Appairage annulé".into()), nobody_came: false }));
+        assert!(ui.nobody_came, "une annulation ne prouve rien");
+        assert!(ui.apply(&Event::PairDone { result: Ok("Pixel".into()), nobody_came: false }));
+        assert!(!ui.nobody_came);
+        assert!(!ui.apply(&Event::PairVerify { code: "1".into(), device: "P".into() }));
+        assert!(!ui.apply(&Event::PairWaiting));
+    }
+
+    #[test]
+    fn section_depannage_pare_feu() {
+        let mut ui = DevicesUi { port: Some(47420), ..DevicesUi::default() };
+        let html = section_html(&ui);
+        assert!(html.contains("data-action=\"nyx://devices/firewall\""));
+        assert!(html.contains("Autoriser Nyx dans le pare-feu"));
+        assert!(html.contains("Type de profil réseau") && html.contains("administrateur"));
+        assert!(!html.contains("profil « Public » : Windows"), "pas d'alerte sans raison");
+        ui.public_network = Some(true);
+        ui.nobody_came = true;
+        ui.addrs = vec!["192.168.1.20:47420".into()];
+        let html = section_html(&ui);
+        assert!(html.contains("profil « Public » : Windows"));
+        assert!(html.contains("aucun téléphone n'a pu joindre ce PC"));
+        assert!(html.contains("192.168.1.20:47420 (port TCP 47420)"));
+        // Écoute impossible : dit pourquoi.
+        let err = section_html(&DevicesUi { error: Some("aucun port libre".into()), ..DevicesUi::default() });
+        assert!(err.contains("row-desc warn\">aucun port libre"));
     }
 
     #[test]

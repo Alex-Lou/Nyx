@@ -13,10 +13,16 @@ object NyxSync {
     /** Même bibliothèque que [NyxCore] (chargée par son initialiseur). */
     val loaded: Boolean get() = NyxCore.loaded
 
-    /** Bloquant : rejoint le PC de l'offre `nyxpair:v1:…` ; rend le code à comparer. */
+    /** Bloquant : rejoint le PC du QR `nyxpair:v1:…` ; rend directement le résultat (aucun code à comparer). */
     @JvmStatic external fun pairBegin(offer: String, deviceName: String): String?
 
-    /** Bloquant : réponse de l'utilisateur, rend le résultat final. */
+    /**
+     * Bloquant : saisie du code à 6 chiffres (adresse `ip[:port]` facultative,
+     * sinon recherche mDNS) ; rend le code de vérification à confirmer.
+     */
+    @JvmStatic external fun pairBeginCode(code: String, address: String, deviceName: String): String?
+
+    /** Bloquant : réponse à « Le code de l'ordinateur est-il … ? », rend le résultat final. */
     @JvmStatic external fun pairConfirm(yes: Boolean): String?
 
     @JvmStatic external fun pairCancel()

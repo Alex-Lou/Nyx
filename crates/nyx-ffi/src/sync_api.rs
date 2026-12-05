@@ -3,11 +3,15 @@
 //! logique de synchronisation vit dans `nyx-sync` ; ici on ne fait
 //! qu'orchestrer pour Kotlin :
 //!
-//! * **appairage en deux temps** ([`Pairing`]) : `pairBegin` lance
-//!   `pairing::accept` sur un thread Rust et rend la main dès que le code à
-//!   6 chiffres est connu (ou en cas d'échec) ; l'utilisateur compare ;
-//!   `pairConfirm(oui/non)` débloque le thread (canal) et attend le
-//!   résultat. Kotlin appelle les deux depuis un fil d'arrière-plan ;
+//! * **appairage** ([`Pairing`]) sur un thread Rust :
+//!   - QR (`pairBegin`) : `pairing::accept`, sans code à comparer ; rend
+//!     directement le résultat (associé, erreur, ou ordinateur injoignable) ;
+//!   - saisie du code (`pairBeginCode`) : `pairing::accept_manual` ; rend la
+//!     main dès que le code de vérification est connu (après le handshake,
+//!     au même moment que le PC) ; l'utilisateur répond, `pairConfirm(oui/
+//!     non)` débloque le thread (canal) et attend le résultat.
+//!
+//!   Kotlin appelle tout depuis un fil d'arrière-plan ;
 //! * **synchronisation** ([`sync_now`]) : découverte mDNS + session avec
 //!   chaque appareil trouvé, sur une connexion au coffre dédiée (le
 //!   `Vault` de la session n'est pas `Sync` et ne doit pas rester verrouillé
@@ -18,20 +22,28 @@
 //! connexion : un changement de mot de passe principal (rechiffrement)
 //! attend qu'aucune ne soit en cours.
 
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, TryLockError};
 use std::time::{Duration, Instant};
 
-use nyx_sync::{pairing, Profile, SyncEngine};
+use nyx_sync::{pairing, Profile, SyncEngine, SyncError};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use vault::{Key, Vault};
 
-/// Délai d'E/S pendant l'appairage (l'humain compare les codes).
+/// Délai d'E/S pendant l'appairage (un PC d'une version précédente fait
+/// encore comparer un code à son utilisateur avant de répondre).
 pub const PAIR_IO_TIMEOUT: Duration = Duration::from_secs(120);
-/// Attente de la réponse de l'utilisateur (< délai d'E/S du PC).
-pub const CONFIRM_TIMEOUT: Duration = Duration::from_secs(110);
+/// Attente de la réponse de l'utilisateur : la durée de l'offre (2 min).
+pub const CONFIRM_TIMEOUT: Duration = pairing::PAIR_TTL;
+/// Recherche mDNS du PC qui attend un téléphone (saisie du code) ; avec la
+/// connexion TCP, l'échec « injoignable » tombe en ~8 s au plus tôt.
+pub const BROWSE_PAIR: Duration = Duration::from_secs(6);
+/// Message quand personne n'a répondu à la question du code à temps.
+pub const PAIR_TIMEOUT_MESSAGE: &str = "Délai de 2 minutes dépassé : l'association a été annulée. Recommencez depuis l'ordinateur.";
 /// Recherche mDNS d'une synchronisation.
 pub const BROWSE: Duration = Duration::from_secs(3);
 /// Dernière synchronisation (réglage local, même clé que Windows).
@@ -56,31 +68,61 @@ fn now_ms() -> u64 {
     nyx_sync::hlc::now_millis()
 }
 
-// ── Appairage en deux temps ─────────────────────────────────────────────
+// ── Appairage ───────────────────────────────────────────────────────────
+
+/// Échec d'un appairage.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PairFail {
+    /// Message affichable tel quel.
+    Error(String),
+    /// Ordinateur introuvable ou injoignable : Kotlin remplace l'attente par
+    /// les explications (même Wi-Fi, réseau « Privé », pare-feu, VPN…) et
+    /// « Réessayer ».
+    Unreachable(String),
+}
+
+impl PairFail {
+    fn from_sync(e: &anyhow::Error) -> Self {
+        let message = nyx_sync::user_message(e);
+        match e.downcast_ref::<SyncError>() {
+            Some(SyncError::Unreachable) => Self::Unreachable(message),
+            _ => Self::Error(message),
+        }
+    }
+}
+
+impl From<String> for PairFail {
+    fn from(message: String) -> Self {
+        Self::Error(message)
+    }
+}
 
 /// État d'un appairage, tel que renvoyé à Kotlin.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PairState {
-    /// Connexion au PC en cours.
+    /// Recherche / connexion / handshake en cours.
     Connecting,
-    /// Canal établi : afficher `code`, attendre la réponse.
-    Confirm { code: String, pc: String },
+    /// Saisie du code : handshake fait, afficher le code de vérification
+    /// `code` (« Le code de l'ordinateur est-il … ? »), attendre la réponse.
+    Confirm { code: String },
     /// Réponse transmise, fin du protocole en cours.
     Finishing,
-    /// Terminé : nom du PC rejoint, ou message d'erreur.
-    Done(Result<String, String>),
+    /// Terminé : nom du PC rejoint, ou échec.
+    Done(Result<String, PairFail>),
 }
 
 impl PairState {
-    /// JSON pour Kotlin : `{"state":"confirm","code":…,"pc":…}`,
-    /// `{"state":"done","pc":…}`, `{"state":"error","message":…}`, ou
-    /// `{"state":"pending"}` (encore en cours à l'expiration de l'attente).
+    /// JSON pour Kotlin : `{"state":"confirm","code":…}`,
+    /// `{"state":"done","pc":…}`, `{"state":"error","message":…}`,
+    /// `{"state":"unreachable","message":…}`, ou `{"state":"pending"}`
+    /// (encore en cours à l'expiration de l'attente).
     pub fn to_json(&self) -> String {
         match self {
             Self::Connecting | Self::Finishing => json!({ "state": "pending" }),
-            Self::Confirm { code, pc } => json!({ "state": "confirm", "code": code, "pc": pc }),
+            Self::Confirm { code } => json!({ "state": "confirm", "code": code }),
             Self::Done(Ok(pc)) => json!({ "state": "done", "pc": pc }),
-            Self::Done(Err(message)) => json!({ "state": "error", "message": message }),
+            Self::Done(Err(PairFail::Error(message))) => json!({ "state": "error", "message": message }),
+            Self::Done(Err(PairFail::Unreachable(message))) => json!({ "state": "unreachable", "message": message }),
         }
         .to_string()
     }
@@ -92,26 +134,36 @@ pub struct Pairing {
     state: Mutex<PairState>,
     changed: Condvar,
     answer: Mutex<Option<Sender<bool>>>,
+    /// Personne n'a répondu à la question du code à temps.
+    timed_out: AtomicBool,
 }
 
 impl Pairing {
     /// Lance `run` sur un thread. `run` reçoit la fonction de confirmation
-    /// à passer au protocole : elle publie le code, puis attend
-    /// [`Pairing::answer`] (au plus `confirm_timeout`, refus sinon).
+    /// à passer au protocole : elle publie le code de vérification, puis
+    /// attend [`Pairing::answer`] (au plus `confirm_timeout`, refus sinon).
     pub fn start<R>(run: R, confirm_timeout: Duration) -> Arc<Self>
     where
-        R: FnOnce(&dyn Fn(&str, &str) -> bool) -> Result<String, String> + Send + 'static,
+        R: FnOnce(&dyn Fn(&str) -> bool) -> Result<String, PairFail> + Send + 'static,
     {
         let (tx, rx) = mpsc::channel::<bool>();
-        let me = Arc::new(Self { state: Mutex::new(PairState::Connecting), changed: Condvar::new(), answer: Mutex::new(Some(tx)) });
+        let me = Arc::new(Self {
+            state: Mutex::new(PairState::Connecting),
+            changed: Condvar::new(),
+            answer: Mutex::new(Some(tx)),
+            timed_out: AtomicBool::new(false),
+        });
         let worker = me.clone();
         let spawned = std::thread::Builder::new().name("nyx-pair".into()).spawn(move || {
-            let confirm = |code: &str, pc: &str| worker.await_answer(&rx, code, pc, confirm_timeout);
-            let result = run(&confirm);
+            let confirm = |code: &str| worker.await_answer(&rx, code, confirm_timeout);
+            let mut result = run(&confirm);
+            if result.is_err() && worker.timed_out.load(Ordering::SeqCst) {
+                result = Err(PairFail::Error(PAIR_TIMEOUT_MESSAGE.into()));
+            }
             worker.set(PairState::Done(result));
         });
         if spawned.is_err() {
-            me.set(PairState::Done(Err("Impossible de démarrer l'appairage".into())));
+            me.set(PairState::Done(Err(PairFail::Error("Impossible de démarrer l'appairage".into()))));
         }
         me
     }
@@ -129,10 +181,17 @@ impl Pairing {
         self.lock().clone()
     }
 
-    fn await_answer(&self, rx: &Receiver<bool>, code: &str, pc: &str, timeout: Duration) -> bool {
-        self.set(PairState::Confirm { code: code.to_string(), pc: pc.to_string() });
+    fn await_answer(&self, rx: &Receiver<bool>, code: &str, timeout: Duration) -> bool {
+        self.set(PairState::Confirm { code: code.to_string() });
         // Délai dépassé ou appairage abandonné : refus.
-        let yes = rx.recv_timeout(timeout).unwrap_or_default();
+        let yes = match rx.recv_timeout(timeout) {
+            Ok(yes) => yes,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                self.timed_out.store(true, Ordering::SeqCst);
+                false
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => false,
+        };
         self.set(PairState::Finishing);
         yes
     }
@@ -170,16 +229,60 @@ impl Pairing {
     }
 }
 
-/// Exécute `pairing::accept` sur une connexion dédiée au coffre.
-pub fn accept_offer(db: &Path, key: &Key, offer: &str, name: &str, confirm: &dyn Fn(&str, &str) -> bool) -> Result<String, String> {
+fn device_name(name: &str) -> &str {
+    if name.trim().is_empty() { "Téléphone" } else { name }
+}
+
+/// QR : exécute `pairing::accept` sur une connexion dédiée au coffre. Aucun
+/// code à comparer.
+pub fn accept_offer(db: &Path, key: &Key, offer: &str, name: &str) -> Result<String, PairFail> {
     let _busy = SYNC_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     let vault = Vault::open_with(db, key).map_err(|e| format!("Coffre inaccessible : {e:#}"))?;
-    let mut engine = SyncEngine::open(&vault).map_err(|e| nyx_sync::user_message(&e))?;
+    let mut engine = SyncEngine::open(&vault).map_err(|e| PairFail::from_sync(&e))?;
     engine.set_io_timeout(PAIR_IO_TIMEOUT);
-    let name = if name.trim().is_empty() { "Téléphone" } else { name };
-    pairing::accept(offer.trim(), &engine, name, |code, pc| confirm(code, &pc.name))
+    pairing::accept(offer.trim(), &engine, device_name(name)).map(|pc| pc.name).map_err(|e| PairFail::from_sync(&e))
+}
+
+/// Où joindre le PC pour la saisie du code : l'adresse tapée (`ip[:port]`),
+/// sinon son annonce mDNS `_nyx-pair._tcp` (le verrou multicast Wi-Fi est
+/// pris côté Kotlin). Rien trouvé : [`PairFail::Unreachable`].
+fn manual_addrs(address: &str, browse: Duration) -> Result<Vec<SocketAddr>, PairFail> {
+    if !address.trim().is_empty() {
+        let a = pairing::parse_manual_addr(address).map_err(|e| PairFail::from_sync(&e.into()))?;
+        return Ok(vec![a]);
+    }
+    let found = nyx_sync::discovery::browse_pairing(browse).unwrap_or_default();
+    if found.is_empty() {
+        return Err(PairFail::Unreachable(
+            "Aucun ordinateur Nyx en attente d'un téléphone sur ce réseau".into(),
+        ));
+    }
+    Ok(found)
+}
+
+/// Saisie du code : exécute `pairing::accept_manual` sur une connexion
+/// dédiée au coffre. `confirm(code_de_vérification)` pose la question.
+pub fn accept_code(
+    db: &Path,
+    key: &Key,
+    code: &str,
+    address: &str,
+    name: &str,
+    browse: Duration,
+    confirm: &dyn Fn(&str) -> bool,
+) -> Result<String, PairFail> {
+    // Code mal tapé : dit tout de suite, sans réseau.
+    if pairing::normalize_code(code).is_none() {
+        return Err(PairFail::from_sync(&SyncError::OfferInvalid("code").into()));
+    }
+    let _busy = SYNC_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let addrs = manual_addrs(address, browse)?;
+    let vault = Vault::open_with(db, key).map_err(|e| format!("Coffre inaccessible : {e:#}"))?;
+    let mut engine = SyncEngine::open(&vault).map_err(|e| PairFail::from_sync(&e))?;
+    engine.set_io_timeout(PAIR_IO_TIMEOUT);
+    pairing::accept_manual(code, &addrs, &engine, device_name(name), confirm)
         .map(|pc| pc.name)
-        .map_err(|e| nyx_sync::user_message(&e))
+        .map_err(|e| PairFail::from_sync(&e))
 }
 
 // ── Synchronisation ─────────────────────────────────────────────────────
@@ -285,16 +388,28 @@ pub fn current_pairing() -> Option<Arc<Pairing>> {
     PAIRING.lock().unwrap_or_else(|p| p.into_inner()).clone()
 }
 
-/// Démarre un appairage avec le coffre `db` (clé `key`, copie en mémoire
-/// du thread). Remplace un appairage précédent (annulé).
-pub fn begin_pairing(db: PathBuf, key: Key, offer: String, name: String) -> Arc<Pairing> {
+fn install<R>(run: R) -> Arc<Pairing>
+where
+    R: FnOnce(&dyn Fn(&str) -> bool) -> Result<String, PairFail> + Send + 'static,
+{
     let mut slot = PAIRING.lock().unwrap_or_else(|p| p.into_inner());
     if let Some(old) = slot.take() {
         old.cancel();
     }
-    let p = Pairing::start(move |confirm| accept_offer(&db, &key, &offer, &name, confirm), CONFIRM_TIMEOUT);
+    let p = Pairing::start(run, CONFIRM_TIMEOUT);
     *slot = Some(p.clone());
     p
+}
+
+/// QR scanné : démarre un appairage avec le coffre `db` (clé `key`, copie
+/// en mémoire du thread). Remplace un appairage précédent (annulé).
+pub fn begin_pairing(db: PathBuf, key: Key, offer: String, name: String) -> Arc<Pairing> {
+    install(move |_| accept_offer(&db, &key, &offer, &name))
+}
+
+/// Code saisi (et adresse facultative) : idem par la voie sans caméra.
+pub fn begin_pairing_code(db: PathBuf, key: Key, code: String, address: String, name: String) -> Arc<Pairing> {
+    install(move |confirm| accept_code(&db, &key, &code, &address, &name, BROWSE_PAIR, confirm))
 }
 
 #[cfg(test)]
@@ -310,16 +425,23 @@ mod tests {
         p
     }
 
+    /// Les tests réels partagent `PAIRING` et `SYNC_LOCK` (globaux).
+    static SERIAL: Mutex<()> = Mutex::new(());
+
+    fn err(m: &str) -> PairState {
+        PairState::Done(Err(PairFail::Error(m.into())))
+    }
+
     #[test]
     fn machine_a_etats_confirmee() {
         // Protocole simulé : publie le code, rend le nom du PC si accepté.
         let p = Pairing::start(
-            |confirm| if confirm("123456", "PC") { Ok("PC".into()) } else { Err("Appairage annulé".into()) },
+            |confirm| if confirm("123456") { Ok("PC".into()) } else { Err(PairFail::Error("Appairage annulé".into())) },
             Duration::from_secs(5),
         );
         let s = p.wait_code(Duration::from_secs(5));
-        assert_eq!(s, PairState::Confirm { code: "123456".into(), pc: "PC".into() });
-        assert_eq!(s.to_json(), r#"{"code":"123456","pc":"PC","state":"confirm"}"#);
+        assert_eq!(s, PairState::Confirm { code: "123456".into() });
+        assert_eq!(s.to_json(), r#"{"code":"123456","state":"confirm"}"#);
         let done = p.answer(true, Duration::from_secs(5));
         assert_eq!(done, PairState::Done(Ok("PC".into())));
         assert_eq!(done.to_json(), r#"{"pc":"PC","state":"done"}"#);
@@ -329,38 +451,43 @@ mod tests {
 
     #[test]
     fn machine_a_etats_refus_annulation_delai_echec() {
-        let run = |confirm: &dyn Fn(&str, &str) -> bool| {
-            if confirm("000111", "PC") {
+        let run = |confirm: &dyn Fn(&str) -> bool| {
+            if confirm("000111") {
                 Ok("PC".to_string())
             } else {
-                Err("Appairage annulé".to_string())
+                Err(PairFail::Error("Appairage annulé".to_string()))
             }
         };
         let p = Pairing::start(run, Duration::from_secs(5));
         p.wait_code(Duration::from_secs(5));
-        assert_eq!(p.answer(false, Duration::from_secs(5)), PairState::Done(Err("Appairage annulé".into())));
+        assert_eq!(p.answer(false, Duration::from_secs(5)), err("Appairage annulé"));
 
         let p = Pairing::start(run, Duration::from_secs(5));
         p.wait_code(Duration::from_secs(5));
         p.cancel();
         let s = p.wait_until(Duration::from_secs(5), |s| matches!(s, PairState::Done(_)));
-        assert_eq!(s, PairState::Done(Err("Appairage annulé".into())));
+        assert_eq!(s, err("Appairage annulé"));
 
-        // Personne ne répond : refus après le délai.
+        // Personne ne répond : refus après le délai, message explicite.
         let p = Pairing::start(run, Duration::from_millis(50));
         let s = p.answer_after_timeout();
-        assert_eq!(s, PairState::Done(Err("Appairage annulé".into())));
+        assert_eq!(s, err(PAIR_TIMEOUT_MESSAGE));
+        assert!(PAIR_TIMEOUT_MESSAGE.contains("2 minutes"));
 
         // Échec avant le code (offre illisible…) : l'étape 1 rend l'erreur.
-        let p = Pairing::start(|_| Err("Code illisible".into()), Duration::from_secs(5));
+        let p = Pairing::start(|_| Err(PairFail::Error("Code illisible".into())), Duration::from_secs(5));
         let s = p.wait_code(Duration::from_secs(5));
         assert_eq!(s.to_json(), r#"{"message":"Code illisible","state":"error"}"#);
+
+        // Injoignable : état distinct (écran d'aide + « Réessayer »).
+        let p = Pairing::start(|_| Err(PairFail::Unreachable("loin".into())), Duration::from_secs(5));
+        assert_eq!(p.wait_code(Duration::from_secs(5)).to_json(), r#"{"message":"loin","state":"unreachable"}"#);
 
         // Attente trop courte : « pending ».
         let p = Pairing::start(
             |_| {
                 std::thread::sleep(Duration::from_millis(300));
-                Err("x".into())
+                Err(PairFail::Error("x".into()))
             },
             Duration::from_secs(5),
         );
@@ -376,6 +503,7 @@ mod tests {
 
     #[test]
     fn appairage_reel_avec_un_pc_puis_liste_et_synchro() {
+        let _serial = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
         let (pc_db, phone_db) = (tmp("pc"), tmp("phone"));
         let lo = IpAddr::V4(Ipv4Addr::LOCALHOST);
         let listener = TcpListener::bind((lo, 0)).unwrap();
@@ -388,7 +516,7 @@ mod tests {
             e.set_device_name("Bureau").unwrap();
             let mut offer = pairing::Offer::new(&e, vec![lo], port).unwrap();
             offer_tx.send(offer.encode()).unwrap();
-            pairing::host(&e, &listener, &mut offer, |_, _| true).map(|d| d.name)
+            pairing::host(&e, &listener, &mut offer, |_| panic!("QR : rien à confirmer")).map(|d| d.name)
         });
         let offer = offer_rx.recv().unwrap();
 
@@ -401,15 +529,14 @@ mod tests {
         // Code illisible : l'étape 1 rend un message clair.
         let bad = begin_pairing(phone_db.clone(), Key::passphrase("tel"), "nyxpair:v1:%%%".into(), "x".into());
         let s = bad.wait_code(Duration::from_secs(5));
-        assert!(matches!(&s, PairState::Done(Err(m)) if m.contains("illisible")), "{s:?}");
+        assert!(matches!(&s, PairState::Done(Err(PairFail::Error(m))) if m.contains("illisible")), "{s:?}");
         assert_eq!(sync_now(&phone_db, &Key::passphrase("tel"), Duration::from_millis(10)).message, "Aucun appareil lié");
 
+        // QR : aucun code à comparer, « associé » directement.
         let p = begin_pairing(phone_db.clone(), Key::passphrase("tel"), format!("  {offer}\n"), "Pixel".into());
         let s = p.wait_code(Duration::from_secs(20));
-        let PairState::Confirm { code, pc } = s else { panic!("{s:?}") };
-        assert_eq!((code.len(), pc.as_str()), (6, "Bureau"));
-        assert!(try_sync_lock().is_none(), "rechiffrement bloqué pendant l'appairage");
-        assert_eq!(p.answer(true, Duration::from_secs(20)), PairState::Done(Ok("Bureau".into())));
+        assert_eq!(s, PairState::Done(Ok("Bureau".into())));
+        assert_eq!(s.to_json(), r#"{"pc":"Bureau","state":"done"}"#);
         assert_eq!(host.join().unwrap().unwrap(), "Pixel");
 
         let after: serde_json::Value = serde_json::from_str(&devices_json(&phone)).unwrap();
@@ -426,6 +553,63 @@ mod tests {
         assert!(revoke(&phone, "inconnu").is_err());
         let me = v.as_array().unwrap().iter().find(|d| d["me"] == true).unwrap()["id"].as_str().unwrap().to_string();
         assert!(revoke(&phone, &me).is_err(), "jamais soi-même");
+        drop(phone);
+        for db in [pc_db, phone_db] {
+            for ext in ["", "-wal", "-shm"] {
+                let _ = std::fs::remove_file(format!("{}{ext}", db.display()));
+            }
+        }
+    }
+
+    #[test]
+    fn appairage_par_saisie_du_code_avec_adresse() {
+        let _serial = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
+        let (pc_db, phone_db) = (tmp("man_pc"), tmp("man_phone"));
+        let lo = IpAddr::V4(Ipv4Addr::LOCALHOST);
+        let listener = TcpListener::bind((lo, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (code_tx, code_rx) = mpsc::channel();
+        let (sas_tx, sas_rx) = mpsc::channel();
+        let pc_path = pc_db.clone();
+        let host = std::thread::spawn(move || {
+            let v = Vault::open(&pc_path, "pc").unwrap();
+            let e = SyncEngine::open(&v).unwrap();
+            e.set_device_name("Bureau").unwrap();
+            let mut offer = pairing::Offer::new(&e, vec![lo], port).unwrap();
+            code_tx.send(offer.manual_code().to_string()).unwrap();
+            pairing::host(&e, &listener, &mut offer, |s| {
+                if let pairing::HostStep::Verify { sas, .. } = s {
+                    let _ = sas_tx.send(sas.to_string());
+                }
+            })
+            .map(|d| d.name)
+        });
+        let code = code_rx.recv().unwrap();
+        let key = || Key::passphrase("tel");
+        drop(Vault::open(&phone_db, "tel").unwrap());
+
+        // Code mal tapé : refusé tout de suite. Adresse illisible : idem.
+        let s = begin_pairing_code(phone_db.clone(), key(), "12 34".into(), String::new(), "x".into())
+            .wait_code(Duration::from_secs(5));
+        assert!(matches!(&s, PairState::Done(Err(PairFail::Error(m))) if m.contains("6 chiffres")), "{s:?}");
+        let s = begin_pairing_code(phone_db.clone(), key(), code.clone(), "pc.local".into(), "x".into())
+            .wait_code(Duration::from_secs(5));
+        assert!(matches!(&s, PairState::Done(Err(PairFail::Error(m))) if m.contains("Adresse")), "{s:?}");
+        // Port fermé : injoignable (écran d'aide).
+        let closed = TcpListener::bind((lo, 0)).unwrap().local_addr().unwrap();
+        let s = begin_pairing_code(phone_db.clone(), key(), code.clone(), closed.to_string(), "x".into())
+            .wait_code(Duration::from_secs(20));
+        assert!(matches!(&s, PairState::Done(Err(PairFail::Unreachable(_)))), "{s:?}");
+
+        let p = begin_pairing_code(phone_db.clone(), key(), code, format!("127.0.0.1:{port}"), "Pixel".into());
+        let s = p.wait_code(Duration::from_secs(20));
+        let PairState::Confirm { code: phone_sas } = s else { panic!("{s:?}") };
+        assert_eq!(phone_sas, sas_rx.recv_timeout(Duration::from_secs(5)).unwrap(), "même code, même moment");
+        assert!(try_sync_lock().is_none(), "rechiffrement bloqué pendant l'appairage");
+        assert_eq!(p.answer(true, Duration::from_secs(20)), PairState::Done(Ok("Bureau".into())));
+        assert_eq!(host.join().unwrap().unwrap(), "Pixel");
+        let phone = Vault::open(&phone_db, "tel").unwrap();
+        assert!(devices_json(&phone).contains("Bureau"));
         drop(phone);
         for db in [pc_db, phone_db] {
             for ext in ["", "-wal", "-shm"] {

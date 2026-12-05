@@ -83,8 +83,6 @@ pub enum ChromeMsg {
     /// Fermer le panneau ouvert (import, mot de passe, appairage — qui est
     /// alors annulé —, confirmation de retrait).
     CloseOverlay,
-    /// Appairage : « Les codes correspondent » (`yes`) ou « Annuler ».
-    PairAnswer { yes: bool },
     /// Confirmation du retrait d'un appareil lié (panneau `revoke`).
     ConfirmRevoke { id: String },
     /// Quitter Nyx (écran de déverrouillage).
@@ -208,9 +206,10 @@ impl MasterMode {
 pub enum PairStage {
     /// Offre en préparation (service occupé ou démarrage).
     Starting,
-    /// QR affiché, compte à rebours, attente du téléphone.
+    /// QR + code à saisir + adresse, compte à rebours, attente du téléphone.
     Waiting,
-    /// Téléphone connecté : comparer le code à 6 chiffres.
+    /// Saisie du code : téléphone connecté, « Vérifiez que le téléphone
+    /// affiche : … » ; c'est le téléphone qui confirme (ici : Annuler).
     Confirm,
     /// Terminé : `device` (succès) ou `error`.
     Done,
@@ -230,17 +229,22 @@ pub enum Overlay {
     /// Réglages : définir / changer / retirer le mot de passe principal.
     Master { mode: MasterMode, error: String },
     /// Appareils liés : ajout d'un téléphone. `qr` = SVG (affiché en image
-    /// `data:`), `offer` = même contenu à saisir à la main, `expires_at` en
-    /// ms depuis l'epoch (compte à rebours côté JS).
+    /// `data:`), `manual_code` = code à 6 chiffres à saisir sur un téléphone
+    /// sans caméra, `addrs` = `ip:port` du PC (dépannage), `expires_at` en
+    /// ms depuis l'epoch (compte à rebours côté JS), `code` = code de
+    /// vérification (étape `confirm`), `nobody_came` : expiré sans qu'aucun
+    /// téléphone n'ait pu se connecter (pare-feu probable).
     #[serde(rename_all = "camelCase")]
     Pairing {
         stage: PairStage,
         qr: String,
-        offer: String,
+        manual_code: String,
+        addrs: Vec<String>,
         expires_at: u64,
         code: String,
         device: String,
         error: String,
+        nobody_came: bool,
     },
     /// Appareils liés : confirmer le retrait de `name`.
     Revoke { id: String, name: String, error: String },
@@ -287,11 +291,13 @@ impl Overlay {
         Self::Pairing {
             stage: PairStage::Starting,
             qr: String::new(),
-            offer: String::new(),
+            manual_code: String::new(),
+            addrs: Vec::new(),
             expires_at: 0,
             code: String::new(),
             device: String::new(),
             error: String::new(),
+            nobody_came: false,
         }
     }
 
@@ -421,16 +427,13 @@ mod tests {
             ChromeMsg::parse(r#"{"cmd":"removeMaster","passphrase":"o"}"#),
             Some(ChromeMsg::RemoveMaster { .. })
         ));
-        assert_eq!(
-            ChromeMsg::parse(r#"{"cmd":"pairAnswer","yes":true}"#),
-            Some(ChromeMsg::PairAnswer { yes: true })
-        );
+        // Le PC ne valide plus rien : c'est le téléphone qui confirme.
+        assert!(ChromeMsg::parse(r#"{"cmd":"pairAnswer","yes":true}"#).is_none());
         assert_eq!(
             ChromeMsg::parse(r#"{"cmd":"confirmRevoke","id":"ab12"}"#),
             Some(ChromeMsg::ConfirmRevoke { id: "ab12".into() })
         );
-        assert!(!ChromeMsg::PairAnswer { yes: true }.allowed_while_locked());
-        assert!(ChromeMsg::parse(r#"{"cmd":"pairAnswer"}"#).is_none());
+        assert!(!ChromeMsg::ConfirmRevoke { id: "ab12".into() }.allowed_while_locked());
         assert_eq!(ChromeMsg::parse(r#"{"cmd":"menu","open":true}"#), Some(ChromeMsg::Menu { open: true }));
         assert_eq!(
             ChromeMsg::parse(r#"{"cmd":"menuItem","item":"zoomIn"}"#),
@@ -604,8 +607,9 @@ mod tests {
         let mut pairing = Overlay::pairing();
         pairing.set_error("x");
         let js = js_literal(&pairing);
-        assert!(js.starts_with(r#"{"kind":"pairing","stage":"starting","qr":"","#), "{js}");
+        assert!(js.starts_with(r#"{"kind":"pairing","stage":"starting","qr":"","manualCode":"","addrs":[],"#), "{js}");
         assert!(js.contains(r#""expiresAt":0"#) && js.contains(r#""error":"x""#), "{js}");
+        assert!(js.contains(r#""nobodyCame":false"#), "{js}");
         assert!(!pairing.is_locked_screen());
         let revoke = Overlay::Revoke { id: "a".into(), name: "<Tél>".into(), error: String::new() };
         let js = js_literal(&revoke);

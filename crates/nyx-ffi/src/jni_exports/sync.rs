@@ -16,13 +16,14 @@ use jni::JNIEnv;
 
 use super::vault::session;
 use super::{new_string, read_string};
-use crate::sync_api::{self, PairState};
+use crate::sync_api::{self, PairFail, PairState};
 
-/// Attente du code à 6 chiffres (connexion + handshake ; l'hôte peut être
-/// lent à répondre si le pare-feu hésite).
-const WAIT_CODE: Duration = Duration::from_secs(90);
-/// Attente de la fin après la réponse (le PC confirme de son côté).
-const WAIT_DONE: Duration = Duration::from_secs(150);
+/// Attente du résultat (QR) ou du code de vérification (saisie) :
+/// recherche + connexion (≤ ~14 s) + handshake ; un PC d'une version
+/// précédente peut encore faire confirmer un code à son utilisateur.
+const WAIT_CODE: Duration = Duration::from_secs(150);
+/// Attente de la fin après la réponse.
+const WAIT_DONE: Duration = Duration::from_secs(60);
 
 const LOCKED: &str = "Coffre verrouillé";
 
@@ -31,11 +32,12 @@ fn guarded<T>(fallback: T, f: impl FnOnce() -> T) -> T {
 }
 
 fn error_json(message: &str) -> String {
-    PairState::Done(Err(message.to_string())).to_json()
+    PairState::Done(Err(PairFail::Error(message.to_string()))).to_json()
 }
 
 /// `NyxSync.pairBegin(offer: String, deviceName: String): String` —
-/// bloquant. `{"state":"confirm","code","pc"}` ou `{"state":"error",…}`.
+/// bloquant, QR scanné. `{"state":"done","pc"}`, `{"state":"error",…}` ou
+/// `{"state":"unreachable",…}` (aucun code à comparer).
 #[no_mangle]
 pub extern "system" fn Java_io_nyx_browser_NyxSync_pairBegin<'l>(
     mut env: JNIEnv<'l>,
@@ -47,6 +49,27 @@ pub extern "system" fn Java_io_nyx_browser_NyxSync_pairBegin<'l>(
     let json = guarded(error_json("Opération impossible"), || {
         let Some((db, key)) = session().sync_target() else { return error_json(LOCKED) };
         sync_api::begin_pairing(db, key, offer, name).wait_code(WAIT_CODE).to_json()
+    });
+    new_string(&mut env, &json)
+}
+
+/// `NyxSync.pairBeginCode(code: String, address: String, deviceName:
+/// String): String` — bloquant, saisie du code (adresse facultative, sinon
+/// mDNS). `{"state":"confirm","code"}` (code de vérification, après le
+/// handshake), ou `done` / `error` / `unreachable`.
+#[no_mangle]
+pub extern "system" fn Java_io_nyx_browser_NyxSync_pairBeginCode<'l>(
+    mut env: JNIEnv<'l>,
+    _c: JClass<'l>,
+    code: JString<'l>,
+    address: JString<'l>,
+    name: JString<'l>,
+) -> jstring {
+    let (code, address, name) =
+        (read_string(&mut env, &code), read_string(&mut env, &address), read_string(&mut env, &name));
+    let json = guarded(error_json("Opération impossible"), || {
+        let Some((db, key)) = session().sync_target() else { return error_json(LOCKED) };
+        sync_api::begin_pairing_code(db, key, code, address, name).wait_code(WAIT_CODE).to_json()
     });
     new_string(&mut env, &json)
 }

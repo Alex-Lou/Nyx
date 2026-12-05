@@ -14,7 +14,7 @@ use crate::devices::DeviceOp;
 use crate::ipc::{Overlay, PairStage};
 use crate::nav;
 use crate::sync_service::{Cmd, Config, Event, Service};
-use crate::{adblock, store};
+use crate::{adblock, firewall, store};
 
 /// Attente maximale de l'arrêt du service avant un changement de clé du
 /// coffre (une session en cours est bornée par ses délais d'E/S).
@@ -64,34 +64,47 @@ impl App {
         let was_syncing = self.devices.syncing;
         let view_changed = self.devices.apply(&event);
         match event {
-            Event::PairOffer { offer: text, qr_svg, expires_at_ms } => {
-                if let Some(Overlay::Pairing { stage, qr, offer, expires_at, .. }) = &mut self.overlay {
+            Event::PairOffer { qr_svg, code, addrs: a, expires_at_ms, .. } => {
+                if let Some(Overlay::Pairing { stage, qr, manual_code, addrs, expires_at, .. }) = &mut self.overlay {
                     *stage = PairStage::Waiting;
                     *qr = qr_svg;
-                    *offer = text;
+                    *manual_code = code;
+                    *addrs = a;
                     *expires_at = expires_at_ms;
                 }
                 self.push_state();
             }
-            Event::PairCode { code: c, device: d } => {
+            Event::PairVerify { code: c, device: d } => {
                 match &mut self.overlay {
                     Some(Overlay::Pairing { stage, code, device, .. }) => {
                         *stage = PairStage::Confirm;
                         *code = c;
                         *device = d;
                     }
-                    // Panneau fermé entre-temps : refus.
+                    // Panneau fermé entre-temps : l'appairage est annulé.
                     _ => {
-                        self.send_sync(Cmd::PairAnswer(false));
+                        self.send_sync(Cmd::PairCancel);
                     }
                 }
                 self.push_state();
             }
-            Event::PairDone(result) => {
-                if let Some(Overlay::Pairing { stage, device, error, qr, offer, .. }) = &mut self.overlay {
+            Event::PairWaiting => {
+                if let Some(Overlay::Pairing { stage, code, device, .. }) = &mut self.overlay {
+                    *stage = PairStage::Waiting;
+                    code.clear();
+                    device.clear();
+                }
+                self.push_state();
+            }
+            Event::PairDone { result, nobody_came: none } => {
+                if let Some(Overlay::Pairing { stage, device, error, qr, manual_code, code, nobody_came, .. }) =
+                    &mut self.overlay
+                {
                     *stage = PairStage::Done;
                     qr.clear();
-                    offer.clear();
+                    manual_code.clear();
+                    code.clear();
+                    *nobody_came = none;
                     match result {
                         Ok(name) => *device = name,
                         Err(e) => *error = e,
@@ -117,7 +130,7 @@ impl App {
                     self.toast(&text);
                 }
             }
-            Event::Listening { .. } | Event::Devices(_) | Event::LastSync(_) => {}
+            Event::Listening { .. } | Event::Devices(_) | Event::LastSync(_) | Event::Network { .. } => {}
         }
         if view_changed {
             self.reload_pages(&["nyx://settings"]);
@@ -154,7 +167,8 @@ impl App {
 
     pub(super) fn on_devices_action(&mut self, url: &str) {
         let Some(op) = DeviceOp::parse(url) else { return };
-        if self.sync.is_none() {
+        // Le pare-feu se règle même service arrêté (écoute impossible).
+        if self.sync.is_none() && op != DeviceOp::Firewall {
             let why = self.devices.error.clone().unwrap_or_else(|| "service arrêté".into());
             return self.toast(&format!("Synchronisation indisponible : {why}"));
         }
@@ -162,6 +176,19 @@ impl App {
             DeviceOp::Pair => {
                 self.set_overlay(Some(Overlay::pairing()));
                 self.send_sync(Cmd::Pair);
+            }
+            DeviceOp::Firewall => {
+                // Jamais d'élévation silencieuse : Windows affiche son invite
+                // UAC, l'utilisateur décide.
+                let msg = match firewall::request_allow() {
+                    firewall::AllowOutcome::Launched => {
+                        "Pare-feu Windows : Nyx est maintenant autorisé sur les réseaux privés".to_string()
+                    }
+                    firewall::AllowOutcome::Refused => {
+                        format!("Autorisation non accordée. À la main : {}", firewall::MANUAL_STEPS)
+                    }
+                };
+                self.toast(&msg);
             }
             DeviceOp::Sync => {
                 self.devices.syncing = true;
@@ -181,24 +208,6 @@ impl App {
     }
 
     // ── Panneaux du chrome ──────────────────────────────────────────────
-
-    /// « Les codes correspondent » / « Annuler » (étape de confirmation).
-    pub(super) fn on_pair_answer(&mut self, yes: bool) {
-        if !matches!(self.overlay, Some(Overlay::Pairing { stage: PairStage::Confirm, .. })) {
-            return;
-        }
-        self.send_sync(Cmd::PairAnswer(yes));
-        if yes {
-            // Finalisation : le service répondra par `PairDone`.
-            if let Some(Overlay::Pairing { stage, .. }) = &mut self.overlay {
-                *stage = PairStage::Starting;
-            }
-            self.push_state();
-        } else {
-            self.set_overlay(None);
-            self.toast("Appairage annulé");
-        }
-    }
 
     pub(super) fn on_confirm_revoke(&mut self, id: String) {
         if !matches!(&self.overlay, Some(Overlay::Revoke { id: shown, .. }) if *shown == id) {

@@ -40,9 +40,12 @@ object SyncRepo {
     data class Last(val atMs: Long, val ok: Boolean, val message: String, val changed: Boolean)
 
     sealed class PairResult {
-        data class Confirm(val code: String, val pc: String) : PairResult()
+        /** Saisie du code : « Le code de l'ordinateur est-il [code] ? ». */
+        data class Confirm(val code: String) : PairResult()
         data class Done(val pc: String) : PairResult()
         data class Error(val message: String) : PairResult()
+        /** Ordinateur introuvable / injoignable : explications + « Réessayer ». */
+        data class Unreachable(val message: String) : PairResult()
     }
 
     private val available: Boolean get() = NyxSync.loaded && VaultRepo.isOpen
@@ -162,27 +165,40 @@ object SyncRepo {
         background(io, { NyxSync.revoke(id).orEmpty() }, done)
     }
 
-    // ── Appairage (deux temps) ───────────────────────────────────────────
+    // ── Appairage ────────────────────────────────────────────────────────
 
     private fun parsePair(json: String?): PairResult = try {
         val o = JSONObject(json ?: "{}")
         when (o.optString("state")) {
-            "confirm" -> PairResult.Confirm(o.optString("code"), o.optString("pc"))
+            "confirm" -> PairResult.Confirm(o.optString("code"))
             "done" -> PairResult.Done(o.optString("pc"))
-            "pending" -> PairResult.Error("Le PC ne répond pas. Vérifiez que les deux appareils sont sur le même Wi-Fi.")
-            else -> PairResult.Error(o.optString("message").ifEmpty { "Appairage impossible" })
+            "unreachable" -> PairResult.Unreachable(o.optString("message"))
+            "pending" -> PairResult.Error("L'ordinateur ne répond plus. Recommencez l'association.")
+            else -> PairResult.Error(o.optString("message").ifEmpty { "Association impossible" })
         }
     } catch (e: JSONException) {
-        PairResult.Error("Appairage impossible")
+        PairResult.Error("Association impossible")
     }
 
-    /** Étape 1 : connexion au PC, rend le code à 6 chiffres (ou l'erreur). */
+    /** QR scanné : connexion au PC et association, sans code à comparer. */
     fun pairBegin(offer: String, deviceName: String, done: (PairResult) -> Unit) {
         if (!available) return done(PairResult.Error(UNAVAILABLE))
         background(pairIo, { parsePair(NyxSync.pairBegin(offer, deviceName)) }, done)
     }
 
-    /** Étape 2 : réponse de l'utilisateur, rend le résultat final. */
+    /**
+     * Code saisi : recherche du PC (mDNS, verrou multicast) ou [address]
+     * tapée, handshake, puis rend le code de vérification (ou l'erreur).
+     */
+    fun pairBeginCode(context: Context, code: String, address: String, deviceName: String, done: (PairResult) -> Unit) {
+        if (!available) return done(PairResult.Error(UNAVAILABLE))
+        val app = context.applicationContext
+        background(pairIo, {
+            withMulticast(app) { parsePair(NyxSync.pairBeginCode(code, address, deviceName)) }
+        }, done)
+    }
+
+    /** Réponse de l'utilisateur au code de vérification, rend le résultat final. */
     fun pairConfirm(yes: Boolean, done: (PairResult) -> Unit) {
         if (!NyxSync.loaded) return done(PairResult.Error(UNAVAILABLE))
         background(pairIo, { parsePair(NyxSync.pairConfirm(yes)) }, done)

@@ -1,5 +1,6 @@
 //! Bout en bout sur 127.0.0.1 : deux (ou trois) coffres SQLCipher
-//! temporaires, appairage réel (Noise XXpsk3), synchronisations réelles
+//! temporaires, appairage réel (QR : Noise XXpsk3 ; saisie : Noise XX + code
+//! de vérification à engagement), synchronisations réelles
 //! (Noise KK), modifications concurrentes, convergence, attaques.
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -46,8 +47,9 @@ fn sync_err(e: &anyhow::Error) -> Option<SyncError> {
     e.downcast_ref::<SyncError>().cloned()
 }
 
-/// Appaire `guest` au profil de `host` ; vérifie que les deux codes affichés
-/// sont identiques. Retourne (appareil vu par l'hôte, hôte vu par l'invité).
+/// Appaire `guest` au profil de `host` par le QR : aucun code à comparer,
+/// le PC ne montre aucune étape intermédiaire. Retourne (appareil vu par
+/// l'hôte, hôte vu par l'invité).
 fn pair(host: &Tmp, guest: &Tmp, guest_name: &str) -> (Device, Device) {
     let listener = TcpListener::bind((LOCAL, 0)).unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -58,31 +60,78 @@ fn pair(host: &Tmp, guest: &Tmp, guest_name: &str) -> (Device, Device) {
         let e = engine(&v);
         let mut offer = Offer::new(&e, vec![LOCAL], port).unwrap();
         qr_tx.send(offer.encode()).unwrap();
-        let mut code = String::new();
-        let dev = pairing::host(&e, &listener, &mut offer, |c, _| {
-            code = c.to_string();
-            true
-        });
+        let dev = pairing::host(&e, &listener, &mut offer, |s| panic!("QR : aucune étape à afficher ({s:?})"));
         // Usage unique : la même offre ne resert pas.
-        let again = pairing::host(&e, &listener, &mut offer, |_, _| true).unwrap_err();
+        let again = pairing::host(&e, &listener, &mut offer, |_| {}).unwrap_err();
         assert_eq!(sync_err(&again), Some(SyncError::TokenUsed));
-        (dev.unwrap(), code)
+        dev.unwrap()
     });
     let qr = qr_rx.recv().unwrap();
     let v = guest.vault();
     let e = engine(&v);
-    let mut guest_code = String::new();
-    let host_dev = pairing::accept(&qr, &e, guest_name, |c, _| {
-        guest_code = c.to_string();
-        true
-    })
-    .expect("accept");
-    let (guest_dev, host_code) = h.join().unwrap();
-    assert_eq!(host_code.len(), 6);
-    assert_eq!(host_code, guest_code, "codes de confirmation identiques");
+    let host_dev = pairing::accept(&qr, &e, guest_name).expect("accept");
+    let guest_dev = h.join().unwrap();
     assert_eq!(guest_dev.device_id, v.device_id());
     assert_eq!(guest_dev.name, guest_name);
     (guest_dev, host_dev)
+}
+
+/// Ce que le PC a montré pendant un appairage par saisie.
+#[derive(Debug, Default)]
+struct Shown {
+    sas: Vec<(String, String)>,
+    waiting: usize,
+}
+
+/// Lance l'hôte (offre de `ttl`) sur un thread ; rend le code à saisir,
+/// l'adresse, et la poignée (résultat, étapes montrées, offre encore
+/// valide, nombre d'appareils du PC).
+#[allow(clippy::type_complexity)]
+fn host_manual(
+    host: &Tmp,
+    ttl: Duration,
+) -> (String, std::net::SocketAddr, thread::JoinHandle<(anyhow::Result<Device>, Shown, bool, usize)>) {
+    let listener = TcpListener::bind((LOCAL, 0)).unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (tx, rx) = mpsc::channel();
+    let path = host.0.clone();
+    let h = thread::spawn(move || {
+        let v = Vault::open(&path, "pw").unwrap();
+        let e = engine(&v);
+        let mut offer = Offer::with_ttl(&e, vec![LOCAL], addr.port(), ttl).unwrap();
+        tx.send(offer.manual_code().to_string()).unwrap();
+        let mut shown = Shown::default();
+        let r = pairing::host(&e, &listener, &mut offer, |s| match s {
+            pairing::HostStep::Verify { sas, device } => shown.sas.push((sas.to_string(), device.name.clone())),
+            pairing::HostStep::Waiting => shown.waiting += 1,
+        });
+        (r, shown, offer.is_valid(), e.devices().unwrap().len())
+    });
+    (rx.recv().unwrap(), addr, h)
+}
+
+/// Appairage par saisie : le téléphone voit le même code de vérification
+/// que le PC, confirme, et seulement alors le code saisi part.
+fn pair_manual(host: &Tmp, guest: &Tmp, guest_name: &str) -> (Device, Device) {
+    let (code, addr, h) = host_manual(host, pairing::PAIR_TTL);
+    let v = guest.vault();
+    let e = engine(&v);
+    let mut seen = String::new();
+    let typed = format!("{} {}", &code[..3], &code[3..]);
+    let pc = pairing::accept_manual(&typed, &[addr], &e, guest_name, |sas| {
+        seen = sas.to_string();
+        true
+    })
+    .expect("accept_manual");
+    let (r, shown, valid, n) = h.join().unwrap();
+    let dev = r.expect("host");
+    assert_eq!(shown.sas.len(), 1, "un seul code de vérification affiché");
+    assert_eq!(shown.sas[0], (seen.clone(), guest_name.to_string()), "même code des deux côtés");
+    assert_eq!(seen.len(), 6);
+    assert_eq!(shown.waiting, 0);
+    assert!(!valid, "offre consommée");
+    assert_eq!(n, 2);
+    (dev, pc)
 }
 
 /// `client` se synchronise avec `server`, joint par IP « manuelle » : le
@@ -245,7 +294,7 @@ fn mauvais_jeton_echoue_et_limite_les_essais() {
         let e = engine(&v);
         let mut offer = Offer::new(&e, vec![LOCAL], port).unwrap();
         qr_tx.send(offer.encode()).unwrap();
-        let r = pairing::host(&e, &listener, &mut offer, |_, _| panic!("aucun canal ne doit s'établir"));
+        let r = pairing::host(&e, &listener, &mut offer, |_| panic!("aucun canal ne doit s'établir"));
         (r.map(|_| ()), offer.is_valid(), offer.failures(), engine(&v).devices().unwrap().len())
     });
     let qr = qr_rx.recv().unwrap();
@@ -256,8 +305,8 @@ fn mauvais_jeton_echoue_et_limite_les_essais() {
     let v = attacker.vault();
     let e = engine(&v);
     for _ in 0..pairing::MAX_ATTEMPTS {
-        let err = pairing::accept(&forged, &e, "intrus", |_, _| true).unwrap_err();
-        assert!(sync_err(&err).is_some(), "erreur typée attendue : {err:?}");
+        let err = pairing::accept(&forged, &e, "intrus").unwrap_err();
+        assert_eq!(sync_err(&err), Some(SyncError::HandshakeFailed), "mauvais PSK : {err:?}");
     }
     let (r, valid, failures, n) = h.join().unwrap();
     assert_eq!(sync_err(&r.unwrap_err()), Some(SyncError::TooManyAttempts));
@@ -265,7 +314,7 @@ fn mauvais_jeton_echoue_et_limite_les_essais() {
     assert_eq!(failures, pairing::MAX_ATTEMPTS);
     assert_eq!(n, 1, "personne n'a été ajouté");
     // Même le vrai jeton ne sert plus.
-    let err = pairing::accept(&qr, &e, "tardif", |_, _| true).unwrap_err();
+    let err = pairing::accept(&qr, &e, "tardif").unwrap_err();
     assert!(err.chain().any(|c| c.to_string().contains("connexion")) || sync_err(&err).is_some());
     assert_eq!(engine(&v).devices().unwrap().len(), 1);
 }
@@ -279,11 +328,11 @@ fn offre_expiree_refusee() {
     let port = listener.local_addr().unwrap().port();
     let mut offer = Offer::with_ttl(&e, vec![LOCAL], port, Duration::ZERO).unwrap();
     assert!(!offer.is_valid());
-    let err = pairing::host(&e, &listener, &mut offer, |_, _| true).unwrap_err();
+    let err = pairing::host(&e, &listener, &mut offer, |_| {}).unwrap_err();
     assert_eq!(sync_err(&err), Some(SyncError::OfferExpired));
     let phone = Tmp::new("exp_phone");
     let pv = phone.vault();
-    let err = pairing::accept(&offer.encode(), &engine(&pv), "x", |_, _| true).unwrap_err();
+    let err = pairing::accept(&offer.encode(), &engine(&pv), "x").unwrap_err();
     assert_eq!(sync_err(&err), Some(SyncError::OfferExpired));
     // TTL plafonné à 5 min.
     let o = Offer::with_ttl(&e, vec![LOCAL], port, Duration::from_secs(3600)).unwrap();
@@ -309,7 +358,7 @@ fn appairage_annulable_pendant_l_attente() {
             polls.set(polls.get() + 1);
             polls.get() > 3
         },
-        |_, _| true,
+        |_| {},
     )
     .unwrap_err();
     assert_eq!(sync_err(&err), Some(SyncError::Rejected));
@@ -319,30 +368,136 @@ fn appairage_annulable_pendant_l_attente() {
 }
 
 #[test]
-fn refus_utilisateur_n_ajoute_personne() {
-    let (pc, phone) = (Tmp::new("rej_pc"), Tmp::new("rej_phone"));
-    let listener = TcpListener::bind((LOCAL, 0)).unwrap();
-    let port = listener.local_addr().unwrap().port();
-    let (qr_tx, qr_rx) = mpsc::channel();
-    let path = pc.0.clone();
-    let h = thread::spawn(move || {
-        let v = Vault::open(&path, "pw").unwrap();
-        let e = engine(&v);
-        let mut offer = Offer::new(&e, vec![LOCAL], port).unwrap();
-        qr_tx.send(offer.encode()).unwrap();
-        let r = pairing::host(&e, &listener, &mut offer, |_, _| true);
-        (r.map(|_| ()), e.devices().unwrap().len())
-    });
-    let qr = qr_rx.recv().unwrap();
+fn saisie_du_code_puis_synchronisation() {
+    let (pc, phone) = (Tmp::new("man_pc"), Tmp::new("man_phone"));
+    let (phone_dev, pc_dev) = pair_manual(&pc, &phone, "Pixel");
+    assert_eq!(phone_dev.device_id, phone.vault().device_id());
+    assert_eq!(pc_dev.device_id, pc.vault().device_id());
+    pc.vault().add_bookmark(&Bookmark::new("https://pc.fr", "PC")).unwrap();
+    let (_, c) = sync(&pc, &phone);
+    assert_eq!(c.peer.device_id, pc_dev.device_id);
+    assert!(phone.vault().list_bookmarks().unwrap().iter().any(|b| b.url == "https://pc.fr"));
+}
+
+#[test]
+fn saisie_codes_differents_annule_tout() {
+    let (pc, phone) = (Tmp::new("sas_pc"), Tmp::new("sas_phone"));
+    let (code, addr, h) = host_manual(&pc, pairing::PAIR_TTL);
     let v = phone.vault();
     let e = engine(&v);
     let before = e.profile().unwrap().discovery_tag();
-    let err = pairing::accept(&qr, &e, "Pixel", |_, _| false).unwrap_err();
-    assert_eq!(sync_err(&err), Some(SyncError::Rejected));
-    let (r, n) = h.join().unwrap();
-    assert_eq!(sync_err(&r.unwrap_err()), Some(SyncError::Rejected));
-    assert_eq!(n, 1);
+    let err = pairing::accept_manual(&code, &[addr], &e, "Pixel", |_| false).unwrap_err();
+    assert_eq!(sync_err(&err), Some(SyncError::SasMismatch));
+    let (r, shown, valid, n) = h.join().unwrap();
+    assert_eq!(sync_err(&r.unwrap_err()), Some(SyncError::SasMismatch));
+    assert_eq!(shown.sas.len(), 1);
+    assert!(!valid, "offre invalidée : interception probable");
+    assert_eq!(n, 1, "personne n'a été ajouté");
     assert_eq!(e.profile().unwrap().discovery_tag(), before, "profil du téléphone inchangé");
+}
+
+#[test]
+fn saisie_mauvais_code_puis_bon_code() {
+    let (pc, phone) = (Tmp::new("bad_pc"), Tmp::new("bad_phone"));
+    let (code, addr, h) = host_manual(&pc, pairing::PAIR_TTL);
+    let wrong = format!("{:06}", (code.parse::<u32>().unwrap() + 1) % 1_000_000);
+    let v = phone.vault();
+    let e = engine(&v);
+    let err = pairing::accept_manual(&wrong, &[addr], &e, "Pixel", |_| true).unwrap_err();
+    assert_eq!(sync_err(&err), Some(SyncError::WrongCode));
+    assert_eq!(e.devices().unwrap().len(), 1);
+    // Code mal formé : refusé avant tout réseau.
+    let err = pairing::accept_manual("12345", &[addr], &e, "Pixel", |_| true).unwrap_err();
+    assert_eq!(sync_err(&err), Some(SyncError::OfferInvalid("code")));
+    // Le PC est revenu à l'attente : le bon code passe.
+    let pc_dev = pairing::accept_manual(&code, &[addr], &e, "Pixel", |_| true).expect("bon code");
+    let (r, shown, _, n) = h.join().unwrap();
+    assert_eq!(r.unwrap().name, "Pixel");
+    assert_eq!((shown.sas.len(), shown.waiting), (2, 1));
+    assert_eq!(n, 2);
+    assert_eq!(e.devices().unwrap().len(), 2);
+    assert!(e.devices().unwrap().iter().any(|d| d.device_id == pc_dev.device_id));
+}
+
+#[test]
+fn saisie_trop_de_mauvais_codes_invalide_l_offre() {
+    let (pc, intruder) = (Tmp::new("brute_pc"), Tmp::new("brute_att"));
+    let (code, addr, h) = host_manual(&pc, pairing::PAIR_TTL);
+    let v = intruder.vault();
+    let e = engine(&v);
+    let mut guess = code.parse::<u32>().unwrap();
+    for _ in 0..pairing::MAX_ATTEMPTS {
+        guess = (guess + 1) % 1_000_000;
+        let err = pairing::accept_manual(&format!("{guess:06}"), &[addr], &e, "intrus", |_| true).unwrap_err();
+        assert_eq!(sync_err(&err), Some(SyncError::WrongCode));
+    }
+    let (r, shown, valid, n) = h.join().unwrap();
+    assert_eq!(sync_err(&r.unwrap_err()), Some(SyncError::TooManyAttempts));
+    assert_eq!(shown.waiting, pairing::MAX_ATTEMPTS as usize);
+    assert!(!valid);
+    assert_eq!(n, 1);
+    // Même le bon code ne sert plus.
+    assert!(pairing::accept_manual(&code, &[addr], &e, "intrus", |_| true).is_err());
+}
+
+/// Un faux PC (l'attaquant, avec sa propre offre) se met sur le chemin du
+/// téléphone. Son code de vérification ne correspond pas à l'écran du vrai
+/// PC : l'utilisateur répond « Non » et le code saisi ne part JAMAIS
+/// (le faux PC reçoit un refus, pas un code).
+#[test]
+fn faux_pc_ne_recoit_jamais_le_code() {
+    let (fake, phone) = (Tmp::new("fake_pc"), Tmp::new("fake_phone"));
+    let (fake_code, addr, h) = host_manual(&fake, pairing::PAIR_TTL);
+    let v = phone.vault();
+    let e = engine(&v);
+    let real_code = format!("{:06}", (fake_code.parse::<u32>().unwrap() + 500_000) % 1_000_000);
+    let err = pairing::accept_manual(&real_code, &[addr], &e, "Pixel", |_| false).unwrap_err();
+    assert_eq!(sync_err(&err), Some(SyncError::SasMismatch));
+    let (r, _, _, n) = h.join().unwrap();
+    assert_eq!(sync_err(&r.unwrap_err()), Some(SyncError::SasMismatch), "refus reçu, pas de code");
+    assert_eq!(n, 1);
+    assert_eq!(e.devices().unwrap().len(), 1);
+}
+
+#[test]
+fn saisie_delai_de_l_offre_depasse_pendant_la_verification() {
+    let (pc, phone) = (Tmp::new("late_pc"), Tmp::new("late_phone"));
+    let (code, addr, h) = host_manual(&pc, Duration::from_secs(2));
+    let v = phone.vault();
+    let e = engine(&v);
+    let r = pairing::accept_manual(&code, &[addr], &e, "Pixel", |_| {
+        thread::sleep(Duration::from_secs(3));
+        true
+    });
+    assert!(r.is_err());
+    let (r, shown, valid, n) = h.join().unwrap();
+    assert_eq!(sync_err(&r.unwrap_err()), Some(SyncError::OfferExpired));
+    assert_eq!(shown.sas.len(), 1);
+    assert!(!valid);
+    assert_eq!(n, 1);
+    assert_eq!(e.devices().unwrap().len(), 1);
+}
+
+#[test]
+fn ordinateur_injoignable_signale_vite() {
+    let phone = Tmp::new("unreach_phone");
+    let v = phone.vault();
+    let e = engine(&v);
+    // Port fermé : connexion refusée.
+    let closed = TcpListener::bind((LOCAL, 0)).unwrap().local_addr().unwrap();
+    let t = std::time::Instant::now();
+    let err = pairing::accept_manual("123456", &[closed], &e, "Pixel", |_| true).unwrap_err();
+    assert_eq!(sync_err(&err), Some(SyncError::Unreachable));
+    let err = pairing::accept_manual("123456", &[], &e, "Pixel", |_| true).unwrap_err();
+    assert_eq!(sync_err(&err), Some(SyncError::Unreachable), "rien trouvé");
+    // Même chose par le QR.
+    let pc = Tmp::new("unreach_pc");
+    let pv = pc.vault();
+    let offer = Offer::new(&engine(&pv), vec![LOCAL], closed.port()).unwrap();
+    let err = pairing::accept(&offer.encode(), &e, "Pixel").unwrap_err();
+    assert_eq!(sync_err(&err), Some(SyncError::Unreachable));
+    assert!(t.elapsed() <= pairing::CONNECT_BUDGET * 2);
+    assert!(nyx_sync::user_message(&err).contains("joindre"));
 }
 
 #[test]
@@ -415,7 +570,7 @@ fn manual_ip_cible_le_bon_pair_parmi_plusieurs() {
     // PC appairé à deux appareils ; le téléphone sert, la tablette n'est pas
     // en ligne : `sync_with(addr, None)` essaie les clés et trouve le bon.
     let (pc, phone, tablet) = (Tmp::new("man_pc"), Tmp::new("man_phone"), Tmp::new("man_tab"));
-    pair(&pc, &tablet, "Tablette");
+    pair_manual(&pc, &tablet, "Tablette");
     pair(&pc, &phone, "Téléphone");
     let (s, c) = sync(&phone, &pc);
     assert_eq!(c.peer.device_id, phone.vault().device_id());

@@ -102,16 +102,20 @@
   </form>
 </section>
 
-<!-- Appareils liés : ajout d'un téléphone (QR + code) / retrait confirmé. -->
+<!-- Appareils liés : ajout d'un téléphone (QR, ou code à saisir puis code de
+     vérification) / retrait confirmé. Une étape à la fois, Annuler toujours. -->
 <section id="pair" hidden>
   <div class="card" role="dialog" aria-modal="true" aria-labelledby="pair-title">
     <h1 id="pair-title"></h1>
     <p id="pair-sub" class="sub"></p>
     <img id="pair-qr" alt="Code QR d'appairage à scanner avec le téléphone" width="232" height="232">
-    <p id="pair-timer" class="sub small"></p>
-    <p id="pair-offer-label" class="sub small">Ou, sur le téléphone, « Saisir le code » :</p>
-    <code id="pair-offer"></code>
+    <div id="pair-manual" class="pair-manual">
+      <span class="sub small">Pas de caméra ? Sur le téléphone, « Saisir le code » :</span>
+      <span id="pair-manual-code" class="pair-manual-code"></span>
+    </div>
+    <p id="pair-addr" class="sub small"></p>
     <p id="pair-code" class="pair-code" aria-live="polite"></p>
+    <p id="pair-timer" class="sub small"></p>
     <p id="pair-hint" class="sub small"></p>
     <p id="pair-error" class="error" role="alert"></p>
     <div class="actions">

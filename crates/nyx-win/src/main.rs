@@ -47,6 +47,8 @@ mod console;
 mod content_ipc;
 mod devices;
 mod downloads;
+/// Dépannage des appareils liés : profil réseau, règle de pare-feu (UAC).
+mod firewall;
 /// NyxGuard dans les onglets (script de page, popups, navigations, dialogues).
 mod guard;
 mod history;

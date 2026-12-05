@@ -41,8 +41,9 @@
     const pairBox = $('pair');
     const pairQr = $('pair-qr');
     const pairTimer = $('pair-timer');
-    const pairOffer = $('pair-offer');
-    const pairOfferLabel = $('pair-offer-label');
+    const pairManual = $('pair-manual');
+    const pairManualCode = $('pair-manual-code');
+    const pairAddr = $('pair-addr');
     const pairCode = $('pair-code');
     const pairHint = $('pair-hint');
     const pairOk = $('pair-ok');
@@ -223,8 +224,10 @@
     }
 
     // Compte à rebours de l'offre (l'expiration fait foi côté Rust).
+    const pairTicking = () => Boolean(overlay) && overlay.kind === 'pairing' &&
+        (overlay.stage === 'waiting' || overlay.stage === 'confirm');
     function tickPair() {
-        if (!overlay || overlay.kind !== 'pairing' || overlay.stage !== 'waiting') {
+        if (!pairTicking()) {
             clearInterval(pairTimerId);
             pairTimerId = 0;
             return;
@@ -232,14 +235,23 @@
         const left = Math.max(0, Math.round((Number(overlay.expiresAt) - Date.now()) / 1000));
         const m = Math.floor(left / 60);
         const s = String(left % 60).padStart(2, '0');
-        pairTimer.textContent = left > 0 ? `Expire dans ${m}:${s}` : 'Code expiré';
+        pairTimer.textContent = left > 0 ? `Expire dans ${m}:${s}` : 'Délai dépassé';
     }
+
+    // « 482193 » → « 482 193 » (lisible, comme sur le téléphone).
+    const spaced = (code) => {
+        const c = String(code || '');
+        return c.length === 6 ? `${c.slice(0, 3)} ${c.slice(3)}` : c;
+    };
 
     const PAIR_WAIT_SUB =
         'Sur le téléphone : Nyx › Paramètres › Appareils liés › « Associer à un ordinateur », ' +
-        'puis scanne ce code. Les deux appareils doivent être sur le même réseau Wi-Fi.';
+        'puis scannez ce code. Les deux appareils doivent être sur le même Wi-Fi.';
     const FIREWALL_HINT =
-        'Si Windows demande l\'accès réseau pour Nyx, choisis « Autoriser » sur les réseaux privés.';
+        'Si Windows demande l\'accès réseau pour Nyx, choisissez « Autoriser » sur les réseaux privés.';
+    const NOBODY_HINT =
+        'Paramètres › Appareils liés › « Autoriser Nyx dans le pare-feu », et réseau Wi-Fi du PC en profil ' +
+        '« Privé » (Paramètres Windows › Réseau et Internet › Wi-Fi › Propriétés › Type de profil réseau).';
 
     function renderPair(fresh) {
         const kind = overlay ? overlay.kind : '';
@@ -260,10 +272,13 @@
         const waiting = kind === 'pairing' && stage === 'waiting';
         const confirming = kind === 'pairing' && stage === 'confirm';
         pairOk.classList.toggle('danger', kind === 'revoke');
+        const done = kind === 'pairing' && stage === 'done';
+        const failed = done && Boolean(overlay.error);
+        pairBox.classList.toggle('paired', done && !failed);
         if (kind === 'revoke') {
             title = `Retirer « ${String(overlay.name)} » ?`;
             sub = 'Cet appareil ne pourra plus se synchroniser. Ce qu\'il possède déjà reste sur lui : ' +
-                's\'il a été perdu ou volé, change tes mots de passe importants.';
+                's\'il a été perdu ou volé, changez vos mots de passe importants.';
             ok = 'Retirer';
         } else if (stage === 'starting') {
             title = 'Ajouter un téléphone';
@@ -273,15 +288,17 @@
             sub = PAIR_WAIT_SUB;
             hint = FIREWALL_HINT;
         } else if (confirming) {
-            title = 'Vérifie le code';
-            sub = `« ${String(overlay.device)} » demande à rejoindre tes appareils. ` +
-                'Le téléphone doit afficher exactement le même code :';
-            ok = 'Les codes correspondent';
-        } else if (stage === 'done') {
-            const failed = Boolean(overlay.error);
-            title = failed ? 'Appairage non terminé' : 'Téléphone ajouté';
-            sub = failed ? '' : `« ${String(overlay.device)} » fait maintenant partie de tes appareils liés. ` +
+            // Saisie du code : le handshake est fait, le téléphone pose la
+            // même question au même moment ; c'est lui qui confirme.
+            title = 'Vérifiez le code';
+            sub = 'Vérifiez que le téléphone affiche :';
+            hint = `« ${String(overlay.device)} » demande à rejoindre vos appareils. Répondez sur le téléphone ; ` +
+                's\'il affiche un autre code, annulez.';
+        } else if (done) {
+            title = failed ? 'Appairage non terminé' : 'Associé ✓';
+            sub = failed ? '' : `« ${String(overlay.device)} » fait maintenant partie de vos appareils liés. ` +
                 'Il se synchronise avec ce PC dès qu\'il est sur le même Wi-Fi.';
+            hint = failed && overlay.nobodyCame ? NOBODY_HINT : '';
             ok = 'Fermer';
             cancel = '';
         }
@@ -293,18 +310,21 @@
             pairQr.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(String(overlay.qr));
         }
         pairQr.hidden = !waiting;
-        pairTimer.hidden = !waiting;
-        pairOffer.textContent = waiting ? String(overlay.offer || '') : '';
-        pairOffer.hidden = !waiting;
-        pairOfferLabel.hidden = !waiting;
-        pairCode.textContent = confirming ? String(overlay.code || '') : '';
+        const manual = waiting && Boolean(overlay.manualCode);
+        pairManual.hidden = !manual;
+        pairManualCode.textContent = manual ? spaced(overlay.manualCode) : '';
+        const addrs = waiting && Array.isArray(overlay.addrs) ? overlay.addrs.map(String) : [];
+        pairAddr.textContent = addrs.length ? `Adresse de ce PC : ${addrs.join(' · ')}` : '';
+        pairAddr.hidden = !addrs.length;
+        pairTimer.hidden = !pairTicking();
+        pairCode.textContent = confirming ? spaced(overlay.code) : '';
         pairCode.hidden = !confirming;
         $('pair-error').textContent = String(overlay.error || '');
         pairOk.textContent = ok;
         pairOk.hidden = !ok;
         pairCancel.textContent = cancel;
         pairCancel.hidden = !cancel;
-        if (waiting && !pairTimerId) pairTimerId = setInterval(tickPair, 1000);
+        if (pairTicking() && !pairTimerId) pairTimerId = setInterval(tickPair, 1000);
         tickPair();
         if (fresh) (ok ? pairOk : pairCancel).focus();
     }
@@ -720,13 +740,10 @@
     pairOk.addEventListener('click', () => {
         if (!overlay) return;
         if (overlay.kind === 'revoke') send('confirmRevoke', { id: String(overlay.id) });
-        else if (overlay.kind === 'pairing' && overlay.stage === 'confirm') send('pairAnswer', { yes: true });
         else send('closeOverlay');
     });
-    pairCancel.addEventListener('click', () => {
-        if (overlay && overlay.kind === 'pairing' && overlay.stage === 'confirm') send('pairAnswer', { yes: false });
-        else send('closeOverlay');
-    });
+    // Annuler (à toute étape) : fermer le panneau annule l'appairage côté Rust.
+    pairCancel.addEventListener('click', () => send('closeOverlay'));
     pairBox.addEventListener('keydown', (e) => {
         if (e.key === 'Escape') pairCancel.click();
     });

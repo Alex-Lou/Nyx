@@ -11,18 +11,23 @@ Il faut Nyx sur l'ordinateur (Windows) et sur le téléphone (Android),
 appareils). Aucun compte n'est nécessaire.
 
 1. **Sur l'ordinateur** : Paramètres › *Appareils liés* › **Ajouter un
-   téléphone**. Un QR code s'affiche, valable 5 minutes et utilisable une
-   seule fois. La première fois, Windows demande l'accès réseau pour Nyx :
-   cochez **Réseaux privés** et « Autoriser l'accès » (voir
-   `windows/README-native.md`).
+   téléphone**. Un QR code s'affiche, valable 2 minutes et utilisable une
+   seule fois, avec dessous un code à 6 chiffres (« Pas de caméra ? ») et
+   l'adresse du PC (`192.168.1.20:47420`). La première fois, Windows
+   demande l'accès réseau pour Nyx : cochez **Réseaux privés** et
+   « Autoriser l'accès » (voir `windows/README-native.md`).
 2. **Sur le téléphone** : Réglages › *Appareils liés* › **Associer à un
-   ordinateur**, autorisez la caméra et visez le QR. Sans caméra :
-   **Saisir le code**, puis collez la ligne `nyxpair:v1:…` affichée sous le
-   QR.
-3. **Comparez le code à 6 chiffres** affiché sur les deux écrans. Identique
-   → « Les codes correspondent » sur l'ordinateur, puis sur le téléphone.
-   Différent → **Annuler** sur les deux : quelqu'un d'autre a pu scanner le
-   QR avant vous.
+   ordinateur**, autorisez la caméra et visez le QR. « Connexion à
+   l'ordinateur… », puis **Associé ✓** sur les deux écrans : il n'y a
+   **rien à comparer**.
+3. **Sans caméra** : **Saisir le code**, tapez les 6 chiffres (l'adresse
+   n'est utile que si l'ordinateur reste introuvable). Une fois la connexion
+   chiffrée établie, et au même moment, l'ordinateur affiche « Vérifiez que
+   le téléphone affiche : 123 456 » et le téléphone demande « Le code de
+   l'ordinateur est-il 123 456 ? ». Identique → **Oui, c'est le même** sur
+   le téléphone, l'ordinateur passe seul à « Associé ✓ ». Différent →
+   **Non** : l'association est annulée par sécurité (quelqu'un tente
+   peut-être de s'interposer).
 4. C'est fait : le téléphone se synchronise aussitôt, puis à chaque
    ouverture de Nyx sur Wi-Fi (ou « Synchroniser maintenant ») ;
    l'ordinateur, lui, se synchronise avec ses autres appareils toutes les
@@ -34,11 +39,26 @@ contient déjà reste lisible pour qui le détient, changez donc vos mots de
 passe importants. Synchronisez ensuite vos autres appareils pour qu'ils
 l'apprennent.
 
-**Ça ne marche pas ?** « Aucun appareil lié trouvé sur le réseau local » :
-même Wi-Fi ? Nyx ouvert et coffre déverrouillé sur l'ordinateur ? Pare-feu
-Windows autorisé sur les réseaux privés et réseau Wi-Fi du PC en profil
-*Privé* ? Le service écoute sur le port TCP 47420 (ou le suivant libre
-jusqu'à 47429), affiché dans les Paramètres de l'ordinateur.
+**Ça ne marche pas ?** Si le téléphone ne joint pas l'ordinateur en ~8 s,
+il remplace l'attente par les explications et **Réessayer** :
+
+- **même Wi-Fi** des deux côtés (pas les données mobiles, pas un Wi-Fi
+  « invité » qui isole les appareils) ;
+- réseau du PC en profil **Privé** : Paramètres Windows › Réseau et
+  Internet › Wi-Fi › Propriétés › Type de profil réseau › Privé (Nyx le
+  signale dans *Appareils liés* s'il est « Public ») ;
+- **pare-feu Windows** : *Appareils liés* › **Autoriser Nyx dans le
+  pare-feu** ajoute une règle entrante pour Nyx seul, réseaux privés
+  seulement ; Windows affiche son invite administrateur (Nyx ne s'élève
+  jamais en silence). Sans droits administrateur : Sécurité Windows ›
+  Pare-feu et protection du réseau › Autoriser une application via le
+  pare-feu › Modifier les paramètres › cocher Nyx, colonne « Privé » ;
+- **VPN** (sur le téléphone ou le PC) : à couper le temps de l'association.
+
+Si un appairage expire sans qu'aucun téléphone ait pu se connecter, le PC
+le dit (pare-feu probable). Le service écoute sur le port TCP 47420 (ou le
+suivant libre jusqu'à 47429) ; adresse et port sont affichés sous le QR et
+dans *Appareils liés* ; une écoute impossible y est signalée.
 
 ## 1. Principes
 
@@ -62,7 +82,8 @@ jusqu'à 47429), affiché dans les Paramètres de l'ordinateur.
 | Mots de passe, favoris, historique, réglages | SQLCipher (AES-256, clé d'appareil ou mot de passe principal) | Noise KK (ChaCha20-Poly1305, clés de session éphémères X25519) |
 | Clé privée statique de l'appareil | SQLCipher (`sync_meta`) | **jamais transmise** |
 | Secret de profil + liste des appareils | SQLCipher (`sync_meta`) | Noise XXpsk3 (appairage) puis Noise KK (chaque session) |
-| Jeton d'appairage | mémoire du PC uniquement (QR affiché) | jamais en clair : il n'entre que dans le PSK et le prologue Noise |
+| Jeton d'appairage (QR) | mémoire du PC uniquement (QR affiché) | jamais en clair : il n'entre que dans le PSK et le prologue Noise |
+| Code à saisir (6 chiffres) | mémoire du PC uniquement (affiché) | seulement dans le canal Noise XX, après la confirmation du code de vérification sur le téléphone ; n'entre dans aucune clé |
 | Étiquette de profil / indice d'appareil (mDNS) | — | en clair, mais ce sont des HMAC-SHA256 tronqués du secret de profil |
 | Filigranes, horloge HLC | SQLCipher | Noise KK |
 
@@ -71,25 +92,32 @@ curve25519-dalek / RustCrypto). Les clés de session sont éphémères : la
 compromission ultérieure d'une clé statique ne déchiffre pas les sessions
 passées (confidentialité persistante des messages après le handshake).
 
-## 3. Appairage par QR (Noise `XXpsk3`)
+## 3. Appairage
 
-Le PC génère une **offre** valable 5 minutes au plus :
+Le PC génère une **offre** valable 2 minutes (`PAIR_TTL` ; jusqu'à 5 min
+acceptées au décodage, `MAX_TTL`). Elle sert deux voies, sur la même écoute
+TCP ; la première trame les distingue (`nyx-pair/manuel/v1`, 18 octets, pour
+la saisie ; sinon le message 1 XXpsk3, 48 octets, comme avant).
+
+### 3.1 Par QR (caméra) — Noise `XXpsk3`, sans code à comparer
 
 ```
 nyxpair:v1:<base64url( v=1 | jeton 128 bits | clé statique du PC (32)
                      | expiration u64 | port u16 | n | adresses IPv4/IPv6 )>
 ```
 
-(~100 caractères : QR petit, lisible de loin.) Le PSK Noise vaut
-`SHA-256("nyx-pair-psk-v1" ‖ jeton)` et le prologue contient les octets
-exacts de l'offre, si bien qu'un attaquant qui n'a pas le QR échoue dès le
-premier message.
+(~100 caractères : QR petit, lisible de loin.) Le **jeton** fait 128 bits,
+tirés du CSPRNG de l'OS (`getrandom`), et voyage entier dans le QR. Le PSK
+Noise vaut `SHA-256("nyx-pair-psk-v1" ‖ jeton)` : 32 octets portant les 128
+bits du jeton (test `jeton_du_qr_128_bits_et_psk_noise` : chaque bit du
+jeton change le PSK, aucun octet figé, décodage fidèle). Le prologue
+contient les octets exacts de l'offre.
 
 ```mermaid
 sequenceDiagram
     participant PC as PC (hôte)
     participant T as Téléphone (invité)
-    PC->>PC: Offer::new → jeton, expiration ≤ 5 min
+    PC->>PC: Offer::new → jeton, expiration 2 min
     PC-->>T: QR « nyxpair:v1:… » (canal visuel)
     T->>PC: TCP + Noise XXpsk3 msg 1 (e)
     PC->>T: msg 2 (e, ee, s, es) — clé statique du PC
@@ -97,31 +125,130 @@ sequenceDiagram
     T->>PC: msg 3 (s, se, psk) — prouve la connaissance du jeton
     PC->>PC: jeton CONSOMMÉ (usage unique)
     T->>PC: Join { device_id, nom }
-    PC->>PC: affiche code 6 chiffres (hash du handshake) + nom → l'utilisateur confirme
     PC->>T: Welcome { profil : secret + appareils (téléphone inclus) }
-    T->>T: affiche le même code → l'utilisateur confirme
     T->>PC: Ack
-    PC->>PC: enregistre le téléphone dans le profil
+    PC->>PC: enregistre le téléphone → « Associé ✓ »
     PC->>T: Done
-    T->>T: adopte le profil (remplace le sien)
+    T->>T: adopte le profil → « Associé ✓ » (+ retour haptique)
+```
+
+**Pourquoi aucune comparaison de code n'est nécessaire.** La caméra est un
+canal hors bande *authentifié* : ce que le téléphone lit vient de l'écran
+du PC. Il apporte (1) la clé statique du PC et (2) un secret de 128 bits.
+
+- Le téléphone exige au message 2 la clé statique du QR : seul le
+  détenteur de la clé privée du PC termine le handshake. Un intercepteur
+  ne peut pas se faire passer pour le PC, même s'il a vu le QR.
+- Le PC exige au message 3 la preuve de connaissance du PSK : seul un
+  appareil qui a lu le QR termine le handshake. 2¹²⁸ jetons : ni
+  devinable en ligne (5 essais) ni hors ligne (un enregistrement du
+  handshake ne permet de tester des jetons qu'à 2¹²⁸ près).
+- Noise XXpsk3 authentifie donc mutuellement les deux bouts ; un SAS
+  n'ajouterait rien contre un MITM. L'ancien code à 6 chiffres comparé par
+  l'utilisateur est supprimé — et il avait le défaut d'arriver sur le PC
+  bien avant le téléphone (le PC attendait l'humain avant d'envoyer le
+  profil).
+- Risque résiduel, assumé : quelqu'un qui **photographie le QR** et
+  rejoint le PC avant le vrai téléphone, dans les 2 minutes, depuis le
+  même réseau. Parades : usage unique (le vrai téléphone échoue alors —
+  « Ce code a déjà servi » — ce qui alerte), PC qui affiche le nom de
+  l'appareil ajouté, liste des appareils et **Retirer**.
+
+Compatibilité : le format du QR, les paramètres Noise, le PSK et les
+messages (`Join`, `Welcome`, `Ack`, `Done`) sont inchangés. Un téléphone
+d'une version précédente reçoit `Welcome` tout de suite, montre encore son
+code et confirme ; le PC attend son `Ack` (annulable, 120 s). Un PC d'une
+version précédente fait encore confirmer un code sur son écran avant
+`Welcome` ; le téléphone patiente (120 s). Les appareils déjà appairés ne
+sont pas concernés : les sessions KK n'ont pas changé.
+
+### 3.2 Par saisie d'un code (sans caméra) — Noise `XX` + SAS à engagement
+
+Le PC affiche aussi un **code à 6 chiffres** (tirage uniforme par rejet).
+~20 bits : c'est trop peu pour une clé.
+
+**Le piège évité.** Utiliser ce code comme PSK (XXpsk3 avec 6 chiffres)
+serait cassable **hors ligne** : un attaquant qui joue le PC reçoit le
+message 3 du téléphone, chiffré sous une clé qui dépend du PSK et de DH
+qu'il connaît (il a choisi ses éphémères) ; il essaie alors les 10⁶ codes
+chez lui en une fraction de seconde, puis termine les deux handshakes
+(avec le téléphone et avec le vrai PC) : interception complète. Et
+dériver un code de vérification du seul hash de handshake est aussi
+faible : l'intercepteur choisit ses éphémères et peut « moudre » ~10⁶
+essais jusqu'à ce que les deux codes coïncident.
+
+**Choix retenu** : le code ne sert qu'à **désigner le téléphone** auprès
+du PC ; l'authentification vient d'un code de vérification (SAS) à
+engagement, comparé par l'utilisateur, au même moment des deux côtés. Pas
+de PAKE : aucun n'est disponible dans les dépendances (snow, sha2, hmac)
+et en écrire un (CPace sur ristretto255…) serait de la cryptographie
+maison ; le SAS à engagement est la construction standard (ZRTP,
+Bluetooth « Numeric Comparison ») et n'ajoute aucune dépendance.
+
+```mermaid
+sequenceDiagram
+    participant PC as PC (hôte)
+    participant T as Téléphone (invité)
+    PC-->>T: code à saisir « 482 193 » (l'utilisateur le tape)
+    T->>T: recherche mDNS _nyx-pair._tcp (≤ 6 s) ou adresse tapée
+    T->>PC: « nyx-pair/manuel/v1 » puis Noise XX (e / e,ee,s,es / s,se)
+    T->>PC: Join { device_id, nom }
+    PC->>PC: nₕ ← 256 bits aléatoires
+    PC->>T: Commit { SHA-256("nyx-pair-commit-v1" ‖ h ‖ nₕ) }
+    T->>PC: Nonce { nᵢ ← 256 bits }
+    PC->>T: Reveal { nₕ }
+    T->>T: vérifie l'engagement
+    Note over PC,T: SAS = 6 chiffres de SHA-256("nyx-pair-sas-v1" ‖ h ‖ nₕ ‖ nᵢ)<br/>PC : « Vérifiez que le téléphone affiche : 123 456 » (Annuler)<br/>Téléphone : « Le code de l'ordinateur est-il 123 456 ? »
+    alt « Oui, c'est le même »
+        T->>PC: Confirm { code saisi }
+        PC->>PC: code == offre ? (temps constant) sinon WrongCode, retour à l'attente
+        PC->>T: Welcome { profil }
+        T->>PC: Ack
+        PC->>PC: enregistre → « Associé ✓ »
+        PC->>T: Done
+    else « Non »
+        T->>PC: Nack → offre invalidée (SasMismatch)
+    end
 ```
 
 Propriétés :
 
-- **Attaquant réseau sans le QR** : ne peut ni se faire passer pour le PC
-  (clé statique exigée), ni pour le téléphone (PSK). Le jeton de 128 bits ne
-  se devine pas.
-- **Attaquant qui a vu le QR** (par-dessus l'épaule) : ne peut toujours pas
-  se faire passer pour le PC (il n'a pas sa clé privée) ; il pourrait tenter
-  de se faire passer pour le téléphone **avant** lui — d'où la confirmation
-  humaine : le PC affiche le nom de l'appareil et le code, qui ne
-  correspondra pas à l'écran du vrai téléphone.
-- **Code de confirmation** : 6 chiffres dérivés du hash de handshake ; égal
-  des deux côtés si et seulement si les deux appareils partagent le même
-  canal.
-- **Usage unique, expiration, limitation** : jeton consommé au premier
-  handshake réussi (même si l'utilisateur refuse ensuite) ; offre refusée
-  après expiration ; invalidée après 5 handshakes ratés.
+- **Aucun secret faible hors ligne.** Le code saisi n'entre dans aucune
+  clé ; il n'est envoyé que dans le canal chiffré, et seulement après le
+  « oui » de l'utilisateur. Un enregistrement du trafic ne contient rien à
+  casser (Noise XX à éphémères neuves).
+- **Intercepteur (MITM)** : il mène deux handshakes distincts, `h₁` avec
+  le téléphone, `h₂` avec le PC. Côté téléphone il joue le PC et doit
+  s'engager sur nₕ avant de voir nᵢ ; côté PC il joue le téléphone et doit
+  envoyer nᵢ avant de voir nₕ. Quel que soit l'ordre, l'un des deux SAS est
+  uniforme et indépendant de ses choix : les deux codes coïncident avec une
+  probabilité 10⁻⁶ par tentative. Sinon l'utilisateur voit deux codes
+  différents, répond « Non » : le téléphone ne rejoint rien, **le code
+  saisi ne part jamais** (test `faux_pc_ne_recoit_jamais_le_code`), et le
+  PC invalide l'offre.
+- **Intrus sur le réseau qui se fait passer pour un téléphone** : il doit
+  envoyer le bon code, inconnu de lui : 5 essais au plus (offre invalidée
+  ensuite), soit 5 × 10⁻⁶. Un code faux renvoie le PC à l'attente
+  (l'utilisateur qui s'est trompé de chiffre peut recommencer).
+- **Validation par le téléphone** : le PC n'a qu'« Annuler » ; il passe à
+  « Associé ✓ » quand le téléphone a confirmé et que le code est bon.
+- **Délais** : tout se termine à l'expiration de l'offre (2 min), y compris
+  l'attente de la réponse de l'utilisateur ; message clair des deux côtés.
+
+### 3.3 Règles communes
+
+- **Usage unique, expiration, limitation** : offre consommée au premier
+  appairage abouti, à tout handshake QR réussi, ou à un « Non » ; refusée
+  après expiration ; invalidée après 5 tentatives ratées (handshake raté,
+  code faux, téléphone parti).
+- **Injoignable** : le téléphone essaie chaque adresse au plus 4 s, 8 s en
+  tout (`CONNECT_BUDGET`) ; aucune connexion TCP établie →
+  `SyncError::Unreachable`, que l'UI transforme en explications (Wi-Fi,
+  profil « Privé », pare-feu, VPN, réseau invité) + « Réessayer ».
+- Une connexion muette ne bloque pas l'offre : premier message et
+  handshake bornés à 10 s côté PC.
+- Pendant l'offre seulement, le PC annonce `_nyx-pair._tcp` en mDNS (nom
+  d'instance aléatoire, TXT `v=1` : ni nom, ni clé, ni code).
 - Le PC valide en premier (après `Ack`), le téléphone après `Done` : si
   `Done` se perd, refaire un appairage remplace simplement l'entrée.
 
@@ -197,7 +324,9 @@ feature Cargo (`mdns`, activée par défaut) ; les tests réseau mDNS sont
 |---|---|---|
 | **Passif sur le LAN** (Wi-Fi partagé, box) | métadonnées : IP, volumes, horaires, présence d'un appareil Nyx (étiquette opaque) | Noise : contenu et identités chiffrés ; pas d'identifiant en clair |
 | **Actif sur le LAN** (ARP/DNS spoofing, faux service mDNS) | déni de service ; aucune donnée | clé statique du PC vérifiée (QR) ; PSK ; KK mutuel ; fausses annonces mDNS → handshake impossible |
-| **Voit le QR** | course pour s'appairer avant le vrai téléphone | confirmation humaine (nom + code à 6 chiffres), jeton usage unique, 5 min |
+| **Voit le QR** | course pour s'appairer avant le vrai téléphone (même réseau, 2 min) | jeton à usage unique (le vrai téléphone échoue alors, ce qui alerte), nom affiché sur le PC, Retirer ; ne peut pas se faire passer pour le PC (clé épinglée) |
+| **Voit le code à 6 chiffres** (sans caméra) | course pour s'appairer avant le vrai téléphone | le PC affiche le code de vérification et le nom ; Annuler ; usage unique, 2 min |
+| **Intercepteur actif pendant la saisie du code** | 1 chance sur 10⁶ que les deux codes de vérification coïncident | SAS à engagement ; le code saisi ne part qu'après « Oui » ; « Non » invalide l'offre |
 | **Téléphone volé, verrouillé** | rien de plus que ce que protège le coffre | SQLCipher + verrouillage OS ; révoquer depuis le PC |
 | **Téléphone volé, déverrouillé / coffre ouvert** | toutes les données déjà synchronisées, le secret de profil, sa clé privée | **révocation** : plus aucune session, rotation du secret ; changer les mots de passe sensibles |
 | **Appareil appairé malveillant** | peut lire et écraser les données du profil | hors périmètre : tous les appareils d'un profil sont de confiance égale |
@@ -264,14 +393,21 @@ Rien n'est implémenté, mais le format y est prêt :
 let vault = Vault::open_with(&path, &key)?;        // connexion dédiée au thread sync
 let engine = nyx_sync::SyncEngine::open(&vault)?;  // clés + profil créés au besoin
 
-// PC : afficher le QR
+// PC : afficher le QR, le code à saisir et l'adresse
 let listener = TcpListener::bind(("0.0.0.0", 0))?;
 let mut offer = pairing::Offer::new(&engine, pairing::lan_addrs(), listener.local_addr()?.port())?;
-show_qr(&offer.encode());
-let phone = pairing::host(&engine, &listener, &mut offer, |code, dev| ui_confirm(code, &dev.name))?;
+show_qr(&offer.encode(), offer.manual_code());
+let _annonce = discovery::PairAdvertiser::start(listener.local_addr()?.port())?;
+let phone = pairing::host_until(&engine, &listener, &mut offer, || ui_cancelled(), |step| match step {
+    pairing::HostStep::Verify { sas, device } => ui_show_sas(sas, &device.name), // saisie seulement
+    pairing::HostStep::Waiting => ui_show_qr_again(),
+})?;
 
-// Téléphone : après scan
-let pc = pairing::accept(&scanned, &engine, "Mon téléphone", |code, pc| ui_confirm(code, &pc.name))?;
+// Téléphone : après scan (aucun code à comparer)
+let pc = pairing::accept(&scanned, &engine, "Mon téléphone")?;
+// … ou sans caméra : code tapé, PC trouvé par mDNS
+let addrs = discovery::browse_pairing(Duration::from_secs(6))?;
+let pc = pairing::accept_manual("482193", &addrs, &engine, "Mon téléphone", |sas| ui_ask_same(sas))?;
 
 // Service permanent (thread) + annonce mDNS
 let _ad = discovery::Advertiser::start(&engine, port)?;
@@ -293,15 +429,22 @@ Coquilles réelles :
   écoute sur le premier port libre de `SERVICE_PORTS` (`bind_first`),
   annonce mDNS, boucle `serve_stream` (écoute non bloquante, sondée toutes
   les 200 ms), `sync_all` au démarrage / toutes les 5 min / à la demande.
-  L'appairage utilise `pairing::host_until` (annulable) ; le code à 6
-  chiffres part vers l'UI par événement, la réponse revient par canal : le
-  thread UI n'attend jamais. Avant un changement de mot de passe principal
+  L'appairage utilise `pairing::host_until` (annulable) et annonce
+  `_nyx-pair._tcp` le temps de l'offre ; QR, code à saisir, adresse puis,
+  pour la saisie, le code de vérification partent vers l'UI par événement ;
+  le PC n'a qu'« Annuler » : le thread UI n'attend jamais. Profil réseau
+  (« Public ») lu par `INetworkListManager`, règle de pare-feu proposée
+  par `netsh` lancé avec `runas` (invite UAC, jamais silencieux), module
+  `firewall`. Avant un changement de mot de passe principal
   (rechiffrement), le service est arrêté puis relancé avec la nouvelle clé.
   Après une synchronisation qui a reçu des données, réglages et favoris
   sont relus et les pages internes rechargées.
 - **Android** (`crates/nyx-ffi/src/sync_api.rs`, `NyxSync`/`SyncRepo`/
-  `DevicesActivity`) : pas de service ; `pairBegin` lance `accept` sur un
-  thread Rust et rend le code, `pairConfirm(oui/non)` débloque ce thread ;
+  `DevicesActivity`) : pas de service ; `pairBegin` (QR) lance `accept`
+  sur un thread Rust et rend directement le résultat ; `pairBeginCode`
+  (saisie, verrou multicast pendant la recherche mDNS) rend le code de
+  vérification, `pairConfirm(oui/non)` débloque ce thread ; état
+  `unreachable` → écran d'aide + « Réessayer » ;
   `syncNow` (connexion dédiée, `MulticastLock` côté Kotlin pendant la
   découverte) au démarrage et au retour dans l'app sur Wi-Fi, et à la
   demande. Le téléphone n'écoute pas : c'est lui qui initie les sessions

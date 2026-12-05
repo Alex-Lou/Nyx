@@ -372,15 +372,30 @@ html, body {
     image-rendering: pixelated;
 }
 
-#pair-offer {
-    padding: 6px 10px;
-    border-radius: 8px;
+/* Sans caméra : code à saisir sur le téléphone. */
+.pair-manual {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: center;
+    gap: 4px 10px;
+    padding: 8px 12px;
+    border-radius: 10px;
     background: var(--nyx-void);
-    color: var(--nyx-dim);
-    font: 11px "Cascadia Mono", Consolas, monospace;
-    word-break: break-all;
+}
+
+.pair-manual[hidden] { display: none; }
+
+.pair-manual-code {
+    font: 600 20px "Cascadia Mono", Consolas, monospace;
+    letter-spacing: .18em;
+    color: var(--nyx-text);
     user-select: all;
 }
+
+#pair-addr { user-select: text; }
+
+#pair.paired #pair-title { color: var(--nyx-aurora); }
 
 .pair-code {
     margin: 4px 0;
