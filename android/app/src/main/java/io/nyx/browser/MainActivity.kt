@@ -16,7 +16,10 @@ import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
+import android.annotation.SuppressLint
+import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -342,11 +345,17 @@ class MainActivity : AppCompatActivity() {
         btnBack.setOnClickListener { current?.webView?.takeIf { it.canGoBack() }?.goBack() }
         btnForward.setOnClickListener { current?.webView?.takeIf { it.canGoForward() }?.goForward() }
         btnReload.setOnClickListener { current?.webView?.reload() }
-        btnTabs.setOnClickListener { showTabSwitcher() }
+        // Un seul onglet : le carré montre « + » et en ouvre un nouveau ;
+        // plusieurs : le nombre, et la vue des onglets. Glisser vers le haut
+        // sur le carré ouvre toujours un nouvel onglet.
+        btnTabs.setOnClickListener {
+            if (tabs.size <= 1) quickNewTab() else showTabSwitcher()
+        }
         btnTabs.setOnLongClickListener {
             showQuickMenu(it)
             true
         }
+        bindTabsSwipe()
         btnMenu.setOnClickListener { showMainMenu(it) }
         btnMenu.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> placeUpdateBadge() }
         UpdateChecker.addListener(onUpdateState)
@@ -710,7 +719,46 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun refreshTabCount() {
-        btnTabs.text = if (tabs.size > 99) ":D" else tabs.size.toString()
+        val single = tabs.size <= 1
+        btnTabs.text = when {
+            single -> "+"
+            tabs.size > 99 -> ":D"
+            else -> tabs.size.toString()
+        }
+        btnTabs.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, if (single) 18f else 13f)
+        btnTabs.contentDescription = getString(if (single) R.string.cd_new_tab_quick else R.string.cd_tabs)
+    }
+
+    /** Nouvel onglet depuis le carré (toucher avec un seul onglet, ou glissé vers le haut). */
+    private fun quickNewTab() {
+        btnTabs.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+        openTab(null, isPrivate = current?.isPrivate == true)
+    }
+
+    /**
+     * Glisser vers le haut sur le carré (≥ 24 dp) : nouvel onglet. Le toucher
+     * simple et l'appui long gardent leur rôle ; le glissé les annule.
+     */
+    @SuppressLint("ClickableViewAccessibility")
+    private fun bindTabsSwipe() {
+        var downY = 0f
+        var swiped = false
+        btnTabs.setOnTouchListener { v, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downY = e.rawY
+                    swiped = false
+                }
+                MotionEvent.ACTION_MOVE -> if (!swiped && downY - e.rawY > dp(24)) {
+                    swiped = true
+                    v.cancelLongPress()
+                    v.isPressed = false
+                    quickNewTab()
+                }
+            }
+            // Après un glissé, le relâcher ne doit pas aussi « toucher » le carré.
+            swiped && e.actionMasked != MotionEvent.ACTION_DOWN
+        }
     }
 
     private fun refreshChrome() {
