@@ -27,6 +27,8 @@ mod tests {
     use super::*;
     use std::collections::BTreeSet;
 
+    const ANDROID_SETTINGS: &str = include_str!("../../../../android/app/src/main/java/io/nyx/browser/SettingsActivity.kt");
+    const ANDROID_STRINGS: &str = include_str!("../../../../android/app/src/main/res/values/strings_reglages.xml");
     const WINDOWS_TEMPLATE: &str = include_str!("../../../nyx-win/src/pages/settings.html");
     const WINDOWS_SECTIONS: &[&str] = &[
         include_str!("../../../nyx-win/src/pages/mod.rs"),
@@ -55,6 +57,22 @@ mod tests {
             for a in *alts {
                 assert_eq!(fold::fold(a), *a, "expression non repliée : {a}");
             }
+        }
+    }
+
+    /// Chaque réglage Android est relié à une vue (`anchor("id", …)`), et
+    /// chaque catégorie a son titre, son résumé et son icône.
+    #[test]
+    fn android_links_every_entry() {
+        for e in ENTRIES.iter().filter(|e| e.on & ANDROID != 0) {
+            assert!(ANDROID_SETTINGS.contains(&format!("\"{}\"", e.id)), "Android : {} non relié", e.id);
+        }
+        for c in CATEGORIES {
+            assert!(ANDROID_STRINGS.contains(&format!("name=\"reglages_cat_{}\"", c.id)), "titre Android : {}", c.id);
+            let icon = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join(format!("../../android/app/src/main/res/drawable/ic_reglages_{}.xml", c.id));
+            let xml = std::fs::read_to_string(&icon).unwrap_or_else(|_| panic!("icône Android : {}", c.id));
+            assert!(xml.contains(c.icon), "icône Android {} : même tracé que l'index", c.id);
         }
     }
 

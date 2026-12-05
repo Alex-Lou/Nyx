@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.drawable.ColorDrawable
 import android.os.Bundle
 import android.os.PersistableBundle
 import android.view.View
@@ -19,6 +20,8 @@ import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_WEAK
 import androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.ColorUtils
+import androidx.core.view.doOnLayout
 import androidx.core.widget.doAfterTextChanged
 import java.text.DateFormat
 import java.util.Date
@@ -30,6 +33,8 @@ import java.util.Date
  * Mots de passe : masqués par défaut ; « Afficher » et « Copier » exigent
  * le verrouillage de l'appareil (BiometricPrompt, biométrie ou code) quand
  * il est configuré. Révélés jusqu'à ce que l'écran passe en arrière-plan.
+ * Ouvert depuis la recherche des Paramètres ([EXTRA_FOCUS_ID]) :
+ * l'identifiant visé est montré et éclairé brièvement.
  */
 class LibraryActivity : AppCompatActivity() {
 
@@ -37,7 +42,11 @@ class LibraryActivity : AppCompatActivity() {
     private lateinit var tabsBar: LinearLayout
     private lateinit var search: EditText
     private lateinit var clearButton: TextView
+    private lateinit var scroll: ScrollView
     private var mode = MODE_BOOKMARKS
+
+    /** Identifiant à montrer (recherche des Paramètres), une seule fois. */
+    private var focusId = -1L
 
     /** Identifiants révélés (id → mot de passe), oubliés en arrière-plan. */
     private val revealed = mutableMapOf<Long, String>()
@@ -48,6 +57,7 @@ class LibraryActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         NyxTheme.track(this)
         mode = savedInstanceState?.getString(KEY_MODE) ?: intent.getStringExtra(EXTRA_MODE) ?: MODE_BOOKMARKS
+        if (savedInstanceState == null) focusId = intent.getLongExtra(EXTRA_FOCUS_ID, -1L)
 
         prompt = BiometricPrompt(this, ContextCompat.getMainExecutor(this), object : BiometricPrompt.AuthenticationCallback() {
             override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
@@ -104,10 +114,8 @@ class LibraryActivity : AppCompatActivity() {
         )
 
         list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        root.addView(
-            ScrollView(this).apply { addView(list) },
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f),
-        )
+        scroll = ScrollView(this).apply { addView(list) }
+        root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(root)
     }
 
@@ -219,7 +227,18 @@ class LibraryActivity : AppCompatActivity() {
                 }
             })
             list.addView(row)
+            if (p.id == focusId) showFocused(row)
         }
+        focusId = -1L
+    }
+
+    /** Identifiant visé par la recherche des Paramètres : défilé et éclairé 2 s. */
+    private fun showFocused(row: View) {
+        row.foreground = ColorDrawable(ColorUtils.setAlphaComponent(NyxTheme.of(this).accent, 0x33))
+        row.doOnLayout {
+            scroll.smoothScrollTo(0, (row.top - scroll.height / 3).coerceAtLeast(0))
+        }
+        row.postDelayed({ row.foreground = null }, FOCUS_MS)
     }
 
     private fun reveal(p: VaultRepo.Login) {
@@ -273,6 +292,10 @@ class LibraryActivity : AppCompatActivity() {
     companion object {
         const val EXTRA_MODE = "io.nyx.browser.library.MODE"
         const val EXTRA_URL = "io.nyx.browser.library.URL"
+
+        /** Mots de passe : identifiant à montrer (`Long`, recherche des Paramètres). */
+        const val EXTRA_FOCUS_ID = "io.nyx.browser.library.FOCUS_ID"
+        private const val FOCUS_MS = 2000L
         const val MODE_BOOKMARKS = "bookmarks"
         const val MODE_HISTORY = "history"
         const val MODE_PASSWORDS = "passwords"
