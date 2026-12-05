@@ -8,10 +8,10 @@ on:
       - "crates/nyx-core/**"
       - "crates/vault/**"
       - "crates/nyx-update/**"
+      - "crates/nyx-setup/**"
       - "assets/update-pubkey.txt"
       - "VERSION"
       - "assets/**"
-      - "packaging/**"
       - "Cargo.toml"
       - ".github/workflows/windows.yml"
   workflow_dispatch:
@@ -62,19 +62,16 @@ jobs:
           cp target/release/nyx-win.exe dist/Nyx.exe
           ls -l dist
 
-      # Installateur (packaging/windows/nyx.iss) : installation par
-      # utilisateur, menu Démarrer, désinstallation propre.
+      # Installateur fait maison (crates/nyx-setup) : Nyx.exe embarqué
+      # (NYX_SETUP_PAYLOAD, chemin depuis la racine du dépôt), SHA-256
+      # revérifié avant écriture ; par utilisateur, sans droits admin.
       - name: Nyx-Setup.exe
-        shell: pwsh
+        env:
+          NYX_SETUP_PAYLOAD: dist/Nyx.exe
         run: |
-          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          if (-not (Test-Path $iscc)) {
-            choco install innosetup -y --no-progress | Out-Null
-          }
-          $v = (Get-Content VERSION -Raw).Trim().TrimStart('v')
-          & $iscc /Qp "/DNyxVersion=$v" packaging\windows\nyx.iss
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Get-ChildItem dist
+          cargo build --release -p nyx-setup
+          cp target/release/Nyx-Setup.exe dist/Nyx-Setup.exe
+          ls -l dist
 
       - uses: actions/upload-artifact@v4
         with:
@@ -88,7 +85,7 @@ jobs:
       # Qualité APRÈS l'artefact : un nouveau lint ne bloque jamais Nyx.exe,
       # mais fait quand même échouer le job.
       - name: Tests (logique pure + coffre)
-        run: cargo test -p nyx-win -p vault
+        run: cargo test -p nyx-win -p nyx-setup -p vault
 
       - name: Clippy
-        run: cargo clippy -p nyx-win --all-targets -- -D warnings
+        run: cargo clippy -p nyx-win -p nyx-setup --all-targets -- -D warnings
