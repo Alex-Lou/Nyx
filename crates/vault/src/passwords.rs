@@ -2,7 +2,7 @@ use anyhow::Result;
 use chrono::Utc;
 use rusqlite::{params, Connection, Row};
 
-use crate::models::Password;
+use crate::models::{Login, Password};
 use crate::sync::{random_uuid, stamp};
 
 pub fn add(conn: &Connection, device: &str, p: &Password) -> Result<i64> {
@@ -69,6 +69,15 @@ pub fn list_domains(conn: &Connection) -> Result<Vec<String>> {
     let mut stmt =
         conn.prepare("SELECT DISTINCT domain FROM passwords WHERE deleted = 0 ORDER BY domain")?;
     let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Identifiants triés par site puis nom, sans la colonne du mot de passe.
+pub fn list_logins(conn: &Connection) -> Result<Vec<Login>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, domain, username FROM passwords WHERE deleted = 0 ORDER BY domain, username",
+    )?;
+    let rows = stmt.query_map([], |row| Ok(Login { id: row.get(0)?, domain: row.get(1)?, username: row.get(2)? }))?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 

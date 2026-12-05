@@ -10,6 +10,9 @@
 //!   scripts dans la page — aucun accès au disque ;
 //! * Android (`NewTabPage.kt`, `WebViewAssetLoader`) : même liste en Kotlin,
 //!   vérifiée par un test ci-dessous.
+//!
+//! Même règle pour l'animation d'ouverture (`assets/splash/`, cf.
+//! [`crate::splash`]) : [`splash_file`] et ses vignettes [`SPLASH_THUMBS`].
 
 macro_rules! scripts {
     ($($name:literal),* $(,)?) => {
@@ -51,6 +54,38 @@ pub const PREFIX: &str = "/newtab/";
 pub fn script(path: &str) -> Option<&'static str> {
     let name = path.strip_prefix('/').unwrap_or(path).strip_prefix(&PREFIX[1..])?;
     SCRIPTS.iter().find(|(n, _)| *n == name).map(|(_, body)| *body)
+}
+
+// ── Animation d'ouverture (`assets/splash/`) ────────────────────────────
+
+/// Script des trois scènes (chrome Windows, aperçu des Paramètres, page
+/// Android).
+pub const SPLASH_JS: &str = include_str!("../../../assets/splash/splash.js");
+/// Page autonome (Android : calque de démarrage, aperçu), `{{TOKENS}}` à
+/// remplacer par la palette.
+pub const SPLASH_HTML: &str = include_str!("../../../assets/splash/splash.html");
+/// Préfixe d'URL des fichiers servis.
+pub const SPLASH_PREFIX: &str = "/splash/";
+/// Fichiers servis sous [`SPLASH_PREFIX`] (Android : `SPLASH_FILES` de
+/// `NewTabPage.kt`, même liste).
+pub const SPLASH_FILES: &[&str] = &["splash.html", "splash.js"];
+/// Vignettes du sélecteur (image finale de chaque scène, JPEG), lues
+/// directement par les coquilles : jamais servies à une page web.
+pub const SPLASH_THUMBS: &[(&str, &[u8])] = &[
+    ("eclipse", include_bytes!("../../../assets/splash/thumb-eclipse.jpg")),
+    ("constellation", include_bytes!("../../../assets/splash/thumb-constellation.jpg")),
+    ("maree", include_bytes!("../../../assets/splash/thumb-maree.jpg")),
+];
+
+/// Fichier de l'animation d'ouverture servi pour `path`
+/// (`/splash/<nom>`, `/` initial facultatif), `None` sinon.
+pub fn splash_file(path: &str) -> Option<&'static str> {
+    let name = path.strip_prefix('/').unwrap_or(path).strip_prefix(&SPLASH_PREFIX[1..])?;
+    match name {
+        "splash.js" => Some(SPLASH_JS),
+        "splash.html" => Some(SPLASH_HTML),
+        _ => None,
+    }
 }
 
 /// Remplace chaque `<script defer src="/newtab/<nom>.js"></script>` connu par
@@ -146,6 +181,46 @@ mod tests {
         ] {
             assert_eq!(script(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn splash_whitelist() {
+        assert!(splash_file("/splash/splash.js").is_some_and(|b| b.contains("NyxSplash")));
+        assert!(splash_file("splash/splash.html").is_some_and(|b| b.contains("{{TOKENS}}")));
+        for bad in [
+            "/splash/../newtab.html",
+            "/splash/splash.js/",
+            "/splash/SPLASH.JS",
+            "/splash/thumb-eclipse.jpg",
+            "/splash//splash.js",
+            "/splash/",
+            "/splash.js",
+            "/newtab/splash.js",
+            "",
+        ] {
+            assert_eq!(splash_file(bad), None, "{bad}");
+        }
+        // Fichiers sur le disque = liste servie + vignettes.
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/splash");
+        let disk: BTreeSet<String> = std::fs::read_dir(dir)
+            .expect("assets/splash")
+            .filter_map(|e| e.ok()?.file_name().into_string().ok())
+            .collect();
+        let mut listed: BTreeSet<String> = SPLASH_FILES.iter().map(|s| s.to_string()).collect();
+        listed.extend(SPLASH_THUMBS.iter().map(|(n, _)| format!("thumb-{n}.jpg")));
+        assert_eq!(disk, listed, "assets/splash ≠ liste blanche");
+        for (name, jpg) in SPLASH_THUMBS {
+            assert!(jpg.starts_with(&[0xFF, 0xD8]) && jpg.len() < 40_000, "{name} : JPEG léger");
+        }
+        // Page : seul splash.js, servi par la même liste.
+        assert!(SPLASH_HTML.contains("<script src=\"/splash/splash.js\"></script>"));
+        assert!(SPLASH_HTML.contains("script-src 'self'"));
+        assert!(!SPLASH_JS.to_ascii_lowercase().contains("</script"), "recopiable en ligne");
+        // Android : même liste.
+        let start = ANDROID.find("SPLASH_FILES = setOf(").expect("liste Kotlin") + "SPLASH_FILES = setOf(".len();
+        let list = &ANDROID[start..start + ANDROID[start..].find(')').unwrap()];
+        let kotlin: BTreeSet<&str> = list.split(',').map(|s| s.trim().trim_matches('"')).filter(|s| !s.is_empty()).collect();
+        assert_eq!(kotlin, SPLASH_FILES.iter().copied().collect::<BTreeSet<_>>());
     }
 
     #[test]

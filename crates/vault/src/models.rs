@@ -30,6 +30,15 @@ impl Bookmark {
     }
 }
 
+/// Identifiant du coffre SANS son mot de passe (listes, recherche des
+/// Paramètres) : le secret n'est même pas lu.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Login {
+    pub id: i64,
+    pub domain: String,
+    pub username: String,
+}
+
 #[derive(Debug, Clone)]
 pub struct Password {
     pub id: Option<i64>,

@@ -372,3 +372,17 @@ fn enregistrements_invalides_rejetes() -> Result<()> {
     assert_eq!(v.setting("k")?, None);
     Ok(())
 }
+
+#[test]
+fn logins_without_secrets() -> Result<()> {
+    let tmp = Tmp::new("logins");
+    let v = tmp.open();
+    v.add_password(&Password::new("b.example", "zoe", "s1"))?;
+    v.add_password(&Password::new("a.example", "ada", "s2"))?;
+    let gone = v.add_password(&Password::new("c.example", "eve", "s3"))?;
+    v.delete_password(gone)?;
+    let logins = v.list_logins()?;
+    let names: Vec<(&str, &str)> = logins.iter().map(|l| (l.domain.as_str(), l.username.as_str())).collect();
+    assert_eq!(names, vec![("a.example", "ada"), ("b.example", "zoe")]);
+    Ok(())
+}
