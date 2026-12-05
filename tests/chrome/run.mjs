@@ -52,6 +52,9 @@ const FILES = {
   // Importer depuis un autre navigateur (banc dédié : tests/chrome/import.mjs).
   'import.css': ['text/css; charset=utf-8', readFileSync(join(chromeDir, 'import.css'), 'utf8')],
   'import.js': ['text/javascript; charset=utf-8', readFileSync(join(chromeDir, 'import.js'), 'utf8')],
+  // Animation d'ouverture (banc dédié : tests/chrome/splash.mjs).
+  'splash.js': ['text/javascript; charset=utf-8', readFileSync(join(root, 'assets', 'splash', 'splash.js'), 'utf8')],
+  'ouverture.js': ['text/javascript; charset=utf-8', readFileSync(join(chromeDir, 'ouverture.js'), 'utf8')],
 };
 
 let failures = 0;

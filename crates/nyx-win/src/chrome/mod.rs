@@ -23,3 +23,6 @@ pub const BOUCLIER_JS: &str = include_str!("bouclier.js");
 /// « Importer depuis un autre navigateur » (écran plein, `browser_import`).
 pub const IMPORT_CSS: &str = include_str!("import.css");
 pub const IMPORT_JS: &str = include_str!("import.js");
+/// Animation d'ouverture au démarrage : calque plein écran du chrome
+/// (scènes de `assets/splash/splash.js`, servi à `/splash.js`).
+pub const OUVERTURE_JS: &str = include_str!("ouverture.js");

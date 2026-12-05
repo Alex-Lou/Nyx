@@ -11,6 +11,8 @@
 <script src="onglets.js" defer></script>
 <script src="bouclier.js" defer></script>
 <script src="import.js" defer></script>
+<script src="splash.js" defer></script>
+<script src="ouverture.js" defer></script>
 <script src="chrome.js" defer></script>
 </head>
 <body>
@@ -195,5 +197,9 @@
     </div>
   </div>
 </section>
+
+<!-- Animation d'ouverture (ouverture.js) : calque plein écran au démarrage,
+     le temps de la scène ; retiré ensuite (contexte WebGL rendu). -->
+<div id="ouverture" aria-hidden="true" hidden></div>
 </body>
 </html>

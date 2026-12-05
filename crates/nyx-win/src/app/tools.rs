@@ -46,6 +46,8 @@ impl App {
     pub(super) fn apply_menu_region(&self) {
         let size = self.window_size();
         let extra = match self.menu_view() {
+            // Animation d'ouverture : toute la fenêtre (`app::splash`).
+            _ if self.splash_active() => Some((0.0, 0.0, size.width, size.height)),
             Some(view) => Some(menu::rect(&view, size.width, chrome::HEIGHT)),
             // Bulle du bouclier NyxGuard (`app::bouclier`).
             None if self.shield_open() => self.shield_rect(size.width),
