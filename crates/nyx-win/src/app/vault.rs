@@ -236,6 +236,12 @@ impl App {
     fn finish_unlock(&mut self, vault: Vault, key: Option<Key>, note: Option<String>) {
         store::load_settings(&self.settings, &vault, adblock::guard());
         store::load_bookmarks(&self.bookmarks, &vault);
+        // Choix de l'installateur (une seule fois) : mises à jour
+        // automatiques avant leur démarrage, import après l'accueil.
+        let setup = super::browser_import::take_setup_request();
+        if let Some(on) = setup.as_ref().and_then(|r| r.auto_update) {
+            let _ = vault.set_setting(crate::update::AUTO_KEY, if on { "1" } else { "0" });
+        }
         self.vault = Some(vault);
         self.vault_key = key;
         self.start_sync();
@@ -247,6 +253,9 @@ impl App {
         self.open_initial_tabs(&home);
         if let Some(note) = note {
             self.toast(&note);
+        }
+        if let Some(req) = setup {
+            self.start_setup_import(&req.import);
         }
     }
 

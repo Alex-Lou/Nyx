@@ -50,6 +50,14 @@ pub fn splash_path(localappdata: Option<&str>) -> Option<String> {
     localappdata.filter(|a| !a.trim().is_empty()).map(|a| win_join(a, &["Nyx", "splash.txt"]))
 }
 
+/// `%LOCALAPPDATA%\Nyx\premier-lancement.txt` : choix de l'installateur
+/// (`nyx_core::setup_request`), lus puis supprimés au premier coffre ouvert.
+pub fn setup_request_path(localappdata: Option<&str>) -> Option<String> {
+    localappdata
+        .filter(|a| !a.trim().is_empty())
+        .map(|a| win_join(a, &["Nyx", nyx_core::setup_request::FILE_NAME]))
+}
+
 /// Emplacements candidats du coffre de la capsule, par ordre de préférence
 /// (`\\wsl.localhost` depuis Windows 11 / WSL récent, `\\wsl$` sinon).
 pub fn capsule_vault_candidates() -> [String; 2] {
@@ -136,6 +144,11 @@ mod tests {
             Some(r"C:\Users\Lou\AppData\Local\Nyx\nyxguard-allow.txt")
         );
         assert_eq!(guard_allowlist_path(None), None);
+        assert_eq!(
+            setup_request_path(Some(r"C:\Users\Lou\AppData\Local")).as_deref(),
+            Some(r"C:\Users\Lou\AppData\Local\Nyx\premier-lancement.txt")
+        );
+        assert_eq!(setup_request_path(Some("")), None);
     }
 
     #[test]

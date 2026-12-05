@@ -703,6 +703,17 @@ fn read_history(engine: Engine, path: &Path) -> Result<Vec<(String, String, i64)
         .collect())
 }
 
+/// Import demandé par l'installateur (`nyx_core::setup_request`) : pour
+/// chaque navigateur demandé ET détecté, son premier profil, favoris,
+/// historique et guide des mots de passe. Les autres identifiants sont
+/// ignorés (navigateur désinstallé entre-temps, identifiant inconnu).
+pub fn setup_choices(ids: &[String], detected: &[Detected]) -> Vec<Choice> {
+    ids.iter()
+        .filter(|id| detected.iter().any(|d| d.kind.id == id.as_str()))
+        .map(|id| Choice { browser: id.clone(), profile: 0, bookmarks: true, history: true, passwords: true })
+        .collect()
+}
+
 /// Navigateurs détectés pour la section Réglages (pastilles).
 pub fn settings_chips(detected: &[Detected]) -> String {
     use nyx_core::url::html_escape;
@@ -814,6 +825,24 @@ mod tests {
             assert!(steps < 1000, "boucle");
         }
         steps
+    }
+
+    #[test]
+    fn installer_request_starts_detected_browsers_only() {
+        let t = Tmp::new("setup");
+        fixture(&t);
+        let detected = detect(&t.roots());
+        let req = nyx_core::setup_request::Request::parse("import=edge,firefox,chrome\n");
+        let items = setup_choices(&req.import, &detected);
+        assert_eq!(items, [choice("firefox", true, true, true), choice("chrome", true, true, true)]);
+        assert!(setup_choices(&["edge".into()], &detected).is_empty(), "Edge absent");
+        let vault = Vault::open(&t.path("v.db"), "pw").expect("vault");
+        let bm = bookmarks::new();
+        let mut s = Session::new(detected);
+        s.start(&items).expect("start");
+        run(&mut s, &bm, &vault);
+        assert_eq!(s.view().tasks.len(), 4);
+        assert_eq!(s.stage(), Stage::Passwords, "guide des mots de passe ensuite");
     }
 
     #[test]

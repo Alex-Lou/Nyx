@@ -30,6 +30,8 @@ pub mod reader_prepare;
 pub mod reglages;
 pub mod sec_log;
 pub mod security;
+/// Choix de l'installateur Windows transmis au premier lancement.
+pub mod setup_request;
 pub mod site_data_policy;
 /// Animation d'ouverture : choix, durées.
 pub mod splash;

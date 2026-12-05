@@ -18,6 +18,25 @@ use crate::pw_import::{Job, PwStage};
 
 use super::{App, UserEvent};
 
+/// Choix laissés par l'installateur (`%LOCALAPPDATA%\Nyx\premier-lancement.txt`,
+/// `nyx_core::setup_request`) : le fichier est supprimé AVANT d'agir, pour
+/// ne jamais rejouer la demande. `None` s'il n'y en a pas.
+pub(super) fn take_setup_request() -> Option<nyx_core::setup_request::Request> {
+    use std::io::Read;
+    let path = PathBuf::from(crate::paths::setup_request_path(std::env::var("LOCALAPPDATA").ok().as_deref())?);
+    let mut text = String::new();
+    let read = std::fs::File::open(&path)
+        .and_then(|f| f.take(nyx_core::setup_request::MAX_BYTES).read_to_string(&mut text));
+    let _ = std::fs::remove_file(&path);
+    read.ok()?;
+    let req = nyx_core::setup_request::Request::parse(&text);
+    crate::journal::info(
+        crate::journal::area::DEMARRAGE,
+        format!("Choix de l'installateur : mises à jour auto {:?}, import {:?}", req.auto_update, req.import),
+    );
+    Some(req)
+}
+
 impl App {
     /// `nyx://import/browsers` (Réglages) : détection, puis l'écran. Une
     /// session encore occupée (panneau refermé entre-temps) est reprise.
@@ -26,6 +45,24 @@ impl App {
             self.browser_job = Some(Session::new(browsers::detect(&crate::browser_import::env_roots())));
         }
         self.show_browser_import(String::new());
+    }
+
+    /// Import choisi dans l'installateur : l'écran s'ouvre et démarre tout
+    /// seul pour les navigateurs demandés encore présents (sinon rien).
+    pub(super) fn start_setup_import(&mut self, ids: &[String]) {
+        if ids.is_empty() || self.browser_job.as_ref().is_some_and(Session::is_busy) {
+            return;
+        }
+        let detected = browsers::detect(&crate::browser_import::env_roots());
+        let items = crate::browser_import::setup_choices(ids, &detected);
+        if items.is_empty() {
+            return;
+        }
+        let mut session = Session::new(detected);
+        let kick = session.start(&items).is_ok();
+        self.browser_job = Some(session);
+        self.show_browser_import(String::new());
+        self.after_browser_import_change(String::new(), kick);
     }
 
     fn browser_import_shown(&self) -> bool {
