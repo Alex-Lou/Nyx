@@ -1,0 +1,343 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Nyx · installation</title>
+<!--
+  Fenêtre de l'installateur Nyx-Setup.exe (embarquée par include_str!,
+  servie par le protocole nyxsetup://, aucune ressource extérieure).
+  Pont : window.ipc.postMessage(JSON) vers Rust, window.nyxSetup.recv(objet)
+  depuis Rust (cf. crates/nyx-setup/src/ipc.rs). Banc : tests/chrome/setup.mjs.
+  Écrans : 0 Accueil · 1 Options · 2 Progression · 3 Prêt · 5 Désinstaller ·
+  6 Confirmer l'effacement · 7 Désinstallé · 8 Erreur.
+-->
+<style>
+:root{color-scheme:dark;--bg:#05070b;--ink:#dde4ff;--dim:#8a91bd;--neb:#9d6ef7;--aur:#4af2c8;--moon:#c8d6ff;--glass:rgba(14,17,30,.72);--line:rgba(140,150,220,.16);--warn:#ff8f9f}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:transparent;overflow:hidden}
+body{color:var(--ink);font:300 16px/1.6 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;-webkit-font-smoothing:antialiased;user-select:none;-webkit-user-select:none}
+/* ── fenêtre (sans bordure Windows : la page est la fenêtre) ── */
+.win{position:fixed;inset:0;border-radius:14px;overflow:hidden;border:1px solid var(--line);background:#070912}
+.win canvas{position:absolute;inset:0;width:100%;height:100%}
+.bar{position:absolute;top:0;left:0;right:0;height:40px;display:flex;align-items:center;justify-content:space-between;padding:0 8px 0 16px;font-size:13px;color:var(--dim);z-index:3;cursor:default}
+.bar .x{width:40px;height:32px;display:grid;place-items:center;border-radius:8px;color:var(--dim);background:none;border:0;font:inherit;font-size:14px;cursor:pointer}
+.bar .x:hover{background:rgba(255,255,255,.06);color:var(--ink)}
+.bar .x[aria-disabled=true]{opacity:.3;cursor:default;background:none}
+.screen{position:absolute;inset:40px 0 0;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;padding:20px clamp(16px,5%,48px) 28px;text-align:center;z-index:2}
+.screen[hidden]{display:none!important}
+.screen h2{font-family:"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;font-weight:200;font-size:clamp(26px,3.6vw,38px);letter-spacing:-.02em;line-height:1.1;margin:0 0 6px}
+.screen p{margin:0;color:var(--dim);font-size:15px;max-width:56ch}
+.go{margin-top:20px;font:600 16px "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;color:#05070b;background:linear-gradient(90deg,var(--moon),var(--aur));border:0;border-radius:999px;padding:12px 34px;cursor:pointer;min-height:48px}
+.go:hover{filter:brightness(1.08)}
+.go.danger{background:linear-gradient(90deg,#ffd0d7,var(--warn))}
+.go:focus-visible,.link:focus-visible,.opt:focus-visible,.chip:focus-visible,.x:focus-visible{outline:2px solid var(--aur);outline-offset:3px}
+.link{margin-top:12px;font:inherit;font-size:14px;color:var(--dim);background:none;border:0;cursor:pointer;text-decoration:underline;text-underline-offset:3px;min-height:36px}
+.link:hover{color:var(--ink)}
+.small{font-size:13px!important;margin-top:10px!important;opacity:.8;max-width:80ch!important}
+/* options */
+.opts{justify-content:center}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;width:100%;max-width:620px;text-align:left;margin-top:14px}
+.grid.one{max-width:420px;grid-template-columns:minmax(0,1fr)}
+.opt{display:flex;align-items:center;justify-content:space-between;gap:12px;background:var(--glass);border:1px solid var(--line);border-radius:12px;padding:10px 14px;font:inherit;font-size:14px;line-height:1.45;cursor:pointer;color:var(--ink);text-align:left}
+.opt small{display:block;color:var(--dim);font-size:13px}
+.sw{flex:none;width:38px;height:22px;border-radius:99px;background:rgba(255,255,255,.12);position:relative;transition:background .2s}
+.sw::after{content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:var(--ink);transition:transform .2s}
+.opt[aria-checked=true] .sw{background:var(--aur)}
+.opt[aria-checked=true] .sw::after{transform:translateX(16px);background:#05070b}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.chip{font:inherit;font-size:13px;color:var(--dim);background:none;border:1px solid var(--line);border-radius:99px;padding:5px 11px;cursor:pointer;min-height:32px}
+.chip[aria-pressed=true]{color:var(--ink);border-color:var(--aur);background:rgba(74,242,200,.08)}
+.wide{grid-column:1/-1;display:block;cursor:default}
+/* progression */
+.moonspace{height:min(230px,42vh)}
+.prog{width:min(360px,80%);height:4px;border-radius:9px;background:rgba(255,255,255,.08);margin:16px auto 10px;overflow:hidden}
+.prog i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--neb),var(--aur))}
+.step{font-size:14px;color:var(--dim);min-height:1.6em}
+.err{color:var(--warn)!important;overflow-wrap:anywhere;user-select:text;-webkit-user-select:text}
+@media(prefers-reduced-motion:reduce){.sw,.sw::after{transition:none}}
+</style>
+</head>
+<body>
+<div class="win" id="win">
+  <canvas id="sky" aria-hidden="true"></canvas>
+  <div class="bar" id="bar"><span id="barTitle">Nyx · installation</span><button class="x" id="x" type="button" aria-label="Fermer">✕</button></div>
+
+  <div class="screen" data-s="0">
+    <h2>Bienvenue dans Nyx</h2>
+    <p>Le web sans pubs ni traqueurs, en une lumière plus douce.</p>
+    <button class="go" type="button" data-act="install" id="goInstall">Installer</button>
+    <button class="link" type="button" data-to="1">Choisir les options</button>
+    <p class="small" id="facts">Pour toi seul · sans droits administrateur</p>
+  </div>
+
+  <div class="screen opts" data-s="1" hidden>
+    <h2>Tes options</h2>
+    <p>Tout est déjà bien réglé. Change seulement ce que tu veux.</p>
+    <div class="grid">
+      <button class="opt" type="button" role="switch" data-opt="desktop" aria-checked="true"><span>Raccourci sur le Bureau</span><i class="sw"></i></button>
+      <button class="opt" type="button" role="switch" data-opt="startMenu" aria-checked="true"><span>Épingler au menu Démarrer</span><i class="sw"></i></button>
+      <button class="opt" type="button" role="switch" data-opt="autostart" aria-checked="false"><span>Ouvrir avec Windows<small>Nyx prêt dès l'allumage</small></span><i class="sw"></i></button>
+      <button class="opt" type="button" role="switch" data-opt="autoUpdate" aria-checked="true"><span>Mises à jour automatiques<small>silencieuses, vérifiées</small></span><i class="sw"></i></button>
+      <div class="opt wide" id="impBox">Ramener mes affaires depuis<small id="impHint">favoris et historique à la première ouverture, puis un guide pour les mots de passe</small>
+        <div class="chips" id="imp" role="group" aria-label="Navigateurs trouvés sur ce PC"></div>
+      </div>
+    </div>
+    <button class="go" type="button" data-act="install">Installer</button>
+  </div>
+
+  <div class="screen" data-s="2" hidden>
+    <div class="moonspace" aria-hidden="true"></div>
+    <h2 id="progTitle">Installation</h2>
+    <div class="prog" role="progressbar" aria-valuemin="0" aria-valuemax="100" id="progBox"><i id="progBar"></i></div>
+    <p class="step" id="stepTxt" aria-live="polite">Vérification de Nyx…</p>
+  </div>
+
+  <div class="screen" data-s="3" hidden>
+    <h2>Nyx est prêt</h2>
+    <p id="doneTxt">Ton coffre t'attend à la première ouverture.</p>
+    <button class="go" type="button" data-act="launch">Ouvrir Nyx</button>
+    <p class="small" id="doneSmall">Il se mettra à jour tout seul. Tu n'auras plus jamais à refaire ça.</p>
+  </div>
+
+  <div class="screen" data-s="5" hidden>
+    <h2>Désinstaller Nyx ?</h2>
+    <p>Tu peux revenir quand tu veux.</p>
+    <div class="grid one">
+      <button class="opt" type="button" role="switch" id="keep" aria-checked="true"><span>Garder mes données<small>coffre chiffré, favoris, réglages</small></span><i class="sw"></i></button>
+    </div>
+    <button class="go" type="button" data-act="uninstall">Désinstaller</button>
+    <button class="link" type="button" data-act="close">Annuler</button>
+  </div>
+
+  <div class="screen" data-s="6" hidden>
+    <h2>Tout effacer ?</h2>
+    <p>Le coffre chiffré, les mots de passe, les favoris, l'historique et les réglages de Nyx seront supprimés de ce PC. C'est définitif.</p>
+    <button class="go danger" type="button" data-act="wipe">Effacer et désinstaller</button>
+    <button class="link" type="button" data-to="5">Retour</button>
+  </div>
+
+  <div class="screen" data-s="7" hidden>
+    <h2>Nyx est désinstallé</h2>
+    <p id="byeTxt">Tes données sont gardées sur ce PC : réinstalle Nyx et tu les retrouveras.</p>
+    <button class="go" type="button" data-act="close">Fermer</button>
+  </div>
+
+  <div class="screen opts" data-s="8" hidden>
+    <h2>Un souci</h2>
+    <p class="err" id="errTxt">Erreur inconnue.</p>
+    <button class="go" type="button" data-act="retry" id="retry">Réessayer</button>
+    <button class="link" type="button" data-act="close">Fermer</button>
+  </div>
+</div>
+
+<script>
+{
+/* Lune en particules 3D (WebGL, shader de la maquette validée) : sphère de
+   points éclairée en croissant, relief en bruit 3D, vague d'aurore en ruban
+   de points, étoile qui scintille. uP (0→1) compose la scène : les points
+   arrivent du tourbillon et se posent du bas vers le haut ; la vague se
+   trace ensuite, l'étoile s'allume à la fin. Pendant l'installation, uP suit
+   la VRAIE progression envoyée par Rust (lissée, jamais en avance) ; à la
+   désinstallation la scène se défait. La boucle d'images ne tourne que si
+   la scène est à l'écran, la fenêtre visible et les animations permises. */
+const win=document.getElementById('win'),cv=document.getElementById('sky');
+const $=id=>document.getElementById(id);
+const screens=[...win.querySelectorAll('[data-s]')];
+const SCENE=new Set([0,2,3,5,7]);
+const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+const gl=cv.getContext('webgl',{antialias:false,alpha:false,premultipliedAlpha:false});
+let cur=0,introT0=0,prog=0,raf=0,dpr=1,W=0,H=0,last=0;
+const S={mode:'install',upgrade:false,version:'',browsers:[],running:false,finished:false,leaving:false,
+ target:0,shown:0,next:3,visible:true,keepData:true,
+ opts:{desktop:true,startMenu:true,autostart:false,autoUpdate:true,import:[]}};
+const send=m=>{try{window.ipc&&window.ipc.postMessage(JSON.stringify(m))}catch(e){}};
+let seed=11;const rnd=()=>(seed=seed*16807%2147483647)/2147483647;
+const hex=v=>{const c=getComputedStyle(document.documentElement).getPropertyValue(v).trim().replace('#','');return[0,2,4].map(i=>parseInt(c.substr(i,2),16)/255)};
+const VS=`attribute vec3 aP;attribute vec4 aR;
+uniform float uP,uT,uAsp,uS;uniform vec2 uC;uniform vec3 cM,cN,cA;
+varying vec4 vC;
+float h(vec3 p){return fract(sin(dot(p,vec3(127.1,311.7,74.7)))*43758.5453);}
+float n3(vec3 p){vec3 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
+ return mix(mix(mix(h(i),h(i+vec3(1,0,0)),f.x),mix(h(i+vec3(0,1,0)),h(i+vec3(1,1,0)),f.x),f.y),
+            mix(mix(h(i+vec3(0,0,1)),h(i+vec3(1,0,1)),f.x),mix(h(i+vec3(0,1,1)),h(i+vec3(1,1,1)),f.x),f.y),f.z);}
+mat2 rot(float a){float c=cos(a),s=sin(a);return mat2(c,-s,s,c);}
+void main(){
+ float kind=aR.x,r=aR.y,r2=aR.z;
+ vec3 p=aP;float a=1.,sz=1.;vec3 col=cM;float th;
+ if(kind<.5){                                  // lune
+  vec3 n=p;n.xz=rot(uT*.06)*n.xz;            // la surface tourne, la lumière reste
+  float relief=n3(n*3.1+7.)*.6+n3(n*7.3)*.3+n3(n*17.)*.1;
+  vec3 L=normalize(vec3(-.8,-.42,-.12));
+  float lit=smoothstep(.0,.38,dot(p,L));
+  float crater=smoothstep(.42,.68,relief);
+  a=mix(.035,1.,lit)*(1.-.45*crater*lit);
+  col=mix(cN*.5,mix(cM,cM*.75,crater),lit);
+  p=n*(1.+.018*relief);p.xz=rot(-uT*.06)*p.xz;  // relief qui suit la rotation
+  th=(aP.y+1.)*.5*.82+r*.12;sz=1.+r2*.9;
+ }else if(kind<1.5){                           // vague d'aurore
+  float t=aP.x;
+  p=vec3(mix(-.72,.98,t),-1.25+.07*sin(t*25.13-uT*1.4)+aP.y,aP.z*.05);
+  th=.55+t*.35;col=mix(cA,cM,r2*.25);a=.85;sz=.9+r2*.7;
+ }else{                                        // étoile
+  float ang=r*6.2832,arm=pow(r2,2.2);
+  float arm4=floor(r*4.)*1.5708+(r2-.5)*.08*(1.-arm);
+  p=vec3(1.08,.67,.1)+vec3(cos(arm4),sin(arm4),0.)*arm*.26;
+  th=.94+r*.04;col=cM;a=(1.-arm*.8)*(.75+.25*sin(uT*3.+r*20.));sz=1.9-arm;
+ }
+ float k=clamp((uP-th)/.1,0.,1.);float e=1.-pow(1.-k,3.);
+ vec3 s=vec3(cos(r*40.+uT*.4),sin(r*40.+uT*.4),0.)*(1.8+r2*1.6);s.z=(r2-.5)*3.;
+ s.xy=rot((1.-e)*2.2)*s.xy;
+ p=mix(s,p,e);
+ vec3 q=p;q.yz=rot(.12)*q.yz;
+ float z=3.4-q.z;
+ vec2 xy=q.xy/z*2.6*uS;
+ gl_Position=vec4(uC.x+xy.x/uAsp,uC.y+xy.y,0.,1.);
+ gl_PointSize=sz*(2.2+1.4*(1./z))*uS*${1}.;
+ vC=vec4(col,a*mix(.25,1.,e));
+}`;
+const FS=`precision mediump float;varying vec4 vC;
+void main(){vec2 d=gl_PointCoord-.5;float r=dot(d,d);if(r>.25)discard;gl_FragColor=vec4(vC.rgb*vC.a*smoothstep(.25,.02,r),1.);}`;
+let prg,u={},count=0,colors=null;
+function build(){
+ if(!gl)return;
+ const sh=(t,s)=>{const o=gl.createShader(t);gl.shaderSource(o,s);gl.compileShader(o);return o};
+ prg=gl.createProgram();gl.attachShader(prg,sh(gl.VERTEX_SHADER,VS.replace('${1}',String(Math.min(devicePixelRatio||1,2)))));gl.attachShader(prg,sh(gl.FRAGMENT_SHADER,FS));gl.linkProgram(prg);gl.useProgram(prg);
+ const NM=11000,NW=2400,NS=420;
+ const P=[],R=[];const G=Math.PI*(3-Math.sqrt(5));
+ for(let i=0;i<NM;i++){const y=1-2*(i+.5)/NM,rr=Math.sqrt(1-y*y),t=G*i;let x=Math.cos(t)*rr+(rnd()-.5)*.03,yy=y+(rnd()-.5)*.03,z=Math.sin(t)*rr+(rnd()-.5)*.03;const l=Math.hypot(x,yy,z);P.push(x/l,yy/l,z/l);R.push(0,rnd(),rnd(),0)}
+ for(let i=0;i<NW;i++){P.push(rnd(),(rnd()-.5)*.028,rnd()*2-1);R.push(1,rnd(),rnd(),0)}
+ for(let i=0;i<NS;i++){P.push(0,0,0);R.push(2,rnd(),rnd(),0)}
+ count=NM+NW+NS;
+ const buf=(d,name,n)=>{const b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(d),gl.STATIC_DRAW);const l=gl.getAttribLocation(prg,name);gl.enableVertexAttribArray(l);gl.vertexAttribPointer(l,n,gl.FLOAT,false,0,0)};
+ buf(P,'aP',3);buf(R,'aR',4);
+ for(const n of['uP','uT','uAsp','uS','uC','cM','cN','cA'])u[n]=gl.getUniformLocation(prg,n);
+ gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE);
+}
+function size(){const r=win.getBoundingClientRect();dpr=Math.min(devicePixelRatio||1,2);W=r.width;H=r.height;cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr);if(gl)gl.viewport(0,0,cv.width,cv.height)}
+const bar=$('progBar'),progBox=$('progBox');
+function frame(now){
+ raf=0;
+ const dt=last?Math.min(.1,(now-last)/1000):0;last=now;
+ let moving=false;
+ if(S.running){
+  // Progression affichée : rejoint la vraie (Rust), au plus 55 %/s, jamais au-delà.
+  S.shown=reduce?S.target:Math.min(S.target,S.shown+dt*.55);
+  bar.style.width=(S.shown*100).toFixed(1)+'%';progBox.setAttribute('aria-valuenow',Math.round(S.shown*100));
+  moving=S.shown<S.target;
+  prog=S.mode==='uninstall'?1.02*(1-S.shown):S.shown*1.02;
+  if(S.finished&&S.shown>=1&&!S.leaving){S.leaving=true;setTimeout(()=>{S.running=false;show(S.next)},reduce?0:700)}
+ }else if(cur===0){prog=reduce?1:Math.min(1,(now-introT0)/2000)}
+ else prog=SCENE.has(cur)&&!(S.mode==='uninstall'&&cur===7)?1.02:0;
+ const scene=SCENE.has(cur);
+ if(gl){
+  gl.clearColor(.02,.027,.043,1);gl.clear(gl.COLOR_BUFFER_BIT);
+  if(scene&&W&&H){
+   // Écran 5 (plus de contenu) : scène un peu plus petite et plus haute.
+   const asp=W/H,big=cur===2?.27:cur===5?.18:.21,top=cur===2?.36:cur===5?.47:.42;
+   colors=colors||[hex('--moon'),hex('--neb'),hex('--aur')];
+   gl.uniform1f(u.uP,prog);gl.uniform1f(u.uT,reduce?0:now/1000);gl.uniform1f(u.uAsp,asp);
+   gl.uniform1f(u.uS,big*Math.min(1,asp/1.2)*1.6);gl.uniform2f(u.uC,0,top);
+   gl.uniform3fv(u.cM,colors[0]);gl.uniform3fv(u.cN,colors[1]);gl.uniform3fv(u.cA,colors[2]);
+   gl.drawArrays(gl.POINTS,0,count);
+  }
+ }
+ const loop=(scene&&!reduce&&!!gl)||moving;
+ if(loop&&S.visible&&!document.hidden)raf=requestAnimationFrame(frame);else last=0;
+}
+const kick=()=>{if(!raf)raf=requestAnimationFrame(frame)};
+window.__nyxSetupLooping=()=>raf!==0;
+function show(i){
+ cur=i;screens.forEach(s=>s.hidden=+s.dataset.s!==i);
+ if(i===0)introT0=performance.now();
+ $('x').setAttribute('aria-disabled',S.running?'true':'false');
+ // Bouton principal prêt pour Entrée, sans anneau tant qu'on n'utilise pas le clavier.
+ const first=win.querySelector(`[data-s="${i}"]:not([hidden]) .go`);if(first&&document.hasFocus())first.focus({preventScroll:true,focusVisible:false});
+ kick();
+}
+function fail(message,retry){
+ S.running=false;S.finished=false;$('errTxt').textContent=message;$('retry').hidden=!retry;show(8);
+}
+function chips(){
+ const box=$('imp');box.textContent='';
+ if(!S.browsers.length){$('impHint').textContent='Aucun autre navigateur trouvé sur ce PC. Tu pourras importer plus tard depuis les Paramètres.';return}
+ for(const b of S.browsers){
+  const c=document.createElement('button');c.type='button';c.className='chip';c.dataset.id=b.id;c.textContent=b.name;
+  c.setAttribute('aria-pressed',S.opts.import.includes(b.id)?'true':'false');box.appendChild(c);
+ }
+}
+const names=ids=>ids.map(id=>(S.browsers.find(b=>b.id===id)||{name:id}).name);
+const list=a=>a.length<2?a.join(''):a.slice(0,-1).join(', ')+' et '+a[a.length-1];
+function start(kind,payload){
+ S.running=true;S.finished=false;S.leaving=false;S.target=0;S.shown=0;bar.style.width='0';
+ $('progTitle').textContent=kind==='uninstall'?'Désinstallation':(S.upgrade?'Mise à jour':'Installation');
+ $('stepTxt').textContent=kind==='uninstall'?'Fermeture de Nyx…':'Vérification de Nyx…';
+ S.next=kind==='uninstall'?7:3;show(2);send(payload);
+}
+function install(){
+ const o=S.opts;
+ const chosen=list(names(o.import));
+ $('doneTxt').textContent=o.import.length?`Tes favoris et ton historique de ${chosen} arriveront dans Nyx à sa première ouverture.`
+  :S.upgrade?`Nyx ${S.version} est en place. Tes données n'ont pas bougé.`:'Ton coffre t’attend : tu le crées à la première ouverture.';
+ $('doneSmall').textContent=o.autoUpdate?'Il se mettra à jour tout seul. Tu n’auras plus jamais à refaire ça.'
+  :'Mises à jour automatiques coupées : tu les retrouves dans Paramètres › À propos.';
+ start('install',{cmd:'install',options:{desktop:o.desktop,startMenu:o.startMenu,autostart:o.autostart,autoUpdate:o.autoUpdate,import:o.import.slice()}});
+}
+function uninstall(keep){
+ $('byeTxt').textContent=keep?'Tes données sont gardées sur ce PC : réinstalle Nyx et tu les retrouveras.':'Tes données ont été effacées de ce PC.';
+ start('uninstall',{cmd:'uninstall',keepData:keep});
+}
+const ACT={
+ install,
+ uninstall:()=>S.keepData?uninstall(true):show(6),
+ wipe:()=>uninstall(false),
+ launch:()=>send({cmd:'launch'}),
+ close:()=>{if(!S.running)send({cmd:'close'})},
+ retry:()=>show(S.mode==='uninstall'?5:0),
+};
+document.addEventListener('click',e=>{
+ const t=e.target;
+ if(t.closest('#x')){ACT.close();return}
+ const to=t.closest('[data-to]');if(to){show(+to.dataset.to);return}
+ const act=t.closest('[data-act]');if(act){if(!S.running||act.dataset.act==='close')ACT[act.dataset.act]();return}
+ const sw=t.closest('.opt[role=switch]');
+ if(sw){const on=sw.getAttribute('aria-checked')!=='true';sw.setAttribute('aria-checked',on);
+  if(sw.id==='keep')S.keepData=on;else S.opts[sw.dataset.opt]=on;return}
+ const c=t.closest('.chip');
+ if(c){const on=c.getAttribute('aria-pressed')!=='true';c.setAttribute('aria-pressed',on);
+  S.opts.import=S.opts.import.filter(x=>x!==c.dataset.id);if(on)S.opts.import.push(c.dataset.id)}
+});
+// Barre de titre : déplacer la fenêtre (Rust : drag_window).
+$('bar').addEventListener('mousedown',e=>{if(e.button===0&&!e.target.closest('#x'))send({cmd:'drag'})});
+document.addEventListener('keydown',e=>{if(e.key==='Escape')ACT.close()});
+document.addEventListener('contextmenu',e=>e.preventDefault());
+document.addEventListener('visibilitychange',kick);
+/** Messages de Rust (cf. ipc.rs, `Out`). */
+window.nyxSetup={recv(m){
+ switch(m&&m.type){
+  case 'init':
+   S.mode=m.mode;S.upgrade=!!m.upgrade;S.version=m.version||'';S.browsers=m.browsers||[];
+   $('barTitle').textContent=m.mode==='uninstall'?'Nyx · désinstallation':'Nyx · installation';
+   $('goInstall').textContent=S.upgrade?'Mettre à jour':'Installer';
+   $('facts').textContent=['Nyx '+S.version,'pour toi seul','sans droits administrateur',m.sizeMo?m.sizeMo+' Mo':''].filter(Boolean).join(' · ');
+   chips();
+   if(m.error)fail(m.error,false);else show(m.mode==='uninstall'?5:0);
+   break;
+  case 'progress':
+   if(!S.running)break;
+   S.target=Math.max(S.target,Math.min(1,+m.value||0));if(m.step)$('stepTxt').textContent=m.step;kick();break;
+  case 'done':
+   if(!S.running)break;
+   S.target=1;S.finished=true;kick();break;
+  case 'error':fail(m.message||'Erreur inconnue.',true);break;
+  case 'visible':S.visible=!!m.on;last=0;kick();break;
+ }
+}};
+build();
+const ro=new ResizeObserver(()=>{size();kick()});ro.observe(win);
+size();introT0=performance.now();show(0);
+send({cmd:'ready'});
+}
+</script>
+</body>
+</html>

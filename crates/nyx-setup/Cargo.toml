@@ -1,0 +1,64 @@
+[package]
+name = "nyx-setup"
+version = "0.1.0"
+edition = "2021"
+description = "Nyx-Setup.exe — installateur Windows fait maison (WebView2), par utilisateur, sans droits administrateur"
+
+[[bin]]
+name = "Nyx-Setup"
+path = "src/main.rs"
+
+# Modules purs (arguments, plan d'installation, registre à écrire, charge
+# utile, opérations de fichiers, IPC) : compilés et testés partout.
+# Volontairement sans nyx-core (moteur de blocage, listes publiques…) :
+# l'installateur reste petit. Le format de la demande de premier lancement
+# est le même fichier source (`#[path]`, nyx-core/src/setup_request.rs) et
+# le catalogue des navigateurs est vérifié contre nyx-core par un test.
+[dependencies]
+# Charge utile : Nyx.exe compressé (zlib) au build, SHA-256 revérifié avant
+# écriture. Déjà dans l'arbre (nyx-core).
+flate2     = "1.0"
+sha2       = "0.10"
+serde      = { workspace = true }
+serde_json = { workspace = true }
+
+# Fenêtre WebView2 et appels Win32 : Windows uniquement. Hors Windows, le
+# binaire est un stub (comme nyx-win). Versions alignées sur nyx-win.
+[target.'cfg(windows)'.dependencies]
+wry     = { version = "=0.57.2", default-features = false, features = ["os-webview"] }
+tao     = { version = "=0.37.2", default-features = false, features = ["rwh_06"] }
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    # Requis par RegCreateKeyExW (attributs de sécurité, laissés vides).
+    "Win32_Security",
+    # Raccourcis .lnk (IShellLinkW + IPersistFile).
+    "Win32_System_Com",
+    # Clé de désinstallation, ouverture avec Windows (HKCU uniquement).
+    "Win32_System_Registry",
+    # Nyx ouvert dans le dossier d'installation : trouvé, fermé proprement.
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_Threading",
+    # Dossiers Bureau / menu Démarrer (SHGetKnownFolderPath), ShellLink.
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[dev-dependencies]
+# Tests seulement : le catalogue des navigateurs doit rester celui de Nyx.
+nyx-core = { path = "../nyx-core" }
+
+[build-dependencies]
+flate2 = "1.0"
+sha2   = "0.10"
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "=0.1.34"
+
+# Comme nyx-win : `unsafe_code = "forbid"` du workspace ne peut pas être
+# levé localement ; `deny` partout, et seuls les modules Win32 (`win::*`)
+# font `#![allow(unsafe_code)]`.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+all = "warn"

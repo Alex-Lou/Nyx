@@ -3,6 +3,7 @@ members = [
     "crates/browser",
     "crates/nyx-core",
     "crates/nyx-ffi",
+    "crates/nyx-setup",
     "crates/nyx-sync",
     "crates/nyx-update",
     "crates/nyx-win",
