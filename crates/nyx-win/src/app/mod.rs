@@ -742,6 +742,7 @@ impl App {
     /// Relit url / précédent / suivant d'un onglet depuis WebView2.
     fn refresh(&mut self, id: TabId) {
         if let Some(tab) = self.tabs.get_mut(id) {
+            crate::crash::crumb("wv:url");
             if let Ok(url) = tab.view.url() {
                 tab.url = url;
             }
@@ -777,6 +778,7 @@ impl App {
         if self.last_state.as_ref() == Some(&state) {
             return;
         }
+        crate::crash::crumb("wv:chrome.evaluate_script(état)");
         let _ = self.chrome.evaluate_script(&ipc::update_script(&state));
         self.last_state = Some(state);
     }

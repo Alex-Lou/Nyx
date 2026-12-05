@@ -1018,6 +1018,7 @@ pub fn install_shortcuts(view: &WebView, proxy: EventLoopProxy<UserEvent>) -> wi
 
 /// `(peut reculer, peut avancer)`.
 pub fn history_state(view: &WebView) -> (bool, bool) {
+    crate::crash::crumb("wv:history_state");
     let core = view.webview();
     let (mut back, mut forward) = (BOOL::default(), BOOL::default());
     unsafe {
@@ -1029,6 +1030,7 @@ pub fn history_state(view: &WebView) -> (bool, bool) {
 
 /// Titre courant du document principal (historique à la fin du chargement).
 pub fn document_title(view: &WebView) -> String {
+    crate::crash::crumb("wv:document_title");
     let mut title = PWSTR::null();
     match unsafe { view.webview().DocumentTitle(&mut title) } {
         Ok(()) => take_pwstr(title),
@@ -1053,6 +1055,7 @@ pub fn stop(view: &WebView) {
 
 /// Ouvre le panneau de téléchargements natif de WebView2.
 pub fn open_downloads(view: &WebView) {
+    crate::crash::crumb("wv:open_downloads");
     let _ = unsafe {
         view.webview()
             .cast::<ICoreWebView2_9>()

@@ -143,7 +143,11 @@ impl App {
             return;
         }
         let Some(writer) = self.onglets.writer.as_mut() else { return };
-        let zoom = |v: &content::ContentView| webview2::zoom_factor(v);
+        // Plus aucune lecture du zoom dans WebView2 à chaque mise à jour du
+        // chrome : c'est juste après cet appel, répété à chaque évènement
+        // d'historique, que WebView2 arrêtait Nyx (0x80000003, v0.15). Le
+        // zoom n'est plus enregistré dans la session (100 % à la reprise).
+        let zoom = |_: &content::ContentView| 1.0;
         let snap = session::snapshot(&self.tabs, zoom, &self.onglets.closed);
         writer.save(session::encode(&snap));
     }
