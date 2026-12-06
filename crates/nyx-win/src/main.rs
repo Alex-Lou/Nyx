@@ -34,6 +34,10 @@
 //! Contenu, parité avec Android (testés partout) : `reader` (mode
 //! lecture), `darken` (sites assombris), `home` (raccourcis de l'accueil),
 //! `confort` (actions des Paramètres) ; exécution dans `app::contenu`.
+//! Messages (testés partout) : `messages` — tout ce que Nyx dit passe par
+//! une bulle du chrome (`chrome/messages.js`) ; boîtes de Windows en
+//! dernier recours seulement (aucune fenêtre possible) ; exécution dans
+//! `app::messages`.
 
 #![cfg_attr(windows, windows_subsystem = "windows")]
 // Hors Windows, seuls les tests utilisent les modules purs.
@@ -94,6 +98,9 @@ mod home;
 mod confort;
 /// Journal de plantage local (panique, exception native), montré une fois.
 mod crash;
+/// Messages de Nyx : bulles du chrome (plantage, fermeture évitée, petites
+/// infos), textes des boîtes natives de dernier recours.
+mod messages;
 /// Journal de diagnostic (`%LOCALAPPDATA%\Nyx\logs\nyx.log`, fil d'écriture).
 mod journal;
 /// Page « Journal de diagnostic », section des Paramètres, actions.
@@ -130,9 +137,7 @@ fn main() {
         if let Some(j) = journal::get() {
             j.flush(std::time::Duration::from_secs(1));
         }
-        webview2::error_box(&format!(
-            "Nyx n'a pas pu démarrer.\n\n{err}\n\nVérifiez que le runtime Microsoft Edge WebView2 est installé."
-        ));
+        startup_failed(&err);
         std::process::exit(1);
     }
 }
@@ -172,11 +177,23 @@ fn install_crash_journal() {
     if let Some(report) = previous {
         crash::set_previous_crashed();
         journal::avert(journal::area::PLANTAGE, format!("Le lancement précédent s'est terminé par un plantage : {}", crash_summary(&report)));
-        webview2::info_box(&format!(
-            "Nyx s'est fermé de façon inattendue la dernière fois.\n\n\
-             Le rapport (sans aucune adresse visitée) est dans\n%LOCALAPPDATA%\\Nyx\\crash.log.lu\n\n\
-             Envoie-le à Cybwu pour qu'il corrige.\n\n{report}"
-        ));
+        // Montré dans une bulle de Nyx dès que la fenêtre est prête
+        // (`app::messages`), plus jamais dans une boîte de Windows. Le
+        // fichier reste dans %LOCALAPPDATA%\Nyx\crash.log.lu.
+        crash::set_unread_report(report);
+    }
+}
+
+/// Démarrage impossible : aucune fenêtre de Nyx n'existe, seule une boîte
+/// de Windows peut parler (dernier recours), dans le ton de Nyx. Moteur web
+/// absent : proposer de l'installer depuis la page de Microsoft.
+#[cfg(windows)]
+fn startup_failed(err: &str) {
+    if webview2::runtime_available() {
+        webview2::error_box(&messages::startup_failed_text(err));
+    } else if webview2::ask_box(messages::WEBVIEW2_MISSING) {
+        // Navigateur par défaut de Windows (aucune dépendance).
+        let _ = std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", messages::WEBVIEW2_URL]).spawn();
     }
 }
 

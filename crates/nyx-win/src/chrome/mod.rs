@@ -26,3 +26,7 @@ pub const IMPORT_JS: &str = include_str!("import.js");
 /// Animation d'ouverture au démarrage : calque plein écran du chrome
 /// (scènes de `assets/splash/splash.js`, servi à `/splash.js`).
 pub const OUVERTURE_JS: &str = include_str!("ouverture.js");
+/// Messages de Nyx : bulles de verre (plantage, fermeture évitée, petites
+/// infos). Chargé avant `chrome.js` (`window.nyx.toast` s'en sert).
+pub const MESSAGES_CSS: &str = include_str!("messages.css");
+pub const MESSAGES_JS: &str = include_str!("messages.js");

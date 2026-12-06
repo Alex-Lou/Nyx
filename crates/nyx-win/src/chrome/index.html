@@ -8,11 +8,13 @@
 <link rel="stylesheet" href="onglets.css">
 <link rel="stylesheet" href="bouclier.css">
 <link rel="stylesheet" href="import.css">
+<link rel="stylesheet" href="messages.css">
 <script src="onglets.js" defer></script>
 <script src="bouclier.js" defer></script>
 <script src="import.js" defer></script>
 <script src="splash.js" defer></script>
 <script src="ouverture.js" defer></script>
+<script src="messages.js" defer></script>
 <script src="chrome.js" defer></script>
 </head>
 <body>
@@ -66,7 +68,6 @@
   <button id="update-ok" class="pill primary"></button>
 </div>
 <div id="progress" aria-hidden="true"></div>
-<div id="toast" role="status" aria-live="polite"></div>
 
 <!-- Onglets (onglets.js) : suggestions, annonce « Onglet fermé », grille. -->
 <div id="suggest" role="listbox" aria-label="Suggestions" hidden></div>
@@ -197,6 +198,40 @@
     </div>
   </div>
 </section>
+
+<!-- Messages de Nyx (messages.js) : bulle de verre de nuit, une phrase
+     claire, un gros bouton, « Détails pour les techs » replié. Logo lune +
+     vague : chemins exacts de l'icône de Nyx (ne jamais les redessiner). -->
+<section id="msg" hidden>
+  <div class="msg-bubble" role="alertdialog" aria-modal="true" aria-labelledby="msg-title" aria-describedby="msg-text">
+    <svg class="msg-logo" viewBox="20 20 70 70" aria-hidden="true"><path class="m" d="M52.62,26.04 A24,24 0 1,0 75.12,61.4 A21,21 0 0,1 52.62,26.04 Z"/><path class="w" d="M34,80 Q39,75 44,80 T54,80 T64,80 T74,80"/></svg>
+    <h2 id="msg-title"></h2>
+    <p id="msg-text"></p>
+    <p id="msg-more" hidden></p>
+    <div class="msg-acts">
+      <button id="msg-ok" type="button" class="msg-btn main">Continuer</button>
+      <button id="msg-alt" type="button" class="msg-btn" hidden></button>
+    </div>
+    <details id="msg-tech" class="msg-tech">
+      <summary>Détails pour les techs</summary>
+      <pre id="msg-report"></pre>
+      <button type="button" class="msg-copy">Copier le rapport</button>
+    </details>
+  </div>
+</section>
+<div id="msg-toast" role="status" aria-live="polite" hidden>
+  <svg class="msg-logo" viewBox="20 20 70 70" aria-hidden="true"><path class="m" d="M52.62,26.04 A24,24 0 1,0 75.12,61.4 A21,21 0 0,1 52.62,26.04 Z"/><path class="w" d="M34,80 Q39,75 44,80 T54,80 T64,80 T74,80"/></svg>
+  <div class="msg-t">
+    <b id="msg-toast-title"></b>
+    <span id="msg-toast-text"></span>
+    <details id="msg-toast-tech" class="msg-tech" hidden>
+      <summary>Détails pour les techs</summary>
+      <pre id="msg-toast-report"></pre>
+      <button type="button" class="msg-copy">Copier le rapport</button>
+    </details>
+  </div>
+  <button id="msg-toast-x" type="button" class="msg-x" aria-label="Fermer" title="Fermer">&#x2715;</button>
+</div>
 
 <!-- Animation d'ouverture (ouverture.js) : calque plein écran au démarrage,
      le temps de la scène ; retiré ensuite (contexte WebGL rendu). -->

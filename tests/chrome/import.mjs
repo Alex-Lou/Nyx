@@ -49,6 +49,9 @@ const FILES = {
   // Animation d'ouverture (banc dédié : tests/chrome/splash.mjs).
   'splash.js': ['text/javascript; charset=utf-8', readFileSync(join(root, 'assets', 'splash', 'splash.js'), 'utf8')],
   'ouverture.js': file('ouverture.js', 'text/javascript; charset=utf-8'),
+  // Messages de Nyx (banc dédié : tests/chrome/messages.mjs).
+  'messages.css': file('messages.css', 'text/css; charset=utf-8'),
+  'messages.js': file('messages.js', 'text/javascript; charset=utf-8'),
 };
 
 let failures = 0;

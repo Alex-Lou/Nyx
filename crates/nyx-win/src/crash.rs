@@ -7,7 +7,8 @@
 //! • plantage natif (exception non gérée, côté COM / WebView2) → code
 //!   d'exception et adresse (filtre installé par `webview2`) ;
 //! • au lancement suivant, le dernier rapport non lu est montré une fois
-//!   (puis renommé en `crash.log.lu`) pour pouvoir le transmettre.
+//!   (puis renommé en `crash.log.lu`) pour pouvoir le transmettre : bulle
+//!   du chrome, détails repliés (`messages`, `app::messages`).
 //!
 //! Rien ne quitte l'ordinateur : aucun envoi réseau, jamais. Le journal
 //! ne contient ni adresse visitée ni donnée du coffre — seulement l'endroit
@@ -135,6 +136,22 @@ pub fn set_previous_crashed() {
 
 pub fn previous_crashed() -> bool {
     PREVIOUS_CRASHED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Rapport du lancement précédent, pas encore montré : posé au démarrage,
+/// montré une fois dans une bulle du chrome dès qu'il est prêt
+/// (`app::messages`), jamais dans une boîte de Windows.
+static UNREAD: Mutex<Option<String>> = Mutex::new(None);
+
+pub fn set_unread_report(report: String) {
+    if let Ok(mut r) = UNREAD.lock() {
+        *r = Some(report);
+    }
+}
+
+/// Rapport à montrer (une seule fois).
+pub fn take_unread_report() -> Option<String> {
+    UNREAD.lock().ok().and_then(|mut r| r.take())
 }
 
 /// Taille maximale du journal (au-delà, il est recommencé).

@@ -41,29 +41,36 @@ impl App {
     }
 
     /// Découpe du chrome : barre (+ question) et rectangle du menu (ou de
-    /// la liste des suggestions), en pixels physiques ; aucune découpe
-    /// quand les deux sont fermés.
+    /// la liste des suggestions), plus celui d'une bulle de Nyx, en pixels
+    /// physiques ; aucune découpe quand rien n'est ouvert.
     pub(super) fn apply_menu_region(&self) {
         let size = self.window_size();
-        let extra = match self.menu_view() {
-            // Animation d'ouverture : toute la fenêtre (`app::splash`).
-            _ if self.splash_active() => Some((0.0, 0.0, size.width, size.height)),
-            Some(view) => Some(menu::rect(&view, size.width, chrome::HEIGHT)),
-            // Bulle du bouclier NyxGuard (`app::bouclier`).
-            None if self.shield_open() => self.shield_rect(size.width),
-            None if self.overlay.is_none() => self.onglets.dropdown.rect(size.width, chrome::HEIGHT),
-            None => None,
-        };
-        let rects = extra.map(|(mx, my, mw, mh)| {
+        let mut extra: Vec<(f64, f64, f64, f64)> = Vec::with_capacity(2);
+        // Animation d'ouverture (`app::splash`) ou bulle modale
+        // (`app::messages`) : toute la fenêtre.
+        if self.splash_active() || self.bubble_full() {
+            extra.push((0.0, 0.0, size.width, size.height));
+        } else {
+            match self.menu_view() {
+                Some(view) => extra.push(menu::rect(&view, size.width, chrome::HEIGHT)),
+                // Bulle du bouclier NyxGuard (`app::bouclier`).
+                None if self.shield_open() => extra.extend(self.shield_rect(size.width)),
+                None if self.overlay.is_none() => extra.extend(self.onglets.dropdown.rect(size.width, chrome::HEIGHT)),
+                None => {}
+            }
+            // Petite info en bulle (`app::messages`).
+            extra.extend(self.bubble_rect());
+        }
+        let rects = (!extra.is_empty()).then(|| {
             let scale = self.window.scale_factor();
-            let px = |x: f64, y: f64, w: f64, h: f64| {
+            let px = |(x, y, w, h): (f64, f64, f64, f64)| {
                 let (x0, y0) = ((x * scale).floor() as i32, (y * scale).floor() as i32);
                 let (x1, y1) = (((x + w) * scale).ceil() as i32, ((y + h) * scale).ceil() as i32);
                 (x0, y0, x1 - x0, y1 - y0)
             };
-            [px(0.0, 0.0, size.width, self.chrome_height()), px(mx, my, mw, mh)]
+            std::iter::once((0.0, 0.0, size.width, self.chrome_height())).chain(extra).map(px).collect::<Vec<_>>()
         });
-        webview2::set_chrome_region(&self.chrome, rects.as_ref().map(|r| &r[..]));
+        webview2::set_chrome_region(&self.chrome, rects.as_deref());
     }
 
     pub(super) fn on_menu_item(&mut self, item: MenuCmd) {

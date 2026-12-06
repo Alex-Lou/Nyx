@@ -159,6 +159,9 @@ pub fn chrome_asset(host: &str, path: &str) -> Asset {
         // partagée, nyx_core::newtab_assets.
         "/splash.js" => Asset::ok(newtab_assets::MIME, newtab_assets::SPLASH_JS),
         "/ouverture.js" => Asset::ok("text/javascript; charset=utf-8", chrome::OUVERTURE_JS),
+        // Messages de Nyx (bulles).
+        "/messages.css" => Asset::ok("text/css; charset=utf-8", chrome::MESSAGES_CSS),
+        "/messages.js" => Asset::ok("text/javascript; charset=utf-8", chrome::MESSAGES_JS),
         _ => return Asset::not_found(),
     };
     asset.csp = Some(CHROME_CSP);
@@ -285,6 +288,9 @@ mod tests {
         assert_eq!(chrome_asset("localhost.evil", "/").status, 404);
         assert_eq!(chrome_asset("localhost", "/bouclier.js").mime, "text/javascript; charset=utf-8");
         assert_eq!(chrome_asset("localhost", "/bouclier.css").status, 200);
+        assert_eq!(chrome_asset("localhost", "/messages.js").csp, Some(CHROME_CSP));
+        assert_eq!(chrome_asset("localhost", "/messages.css").mime, "text/css; charset=utf-8");
+        assert!(index.body.contains("src=\"messages.js\"") && index.body.contains("href=\"messages.css\""));
         assert!(index.body.contains("src=\"bouclier.js\"") && index.body.contains("href=\"bouclier.css\""));
     }
 

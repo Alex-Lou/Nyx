@@ -17,7 +17,6 @@
     const reload = $('reload');
     const star = $('star');
     const progress = $('progress');
-    const toastEl = $('toast');
     const prompt = $('prompt');
 
     // Écran du coffre.
@@ -53,7 +52,6 @@
 
     let shownUrl = '';
     let loading = false;
-    let toastTimer = 0;
     let promptId = 0;
     let overlay = null;
     let capsuleCommand = '';
@@ -652,11 +650,9 @@
             // Animation d'ouverture au démarrage (ouverture.js).
             if (window.nyxOuverture) window.nyxOuverture.state(s);
         },
+        // Petite info : bulle de Nyx (messages.js).
         toast(text) {
-            toastEl.textContent = String(text);
-            toastEl.classList.add('on');
-            clearTimeout(toastTimer);
-            toastTimer = setTimeout(() => toastEl.classList.remove('on'), 5000);
+            if (window.nyxMessages) window.nyxMessages.toast({ text: String(text) });
         },
         focusUrl() {
             url.focus();

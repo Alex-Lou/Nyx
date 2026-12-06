@@ -18,6 +18,8 @@ pub(crate) mod contenu;
 /// Journal de diagnostic : actions, menu « Aide et diagnostic », arrêt.
 mod diagnostic;
 mod guard;
+/// Messages de Nyx : bulles (plantage, fermeture évitée, petites infos).
+mod messages;
 /// Onglets : session, privés, fermés récemment, suggestions, vue des onglets.
 mod onglets;
 mod pw_import;
@@ -215,6 +217,13 @@ struct App {
     bouclier: bouclier::State,
     /// Animation d'ouverture au démarrage (`app::splash`).
     splash: splash::Phase,
+    /// Bulle de Nyx à l'écran (zone annoncée par le chrome, `app::messages`).
+    bubble: Option<crate::messages::Bubble>,
+    /// Le chrome a envoyé `ready` (une bulle peut s'y afficher).
+    chrome_ready: bool,
+    /// Après un plantage : onglet actif d'avant, gardé en sommeil
+    /// (« Rouvrir mes onglets » de la bulle).
+    crash_tab: Option<TabId>,
     /// Journal de diagnostic : note la fermeture (détruit en dernier).
     _journal: diagnostic::Session,
 }
@@ -281,6 +290,9 @@ pub fn run() -> Result<(), String> {
         contenu: contenu::State::default(),
         bouclier: bouclier::State::default(),
         splash: splash::Phase::Off,
+        bubble: None,
+        chrome_ready: false,
+        crash_tab: None,
         _journal: diagnostic::Session,
     };
     app.splash_start();
@@ -339,7 +351,7 @@ pub fn run() -> Result<(), String> {
             crate::journal::erreur(crate::journal::area::PLANTAGE, format!("Panique rattrapée : {what}"));
             crate::crash::mark_recovered();
             if let Some(a) = &app {
-                a.toast(&format!("Nyx a évité une fermeture. Envoie ceci à Cybwu : {what}"));
+                a.notice_recovered(&what);
             }
         }
     })
@@ -475,6 +487,7 @@ impl App {
             && (self.menu_open
                 || self.shield_open()
                 || self.splash_active()
+                || self.bubble_active()
                 || (self.overlay.is_none() && self.onglets.dropdown.is_open()));
         let chrome_height = if expanded { size.height } else { self.chrome_height() };
         let _ = self.chrome.set_bounds(rect(0.0, 0.0, size.width, chrome_height));
@@ -666,6 +679,9 @@ impl App {
             ChromeMsg::Ready => {
                 self.last_state = None;
                 self.push_state();
+                // Rapport du lancement précédent (si le coffre est ouvert).
+                self.chrome_ready = true;
+                self.show_pending_crash();
             }
             ChromeMsg::Navigate { text } => match nav::resolve_address(&text, &self.settings.borrow()) {
                 Some(url) => {
@@ -738,6 +754,9 @@ impl App {
             // NyxGuard : bouclier de la barre d'adresse (`app::bouclier`).
             ChromeMsg::Shield { open, left } => self.set_shield(open, left),
             ChromeMsg::ShieldAction { action } => self.on_shield_action(action),
+            // Messages de Nyx (`app::messages`).
+            ChromeMsg::Bubble { full, x, y, w, h } => self.on_bubble(full, x, y, w, h),
+            ChromeMsg::CrashReopen => self.on_crash_reopen(),
         }
         true
     }

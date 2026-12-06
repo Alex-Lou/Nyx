@@ -135,6 +135,23 @@ pub enum ChromeMsg {
     },
     /// Commande de la bulle.
     ShieldAction { action: crate::bouclier::ShieldCmd },
+    // ── Messages de Nyx : bulles (`messages`, `app::messages`) ───────────
+    /// Zone occupée par une bulle (px CSS) : `full` = bulle modale sur
+    /// toute la fenêtre ; rien (tout à zéro) = plus aucune bulle.
+    Bubble {
+        #[serde(default)]
+        full: bool,
+        #[serde(default)]
+        x: u32,
+        #[serde(default)]
+        y: u32,
+        #[serde(default)]
+        w: u32,
+        #[serde(default)]
+        h: u32,
+    },
+    /// Bulle de plantage : « Rouvrir mes onglets » (réveille l'onglet actif d'avant).
+    CrashReopen,
 }
 
 impl ChromeMsg {
@@ -151,7 +168,7 @@ impl ChromeMsg {
     pub fn allowed_while_locked(&self) -> bool {
         matches!(
             self,
-            Self::Ready | Self::Unlock { .. } | Self::Create { .. } | Self::RetryCapsule | Self::Quit
+            Self::Ready | Self::Unlock { .. } | Self::Create { .. } | Self::RetryCapsule | Self::Quit | Self::Bubble { .. }
         )
     }
 }
@@ -370,7 +387,7 @@ pub fn update_script(state: &ChromeState) -> String {
     format!("window.nyx&&window.nyx.update({})", js_literal(state))
 }
 
-/// Script d'affichage d'une notification éphémère (« toast »).
+/// Script d'une petite info en bulle (« toast », cf. `chrome/messages.js`).
 pub fn toast_script(text: &str) -> String {
     format!("window.nyx&&window.nyx.toast({})", js_literal(&text))
 }
@@ -634,6 +651,30 @@ mod tests {
         let shield = ShieldView { blocked: 3, allowed: false, host: "a.example".into(), open: true };
         let js = update_script(&ChromeState { shield: Some(shield), ..ChromeState::default() });
         assert!(js.contains(r#""shield":{"blocked":3,"allowed":false,"host":"a.example","open":true}"#), "{js}");
+    }
+
+    #[test]
+    fn parses_message_commands() {
+        assert_eq!(
+            ChromeMsg::parse(r#"{"cmd":"bubble","x":400,"y":92,"w":480,"h":70}"#),
+            Some(ChromeMsg::Bubble { full: false, x: 400, y: 92, w: 480, h: 70 })
+        );
+        assert_eq!(
+            ChromeMsg::parse(r#"{"cmd":"bubble","full":true}"#),
+            Some(ChromeMsg::Bubble { full: true, x: 0, y: 0, w: 0, h: 0 })
+        );
+        assert_eq!(ChromeMsg::parse(r#"{"cmd":"bubble"}"#), Some(ChromeMsg::Bubble { full: false, x: 0, y: 0, w: 0, h: 0 }));
+        assert_eq!(ChromeMsg::parse(r#"{"cmd":"crashReopen"}"#), Some(ChromeMsg::CrashReopen));
+        for bad in [
+            r#"{"cmd":"bubble","x":-1}"#,
+            r#"{"cmd":"bubble","w":1.5}"#,
+            r#"{"cmd":"bubble","text":"x"}"#,
+        ] {
+            assert_eq!(ChromeMsg::parse(bad), None, "{bad}");
+        }
+        // La zone d'une bulle se règle même coffre verrouillé ; rouvrir, non.
+        assert!(ChromeMsg::Bubble { full: true, x: 0, y: 0, w: 0, h: 0 }.allowed_while_locked());
+        assert!(!ChromeMsg::CrashReopen.allowed_while_locked());
     }
 
     #[test]

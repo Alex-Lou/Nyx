@@ -108,22 +108,26 @@ impl App {
                 // Après un plantage, la page qui l'a provoqué n'est pas
                 // rechargée d'office (sinon Nyx replante à chaque lancement) :
                 // les onglets restent en sommeil, un onglet neuf s'ouvre.
-                if !crate::crash::previous_crashed() {
+                if crate::crash::previous_crashed() {
+                    // « Rouvrir mes onglets » de la bulle de plantage.
+                    self.crash_tab = Some(active);
+                } else {
                     self.select(active);
                 }
             }
         }
         if crate::crash::previous_crashed() && !self.tabs.is_empty() {
             crate::journal::avert(crate::journal::area::SESSION, "Plantage précédent : onglets restaurés en sommeil");
+            // La bulle de plantage le dit (`app::messages`).
             if self.open_tab(home, true).is_err() {
                 self.toast("Impossible d'ouvrir un onglet");
-            } else {
-                self.toast("Nyx a planté la dernière fois : tes onglets sont gardés, en sommeil");
             }
         } else if self.tabs.active().is_none() && self.open_tab(home, true).is_err() {
             self.toast("Impossible d'ouvrir un onglet");
         }
         self.push_state();
+        // Rapport du lancement précédent, si le chrome est déjà prêt.
+        self.show_pending_crash();
     }
 
     /// Onglet en sommeil choisi : sa WebView est créée maintenant (cachée,

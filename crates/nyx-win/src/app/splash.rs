@@ -81,10 +81,11 @@ impl App {
         self.push_state();
     }
 
-    /// Onglet créé pendant l'animation : il passe devant le chrome (fenêtre
-    /// enfant plus récente) ; la région du chrome le remet devant.
+    /// Onglet créé pendant l'animation (ou sous une bulle de Nyx) : il passe
+    /// devant le chrome (fenêtre enfant plus récente) ; la région du chrome
+    /// le remet devant.
     pub(super) fn splash_keep_on_top(&self) {
-        if self.splash_active() {
+        if self.splash_active() || self.bubble_active() {
             crate::crash::crumb("splash:keep_on_top");
             self.apply_menu_region();
         }

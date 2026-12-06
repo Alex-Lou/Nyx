@@ -26,7 +26,7 @@
 //!   vignettes de la vue des onglets (`CapturePreview`, PNG en mémoire) ;
 //! • contenu : script « sites assombris » en début de document, favicon
 //!   des pages (raccourcis de l'accueil : `FaviconChanged`, `GetFavicon`) ;
-//! • boîte d'erreur fatale.
+//! • boîtes de dernier recours (démarrage impossible, moteur web absent).
 //!
 //! SÛRETÉ : chaque appel COM porte sur une interface obtenue de wry (ou d'un
 //! `cast` vérifié) et vivante pendant l'appel ; les chaînes sorties (`PWSTR`)
@@ -54,7 +54,7 @@ use webview2_com::{
     NavigationCompletedEventHandler, NavigationStartingEventHandler, NewWindowRequestedEventHandler, ScriptDialogOpeningEventHandler,
     SourceChangedEventHandler, WebMessageReceivedEventHandler, WebResourceRequestedEventHandler,
 };
-use windows::core::{w, IUnknown, Interface, BOOL, HSTRING, PWSTR};
+use windows::core::{w, IUnknown, Interface, BOOL, HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Gdi::{CombineRgn, CreateRectRgn, DeleteObject, SetWindowRgn, RGN_OR};
 use windows::Win32::System::Com::{IStream, STREAM_SEEK_END, STREAM_SEEK_SET};
@@ -62,7 +62,8 @@ use windows::Win32::System::Diagnostics::Debug::{SetUnhandledExceptionFilter, EX
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_SHIFT};
 use windows::Win32::UI::Shell::SHCreateMemStream;
 use windows::Win32::UI::WindowsAndMessaging::{
-    MessageBoxW, SetWindowPos, HWND_TOP, MB_ICONERROR, MB_ICONINFORMATION, MB_OK, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    MessageBoxW, SetWindowPos, HWND_TOP, IDYES, MB_ICONERROR, MB_ICONINFORMATION, MB_OK, MB_YESNO, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOSIZE,
 };
 use wry::{WebView, WebViewExtWindows};
 
@@ -1234,12 +1235,21 @@ fn read_stream(stream: &IStream) -> Option<Vec<u8>> {
     }
 }
 
-/// Boîte d'information modale (rapport du dernier plantage).
-pub fn info_box(text: &str) {
+/// Moteur web WebView2 installé ? (consulté seulement quand Nyx n'a pas
+/// pu démarrer, pour dire la vraie raison simplement).
+pub fn runtime_available() -> bool {
+    let mut version = PWSTR::null();
+    // SAFETY : fonction du chargeur WebView2 ; chaîne sortie libérée par
+    // `take_pwstr` (nulle si aucun moteur).
+    let ok = unsafe { GetAvailableCoreWebView2BrowserVersionString(PCWSTR::null(), &mut version) }.is_ok();
+    let version = if version.is_null() { String::new() } else { take_pwstr(version) };
+    ok && !version.is_empty()
+}
+
+/// Question Oui / Non de dernier recours (aucune fenêtre de Nyx possible).
+pub fn ask_box(text: &str) -> bool {
     // SAFETY : appel Win32 synchrone, chaînes possédées le temps de l'appel.
-    unsafe {
-        MessageBoxW(None, &HSTRING::from(text), w!("Nyx"), MB_OK | MB_ICONINFORMATION);
-    }
+    unsafe { MessageBoxW(None, &HSTRING::from(text), w!("Nyx"), MB_YESNO | MB_ICONINFORMATION) == IDYES }
 }
 
 /// Journal des plantages natifs (exception non gérée : COM, WebView2…) :
@@ -1345,7 +1355,8 @@ unsafe fn native_stack(_ctx: *const windows::Win32::System::Diagnostics::Debug::
     String::new()
 }
 
-/// Boîte d'erreur modale (le binaire n'a pas de console).
+/// Boîte d'erreur de dernier recours (le binaire n'a pas de console, et
+/// aucune fenêtre de Nyx n'existe) : texte simple, détail technique en fin.
 pub fn error_box(text: &str) {
     unsafe {
         MessageBoxW(None, &HSTRING::from(text), w!("Nyx"), MB_OK | MB_ICONERROR);

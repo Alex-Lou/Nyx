@@ -106,8 +106,8 @@ const FILES = {
   'index.html': ['text/html; charset=utf-8', readFileSync(join(chromeDir, 'index.html'), 'utf8').replace('{{TOKENS}}', TOKENS)],
   'splash.js': ['text/javascript; charset=utf-8', SPLASH_JS],
 };
-for (const f of ['chrome.css', 'onglets.css', 'bouclier.css', 'import.css']) FILES[f] = ['text/css; charset=utf-8', readFileSync(join(chromeDir, f), 'utf8')];
-for (const f of ['chrome.js', 'onglets.js', 'bouclier.js', 'import.js', 'ouverture.js']) FILES[f] = ['text/javascript; charset=utf-8', readFileSync(join(chromeDir, f), 'utf8')];
+for (const f of ['chrome.css', 'onglets.css', 'bouclier.css', 'import.css', 'messages.css']) FILES[f] = ['text/css; charset=utf-8', readFileSync(join(chromeDir, f), 'utf8')];
+for (const f of ['chrome.js', 'onglets.js', 'bouclier.js', 'import.js', 'ouverture.js', 'messages.js']) FILES[f] = ['text/javascript; charset=utf-8', readFileSync(join(chromeDir, f), 'utf8')];
 const BASE = {
   tabs: [{ id: 1, title: 'Nouvel onglet', active: true, loading: true, private: false }], url: '', loading: true,
   canGoBack: false, canGoForward: false, bookmarked: false, canBookmark: false, prompt: null, overlay: null, menu: null,
