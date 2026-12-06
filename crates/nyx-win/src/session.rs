@@ -198,6 +198,10 @@ pub fn entry(url: &str, title: &str, zoom: f64) -> Option<Saved> {
     if crate::guard::is_blocked_page(url) {
         return None;
     }
+    // Page « hors ligne » : l'adresse demandée revient (nouvel essai).
+    if crate::hors_ligne::is_page(url) {
+        return crate::hors_ligne::target_of(url).and_then(|target| entry(&target, title, zoom));
+    }
     if url.is_empty() || url == "about:blank" || nav::is_newtab(url) {
         return Some(Saved { url: String::new(), title: String::new(), zoom });
     }
@@ -585,6 +589,9 @@ mod tests {
             assert_eq!(entry(refused, "", 1.0), None, "{refused}");
         }
         assert_eq!(entry(&format!("https://a.org/{}", "x".repeat(MAX_URL)), "", 1.0), None);
+        let offline = entry("https://nyx.localhost/hors-ligne?c=7&u=https%3A%2F%2Fa.lat%2Fx", "a.lat", 1.0);
+        assert_eq!(offline.map(|s| s.url).as_deref(), Some("https://a.lat/x"), "adresse demandée");
+        assert_eq!(entry("https://nyx.localhost/hors-ligne?c=7", "", 1.0), None);
         assert_eq!(entry("https://a.org/", &"é".repeat(400), 1.0).map(|s| s.title.chars().count()), Some(MAX_TITLE));
         assert_eq!(entry("https://a.org/", "", f64::NAN).map(|s| s.zoom), Some(1.0));
         assert_eq!(entry("https://a.org/", "", 50.0).map(|s| s.zoom), Some(5.0));

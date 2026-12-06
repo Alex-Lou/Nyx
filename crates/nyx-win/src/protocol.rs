@@ -117,6 +117,8 @@ pub fn internal_route(host: &str, path: &str, query: &str) -> Route {
         (crate::diagnostic::VIEW_PATH | crate::diagnostic::EXPORT_PATH, _) => {
             return Route::Static(Asset::page(crate::diagnostic::render(path.trim_matches('/'))));
         }
+        // Page « hors ligne » (échec réseau) : rendue ici, domaine échappé.
+        (crate::hors_ligne::PATH, _) => return Route::Static(Asset::page(crate::hors_ligne::render(query))),
         // Note « Signaler un problème » : même modèle (texte seulement).
         (crate::bouclier::REPORT_PATH, _) => {
             let mut asset = Asset::ok("text/html; charset=utf-8", REPORT.as_str());
@@ -317,6 +319,14 @@ mod tests {
     fn passwords_route() {
         assert_eq!(internal_route("localhost", "/motsdepasse", ""), Route::Dynamic(Dynamic::Passwords));
         assert_eq!(body(internal_route("evil", "/motsdepasse", "")).status, 404);
+    }
+
+    #[test]
+    fn offline_page_route() {
+        let a = body(internal_route("localhost", "/hors-ligne", "c=7&u=https%3A%2F%2Fjuststreami.lat%2F"));
+        assert_eq!((a.status, a.csp), (200, Some(PAGE_CSP)));
+        assert!(a.body.contains("Ce site ne répond pas depuis ta connexion") && a.body.contains("juststreami.lat"));
+        assert_eq!(body(internal_route("evil", "/hors-ligne", "c=7")).status, 404);
     }
 
     #[test]
