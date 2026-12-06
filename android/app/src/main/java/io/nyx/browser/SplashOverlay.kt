@@ -18,11 +18,14 @@ import androidx.core.content.ContextCompat
  * après, dans un calque plein écran posé sur l'écran principal au moment
  * où l'icône s'efface (même fond de nuit : passage sans coupure).
  *
- * Jamais un frein :
- * · démarrage à froid seulement (une fois par processus, jamais après une
- *   rotation ni un retour à l'appli) ;
- * · retiré dès que le premier onglet est prêt ([ready]), et au plus tard
- *   1,8 s + 0,3 s de fondu après son apparition ; un toucher l'efface ;
+ * Vue en entier, sans être un frein :
+ * · à chaque ouverture de Nyx fermé (premier lancement, ou appli quittée :
+ *   écran recréé sans état sauvegardé) ; jamais après une rotation, un
+ *   retour depuis l'arrière-plan, ni pour un lien ouvert depuis une autre
+ *   appli (le lien d'abord) ;
+ * · la scène se joue jusqu'au bout (1,8 s), le mot « Nyx » est tenu un
+ *   court instant, puis fondu de 0,3 s : l'onglet (ancien ou neuf) se
+ *   charge pendant ce temps, dessous ; un toucher l'efface ;
  * · animations coupées : image finale seule, brièvement ; « Aucune » :
  *   rien du tout ;
  * · à la fin, la WebView est retirée et détruite (contexte WebGL et
@@ -41,7 +44,6 @@ class SplashOverlay private constructor(
     private var frame: FrameLayout? = null
     private var web: WebView? = null
     private var ending = false
-    private var readyEarly = false
     private var finished = false
 
     /**
@@ -50,7 +52,6 @@ class SplashOverlay private constructor(
      */
     fun attach(): Boolean {
         if (finished || frame != null) return frame != null
-        if (readyEarly) return finish()
         val content = activity.findViewById<ViewGroup>(android.R.id.content) ?: return finish()
         val view = try {
             SplashWeb.create(activity, choice, "full", reduce) { handler.post { remove() } }
@@ -70,14 +71,15 @@ class SplashOverlay private constructor(
         content.addView(host, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         frame = host
         web = view
-        handler.postDelayed({ end() }, if (reduce) STILL_MS else SplashPrefs.DURATION_MS)
+        handler.postDelayed({ end() }, if (reduce) STILL_MS else SplashPrefs.DURATION_MS + HOLD_MS)
         return true
     }
 
-    /** Premier onglet prêt : fondu tout de suite (ou rien, s'il n'est pas encore posé). */
-    fun ready() {
-        if (frame == null) readyEarly = true else end()
-    }
+    /**
+     * Premier onglet prêt. La scène n'est plus coupée pour autant : elle se
+     * joue en entier (l'onglet attend dessous, déjà chargé).
+     */
+    fun ready() = Unit
 
     /** Écran détruit : retrait immédiat. */
     fun release() {
@@ -122,18 +124,19 @@ class SplashOverlay private constructor(
         /** Image finale tenue quand les animations sont coupées. */
         private const val STILL_MS = 900L
         private const val SAFETY_MS = 200L
-
-        /** Démarrage à froid déjà servi dans ce processus. */
-        @Volatile private var coldStartServed = false
+        /** Mot « Nyx » tenu sur l'image finale avant le fondu. */
+        private const val HOLD_MS = 350L
 
         /**
          * À appeler dans `onCreate` : calque à jouer (démarrage à froid,
          * choix ≠ « Aucune »), ou `null`. [onFinished] : calque retiré.
          */
         fun prepare(activity: Activity, savedInstanceState: Bundle?, onFinished: () -> Unit): SplashOverlay? {
-            val cold = !coldStartServed && savedInstanceState == null
-            coldStartServed = true
-            if (!cold) return null
+            // Écran recréé sans état : Nyx était fermé (pas juste en
+            // arrière-plan, pas une rotation). Lien venu d'une autre appli :
+            // pas de scène, le lien s'ouvre tout de suite.
+            if (savedInstanceState != null) return null
+            if (activity.intent?.action == android.content.Intent.ACTION_VIEW) return null
             val choice = SplashPrefs.choice(activity)
             if (choice == SplashPrefs.AUCUNE) return null
             return SplashOverlay(activity, choice, !ValueAnimator.areAnimatorsEnabled(), onFinished)

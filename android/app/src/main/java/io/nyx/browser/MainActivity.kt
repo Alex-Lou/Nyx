@@ -1428,6 +1428,6 @@ class MainActivity : AppCompatActivity() {
         /** Effacement des restes privés, une fois l'interface affichée. */
         const val PURGE_DELAY_MS = 2500L
         /** Proposition « navigateur par défaut » : après l'ouverture, sans gêner. */
-        const val DEFAULT_ASK_DELAY_MS = 1800L
+        const val DEFAULT_ASK_DELAY_MS = 3200L
     }
 }
