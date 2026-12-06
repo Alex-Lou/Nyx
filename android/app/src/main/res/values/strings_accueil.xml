@@ -48,6 +48,7 @@
     <string name="tabs_recent_title">Fermés récemment</string>
     <string name="tab_closed">Onglet fermé</string>
     <string name="tab_reopen">Rouvrir</string>
+    <string name="tab_view_tabs">Voir</string>
     <string name="menu_reopen_closed">Rouvrir l\'onglet fermé</string>
     <string name="cd_tab_current">%1$s, onglet affiché</string>
     <string name="cd_close_named_tab">Fermer « %1$s »</string>

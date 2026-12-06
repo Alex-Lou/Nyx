@@ -926,7 +926,10 @@ class MainActivity : AppCompatActivity() {
         } else {
             webView.onPause()
             refreshTabCount()
-            NyxToast.show(this, R.string.guard_popup_tab)
+            // Un toucher sur « Voir » : la grille des onglets, pour choisir.
+            NyxSnackbar.show(this, getString(R.string.guard_popup_tab), getString(R.string.tab_view_tabs)) {
+                showTabSwitcher()
+            }
         }
         load(tab, target)
         if (!isPrivate) session.scheduleSave()
@@ -1236,6 +1239,10 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         current?.webView?.onResume()
+        // Service de saisie peut-être changé dans Android (WuOS choisi) :
+        // règle réappliquée aux onglets éveillés, sans attendre un nouvel onglet.
+        val autofill = WuosPasswords.webViewAutofillMode(this)
+        tabs.forEach { it.webViewOrNull?.importantForAutofill = autofill }
         // Retour dans l'app : synchronisation (Wi-Fi, appareil lié, ≤ 1/min).
         SyncRepo.autoSync(this)
         // Icône d'appli web tout juste ajoutée → on ouvre l'appli.
