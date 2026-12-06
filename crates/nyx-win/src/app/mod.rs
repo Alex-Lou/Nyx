@@ -542,6 +542,11 @@ impl App {
             let _ = tab.view.set_visible(self.overlay.is_none());
             let _ = tab.view.focus();
         }
+        // Une vue d'onglet qui (ré)apparaît passe devant le chrome : bulle,
+        // menu ou animation d'ouverture remis au premier plan (sinon seule la
+        // barre restait visible, grisée par le voile, et plus rien ne
+        // répondait).
+        self.apply_menu_region();
         self.push_state();
     }
 
@@ -601,6 +606,11 @@ impl App {
                     t.loading = loading;
                 }
                 self.refresh(tab);
+                // Vue d'onglet née après coup (WebView2 asynchrone) : une bulle
+                // ouverte reste devant.
+                if self.bubble_active() {
+                    self.apply_menu_region();
+                }
                 if !loading {
                     self.splash_page_ready(tab);
                     self.after_load(tab);

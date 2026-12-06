@@ -322,6 +322,8 @@ impl App {
     /// Échap : sortie du plein écran de la vidéo (WebView2 peut l'avoir
     /// déjà fait ; sans effet sinon).
     pub(super) fn on_escape(&mut self) {
+        // Toujours : bulle de Nyx (rapport, petite info) fermée, jamais coincée.
+        let _ = self.chrome.evaluate_script("window.nyxMessages&&window.nyxMessages.closeAll()");
         if let (Some(id), true) = (self.bouclier.fullscreen, self.in_fullscreen()) {
             if let Some(t) = self.tabs.get(id) {
                 let _ = t.view.evaluate_script(media::EXIT_FULLSCREEN);

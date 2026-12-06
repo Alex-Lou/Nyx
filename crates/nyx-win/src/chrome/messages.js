@@ -191,5 +191,14 @@
         toast(m) {
             showToast(m || {});
         },
+        /** Échap (raccourci global de Nyx) : toute bulle se ferme. */
+        closeAll() {
+            closeModal();
+            hideToast();
+        },
+    });
+    // Un clic sur le voile, hors de la bulle : comme « Continuer ».
+    modal.addEventListener('click', (e) => {
+        if (e.target === modal) closeModal();
     });
 })();
