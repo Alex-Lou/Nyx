@@ -96,7 +96,7 @@ mod tests {
             args,
             [
                 "--disable-features=msWebOOUI,msPdfOOUI",
-                "--enable-features=HardwareMediaKeyHandling",
+                "--enable-features=HardwareMediaKeyHandling,EncryptedClientHello,UseDnsHttpsSvcb,UseDnsHttpsSvcbAlpn",
                 "--autoplay-policy=document-user-activation-required",
             ]
         );
