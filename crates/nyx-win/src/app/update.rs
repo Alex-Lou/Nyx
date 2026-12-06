@@ -236,7 +236,7 @@ impl App {
                         crate::journal::avert(crate::journal::area::MISES_A_JOUR, format!("Vérification impossible : {message}"));
                         self.updater.stage = Stage::Idle;
                         if manual {
-                            self.toast(&format!("Vérification impossible : {message}"));
+                            self.toast_error("Impossible de vérifier les mises à jour pour l'instant. Réessaie plus tard.", &message);
                         }
                     }
                 }

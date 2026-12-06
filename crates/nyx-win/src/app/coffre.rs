@@ -175,7 +175,7 @@ impl App {
         self.toast(notice);
         if std::thread::Builder::new().name("nyx-sauvegarde".into()).spawn(work).is_err() {
             self.coffre.busy = false;
-            self.toast("Sauvegarde impossible : thread indisponible");
+            self.toast_error("La sauvegarde n'a pas pu démarrer. Réessaie dans un instant.", "fil « nyx-sauvegarde » non créé");
         }
     }
 
@@ -188,7 +188,10 @@ impl App {
                 let Some(path) = crate::file_dialog::save_backup(&self.window, &name) else { return };
                 match std::fs::write(&path, &bytes) {
                     Ok(()) => self.toast(&format!("Sauvegarde enregistrée : {}", path.display())),
-                    Err(e) => self.toast(&format!("Écriture impossible : {e}")),
+                    Err(e) => self.toast_error(
+                        "La sauvegarde n'a pas pu être enregistrée ici. Choisis un autre dossier.",
+                        &format!("écriture de {} : {e}", path.display()),
+                    ),
                 }
             }
             CoffreEvent::Opened(Ok(opened)) => {

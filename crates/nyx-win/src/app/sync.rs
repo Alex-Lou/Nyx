@@ -173,7 +173,7 @@ impl App {
         // Le pare-feu se règle même service arrêté (écoute impossible).
         if self.sync.is_none() && op != DeviceOp::Firewall {
             let why = self.devices.error.clone().unwrap_or_else(|| "service arrêté".into());
-            return self.toast(&format!("Synchronisation indisponible : {why}"));
+            return self.toast_error("La synchronisation ne marche pas pour l'instant. Relance Nyx pour réessayer.", &why);
         }
         match op {
             DeviceOp::Pair => {
