@@ -168,6 +168,7 @@ fn install_crash_journal() {
     }));
     webview2::install_native_crash_filter(path, version);
     if let Some(report) = previous {
+        crash::set_previous_crashed();
         journal::avert(journal::area::PLANTAGE, format!("Le lancement précédent s'est terminé par un plantage : {}", crash_summary(&report)));
         webview2::info_box(&format!(
             "Nyx s'est fermé de façon inattendue la dernière fois.\n\n\

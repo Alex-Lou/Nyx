@@ -105,10 +105,22 @@ impl App {
         if let Some(snap) = snap {
             self.onglets.closed.restore(&snap.closed);
             if let Some(active) = session::restore_into(&mut self.tabs, &snap) {
-                self.select(active);
+                // Après un plantage, la page qui l'a provoqué n'est pas
+                // rechargée d'office (sinon Nyx replante à chaque lancement) :
+                // les onglets restent en sommeil, un onglet neuf s'ouvre.
+                if !crate::crash::previous_crashed() {
+                    self.select(active);
+                }
             }
         }
-        if self.tabs.active().is_none() && self.open_tab(home, true).is_err() {
+        if crate::crash::previous_crashed() && !self.tabs.is_empty() {
+            crate::journal::avert(crate::journal::area::SESSION, "Plantage précédent : onglets restaurés en sommeil");
+            if self.open_tab(home, true).is_err() {
+                self.toast("Impossible d'ouvrir un onglet");
+            } else {
+                self.toast("Nyx a planté la dernière fois : tes onglets sont gardés, en sommeil");
+            }
+        } else if self.tabs.active().is_none() && self.open_tab(home, true).is_err() {
             self.toast("Impossible d'ouvrir un onglet");
         }
         self.push_state();

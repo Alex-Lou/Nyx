@@ -96,6 +96,18 @@ pub fn trail() -> String {
     }
 }
 
+/// Le lancement précédent s'est-il terminé par un plantage ? (posé au
+/// démarrage, avant la restauration des onglets).
+static PREVIOUS_CRASHED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_previous_crashed() {
+    PREVIOUS_CRASHED.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn previous_crashed() -> bool {
+    PREVIOUS_CRASHED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Taille maximale du journal (au-delà, il est recommencé).
 pub const MAX_LOG: u64 = 256 * 1024;
 
