@@ -1268,6 +1268,11 @@ unsafe extern "system" fn native_crash_filter(info: *const EXCEPTION_POINTERS) -
         // D'abord l'essentiel (code, adresse), puis les balises : si la
         // seconde écriture échoue, la première est déjà sur le disque.
         crate::crash::append(path, &crate::crash::native_head(version, now, code, address));
+        // Pile native (module+décalage de chaque appel) : dit QUELLE
+        // fonction de Nyx a mené à l'arrêt, même au fond de WebView2.
+        // SAFETY : contexte fourni par Windows pour la durée du filtre.
+        let stack = unsafe { info.as_ref().map(|p| native_stack(p.ContextRecord)).unwrap_or_default() };
+        crate::crash::append(path, &stack);
         crate::crash::append(path, &crate::crash::trail());
         crate::crash::append(path, "\n");
     }
@@ -1277,6 +1282,67 @@ unsafe extern "system" fn native_crash_filter(info: *const EXCEPTION_POINTERS) -
         journal.append_direct(nyx_core::journal::Level::Erreur, crate::journal::area::PLANTAGE, &text);
     }
     0 // EXCEPTION_CONTINUE_SEARCH : Windows termine le processus comme avant.
+}
+
+/// « module+0xDÉCALAGE » d'une adresse de code (module chargé du processus).
+fn module_offset(pc: u64) -> String {
+    use windows::Win32::Foundation::HMODULE;
+    use windows::Win32::System::Diagnostics::Debug::RtlPcToFileHeader;
+    use windows::Win32::System::LibraryLoader::GetModuleFileNameW;
+    let mut base = std::ptr::null_mut();
+    // SAFETY : simple consultation de la table des modules chargés.
+    unsafe { RtlPcToFileHeader(pc as *const core::ffi::c_void, &mut base) };
+    if base.is_null() {
+        return format!("0x{pc:X}");
+    }
+    let mut buf = [0u16; 260];
+    // SAFETY : tampon local, longueur passée par la tranche.
+    let n = unsafe { GetModuleFileNameW(Some(HMODULE(base)), &mut buf) } as usize;
+    let full = String::from_utf16_lossy(&buf[..n.min(buf.len())]);
+    let name = full.rsplit(['\\', '/']).next().unwrap_or("?");
+    format!("{name}+0x{:X}", pc - base as u64)
+}
+
+/// Pile d'appels du fil fautif, déroulée depuis le contexte de l'exception
+/// (tables de déroulement x64, sans dbghelp ni symboles). Bornée.
+#[cfg(target_arch = "x86_64")]
+unsafe fn native_stack(ctx: *const windows::Win32::System::Diagnostics::Debug::CONTEXT) -> String {
+    use windows::Win32::System::Diagnostics::Debug::{RtlLookupFunctionEntry, RtlVirtualUnwind, UNW_FLAG_NHANDLER};
+    let Some(start) = (unsafe { ctx.as_ref() }) else { return String::new() };
+    let mut c = *start;
+    let mut out = String::from("pile native :\n");
+    for _ in 0..28 {
+        let pc = c.Rip;
+        if pc == 0 {
+            break;
+        }
+        out.push_str("  ");
+        out.push_str(&module_offset(pc));
+        out.push('\n');
+        let mut base = 0u64;
+        // SAFETY : lecture des tables de déroulement du module de `pc`.
+        let entry = unsafe { RtlLookupFunctionEntry(pc, &mut base, None) };
+        if entry.is_null() {
+            // Fonction feuille : l'adresse de retour est au sommet de pile.
+            if c.Rsp == 0 {
+                break;
+            }
+            // SAFETY : pile du fil fautif, encore en place pendant le filtre.
+            c.Rip = unsafe { *(c.Rsp as *const u64) };
+            c.Rsp += 8;
+        } else {
+            let mut data = std::ptr::null_mut();
+            let mut frame = 0u64;
+            // SAFETY : entrée et contexte valides ; déroulement d'un cadre.
+            unsafe { RtlVirtualUnwind(UNW_FLAG_NHANDLER, base, pc, entry, &mut c, &mut data, &mut frame, None) };
+        }
+    }
+    out
+}
+
+#[cfg(not(target_arch = "x86_64"))]
+unsafe fn native_stack(_ctx: *const windows::Win32::System::Diagnostics::Debug::CONTEXT) -> String {
+    String::new()
 }
 
 /// Boîte d'erreur modale (le binaire n'a pas de console).
