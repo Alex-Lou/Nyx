@@ -252,6 +252,8 @@ class MainActivity : AppCompatActivity() {
             HomeShortcuts.syncFromVault(this)
             // Appareils liés : synchronisation à l'ouverture (Wi-Fi seulement).
             SyncRepo.autoSync(this)
+            // Famille WuOS : coffre partagé en silence avec le vrai WuOS.
+            WuosPasswords.autoSync(this)
             // Nyx pas encore navigateur par défaut : proposé UNE fois, après
             // l'introduction d'une nouvelle installation.
             if (onboarding == null) root.postDelayed({ askDefaultBrowserOnce() }, DEFAULT_ASK_DELAY_MS)

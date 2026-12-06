@@ -103,6 +103,8 @@ class PasswordCapture(private val activity: AppCompatActivity) {
     private fun save(host: String, message: String) {
         val ok = VaultRepo.isOpen && NyxVault.captureSave(host, message)
         NyxToast.show(activity, if (ok) R.string.capture_saved else R.string.capture_failed)
+        // Famille WuOS : le nouveau mot de passe lui parvient aussi, en silence.
+        if (ok) WuosPasswords.pushHost(activity, host)
     }
 
     fun release() {

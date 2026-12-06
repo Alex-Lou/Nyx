@@ -170,6 +170,9 @@ object PasswordImportJob {
             }
             val summary = parse(NyxImport.summary())
             val hosts = summary.optJSONArray("conflictHosts")
+            // Famille WuOS : les mots de passe importés lui parviennent aussi.
+            WuosPasswords.markDirty(context)
+            WuosPasswords.autoSync(context)
             return State.Done(
                 progress = progressOf(summary, format).takeIf { summary.optString("error").isEmpty() } ?: progress,
                 conflictHosts = hosts?.let { a -> (0 until a.length()).map { a.optString(it) } } ?: emptyList(),

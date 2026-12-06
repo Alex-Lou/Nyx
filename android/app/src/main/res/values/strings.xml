@@ -100,14 +100,6 @@
     <!-- Réglages -->
     <string name="settings_title">Réglages</string>
     <string name="settings_search">Moteur de recherche</string>
-    <plurals name="wuos_send_title">
-        <item quantity="one">Envoyer ton mot de passe à WuOS ?</item>
-        <item quantity="other">Envoyer tes %d mots de passe à WuOS ?</item>
-    </plurals>
-    <string name="wuos_send_text">WuOS les garde chiffrés sur ce téléphone. Ceux qu\'il a déjà ne bougent pas.</string>
-    <string name="wuos_send_go">Envoyer</string>
-    <string name="wuos_send_later">Pas maintenant</string>
-    <string name="wuos_send_empty">Nyx n\'a aucun mot de passe à envoyer</string>
     <string name="wuos_pw_not_genuine">ce WuOS n\'est pas le vrai (certificat inconnu)</string>
     <string name="wuos_pw_row">Envoyer mes mots de passe à WuOS</string>
     <string name="wuos_pw_row_desc">WuOS les garde pour tout le téléphone et les remplit partout.</string>

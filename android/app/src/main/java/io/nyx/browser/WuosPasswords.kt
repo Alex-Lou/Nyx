@@ -15,10 +15,14 @@ import android.view.autofill.AutofillManager
  * · Saisie automatique : Nyx ne laisse le service de saisie d'Android
  *   remplir ses pages QUE si ce service est WuOS (jamais Google ni un
  *   autre) — [webViewAutofillMode].
- * · Transfert : une fois, sur demande, les mots de passe du coffre de Nyx
- *   sont envoyés à WuOS par son fournisseur `app.wuos.passwords`, qui
- *   n'accepte que le vrai Nyx. Le CSV n'existe qu'en mémoire, le temps de
- *   l'appel : jamais écrit sur le disque, jamais journalisé.
+ * · Famille WuOS, sans rien demander ni rien afficher ([autoSync]) : au
+ *   démarrage, le coffre entier est envoyé UNE fois au vrai WuOS (rien
+ *   n'écrase ce qu'il a déjà) ; ensuite chaque mot de passe enregistré dans
+ *   Nyx lui est envoyé seul ([pushHost], qui remplace le sien). Jamais de
+ *   suppression propagée. WuOS absent, ancien ou mal signé : rien, en
+ *   silence. Fournisseur `app.wuos.passwords`, qui n'accepte que le vrai
+ *   Nyx. Le CSV n'existe qu'en mémoire, le temps de l'appel : jamais écrit
+ *   sur le disque, jamais journalisé. Toujours hors du fil principal.
  */
 object WuosPasswords {
     private const val WUOS = "app.wuos"
@@ -86,6 +90,54 @@ object WuosPasswords {
         if (!VaultRepo.isOpen) return Outcome.Failed(context.getString(R.string.wuos_pw_locked))
         val logins = VaultRepo.logins()
         if (logins.isEmpty()) return Outcome.Failed(context.getString(R.string.wuos_pw_empty))
+        return send(context, logins, replace = false)
+    }
+
+    // ── Famille WuOS : envoi automatique et silencieux ──────────────────
+
+    private const val PREFS = "nyx_wuos"
+    private const val KEY_SYNCED_INSTALL = "synced_install"
+
+    /**
+     * Démarrage (coffre ouvert) : envoi complet une seule fois par
+     * installation de WuOS (réinstallé → renvoyé). Échec : réessayé au
+     * prochain démarrage. Aucun message, aucune fenêtre.
+     */
+    fun autoSync(context: Context) {
+        val app = context.applicationContext
+        Thread {
+            runCatching {
+                if (!canReceive(app) || !VaultRepo.isOpen) return@runCatching
+                val install = app.packageManager.getPackageInfo(WUOS, 0).firstInstallTime
+                val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                if (prefs.getLong(KEY_SYNCED_INSTALL, 0L) == install) return@runCatching
+                val logins = VaultRepo.logins()
+                val ok = logins.isEmpty() || send(app, logins, replace = false) is Outcome.Sent
+                if (ok) prefs.edit().putLong(KEY_SYNCED_INSTALL, install).apply()
+            }
+        }.apply { name = "nyx-wuos-sync" }.start()
+    }
+
+    /** Coffre modifié en masse (import) : renvoi complet au prochain démarrage. */
+    fun markDirty(context: Context) {
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .remove(KEY_SYNCED_INSTALL).apply()
+    }
+
+    /** Mot de passe enregistré pour [host] : envoyé seul, il remplace celui de WuOS. */
+    fun pushHost(context: Context, host: String) {
+        val app = context.applicationContext
+        Thread {
+            runCatching {
+                if (!canReceive(app) || !VaultRepo.isOpen) return@runCatching
+                val logins = VaultRepo.logins().filter { it.domain.equals(host, ignoreCase = true) }
+                if (logins.isNotEmpty() && send(app, logins, replace = true) !is Outcome.Sent) markDirty(app)
+            }
+        }.apply { name = "nyx-wuos-push" }.start()
+    }
+
+    /** CSV en mémoire seulement, appel « import », CSV effacé aussitôt. */
+    private fun send(context: Context, logins: List<VaultRepo.Login>, replace: Boolean): Outcome {
         val csv = StringBuilder("name,url,username,password,note\n")
         for (login in logins) {
             val password = NyxVault.passwordReveal(login.domain, login.id) ?: continue
@@ -100,7 +152,15 @@ object WuosPasswords {
             return Outcome.Failed(context.getString(R.string.wuos_pw_too_big))
         }
         val reply = runCatching {
-            context.contentResolver.call(PROVIDER, "import", null, Bundle().apply { putString("csv", csv.toString()) })
+            context.contentResolver.call(
+                PROVIDER,
+                "import",
+                null,
+                Bundle().apply {
+                    putString("csv", csv.toString())
+                    if (replace) putBoolean("replace", true)
+                },
+            )
         }
         csv.setLength(0)
         val bundle = reply.getOrNull()

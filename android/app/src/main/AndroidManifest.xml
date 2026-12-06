@@ -175,19 +175,6 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity-alias>
-        <!-- Famille WuOS : « Envoyer mes mots de passe à WuOS », bulle Nyx
-             par-dessus WuOS. Les mots de passe ne partent que vers le vrai
-             WuOS (certificat vérifié) et sur « Envoyer » seulement. -->
-        <activity
-            android:name=".WuosSendActivity"
-            android:exported="true"
-            android:excludeFromRecents="true"
-            android:theme="@style/Theme.Nyx.Overlay">
-            <intent-filter>
-                <action android:name="io.nyx.action.SEND_PASSWORDS_TO_WUOS" />
-                <category android:name="android.intent.category.DEFAULT" />
-            </intent-filter>
-        </activity>
         <activity
             android:name=".BlockedCountriesActivity"
             android:exported="false"
