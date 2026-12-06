@@ -139,6 +139,19 @@ impl App {
         }
     }
 
+    /// Ctrl+±/0, Ctrl+molette : zoom de l'onglet affiché par Nyx (celui du
+    /// moteur, et sa bulle « 110 % », est coupé) ; petite info de Nyx.
+    pub(super) fn zoom_active(&mut self, cmd: MenuCmd) {
+        let Some(tab) = self.tabs.active() else { return };
+        let Some(factor) = menu::zoom_after(cmd, tab.view.zoom_level()) else { return };
+        if (factor - tab.view.zoom_level()).abs() < f64::EPSILON {
+            return;
+        }
+        tab.view.set_zoom(factor);
+        self.toast(&format!("Zoom : {} %", menu::zoom_percent(factor)));
+        self.push_state();
+    }
+
     /// Instantané reçu : gardé en mémoire, affiché dans un nouvel onglet.
     pub(super) fn on_snapshot(&mut self, tab: TabId, json: &str) {
         let Some(url) = self.tabs.get(tab).map(|t| t.url.clone()) else { return };

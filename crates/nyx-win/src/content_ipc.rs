@@ -33,7 +33,19 @@ pub enum ContentMsg {
     },
     /// Action interne demandée par une page interne.
     Action { url: String },
+    /// Ctrl+molette dans la page ([`ZOOM_JS`]) : `dir` > 0 zoom avant,
+    /// < 0 zoom arrière. Sans danger : une page ne peut que zoomer.
+    Zoom { dir: i8 },
 }
+
+/// Ctrl+molette (et pincement du pavé tactile) : zoom de Nyx, le zoom du
+/// moteur et sa bulle « 110 % » étant coupés. Cadre principal ; une page
+/// qui gère elle-même Ctrl+molette (`preventDefault`, cartes…) le garde.
+/// Un cran de molette = 100 : les petits pas du pavé tactile s'additionnent.
+pub const ZOOM_JS: &str = "(function(){var acc=0;addEventListener('wheel',function(e){\
+if(!e.ctrlKey||!e.isTrusted||e.defaultPrevented||!window.ipc)return;e.preventDefault();\
+acc+=e.deltaMode===1?e.deltaY*33:e.deltaY;if(Math.abs(acc)<100)return;\
+var d=acc<0?1:-1;acc=0;window.ipc.postMessage(JSON.stringify({nyx:'zoom',dir:d}));},{passive:false});})();";
 
 impl ContentMsg {
     pub fn parse(raw: &str) -> Option<Self> {
@@ -77,6 +89,10 @@ mod tests {
     #[test]
     fn parses_capture_message() {
         let raw = r#"{"nyx":"password","username":"alex","password":"hunter2","host":"example.com"}"#;
+        assert_eq!(ContentMsg::parse(r#"{"nyx":"zoom","dir":1}"#), Some(ContentMsg::Zoom { dir: 1 }));
+        assert_eq!(ContentMsg::parse(r#"{"nyx":"zoom","dir":-1}"#), Some(ContentMsg::Zoom { dir: -1 }));
+        assert_eq!(ContentMsg::parse(r#"{"nyx":"zoom","dir":999}"#), None);
+        assert!(ZOOM_JS.contains("e.defaultPrevented") && ZOOM_JS.contains("passive:false"));
         let msg = ContentMsg::parse(raw).expect("message");
         assert!(matches!(&msg, ContentMsg::Password { username, password, host }
             if username == "alex" && password.expose() == "hunter2" && host == "example.com"));

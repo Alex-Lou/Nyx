@@ -85,6 +85,8 @@ pub enum UserEvent {
     DownloadStarted { id: u32, name: String, path: String },
     /// Progression / fin d'un téléchargement suivi.
     DownloadState { id: u32, state: crate::telechargements::State },
+    /// Ctrl+molette dans une page (`content_ipc::ZOOM_JS`) : zoom de Nyx.
+    Zoom { tab: TabId, dir: i8 },
     Shortcut(Shortcut),
     /// Action interne autorisée (page interne émettrice, `security::decide`).
     Action { tab: TabId, action: Action },
@@ -686,6 +688,16 @@ impl App {
             }
             UserEvent::DownloadStarted { id, name, path } => self.on_download_started(id, name, path),
             UserEvent::DownloadState { id, state } => self.on_download_state(id, state),
+            UserEvent::Zoom { tab, dir } => {
+                let cmd = match dir {
+                    d if d > 0 => crate::menu::MenuCmd::ZoomIn,
+                    d if d < 0 => crate::menu::MenuCmd::ZoomOut,
+                    _ => return true,
+                };
+                if self.tabs.active_id() == Some(tab) {
+                    self.zoom_active(cmd);
+                }
+            }
             UserEvent::Shortcut(s) => self.on_shortcut(s),
             UserEvent::SplashTimeout => self.splash_end(),
             UserEvent::Action { tab, action } => self.on_action(tab, action),
@@ -864,6 +876,9 @@ impl App {
             Shortcut::TabGrid => self.toggle_grid(),
             Shortcut::Reader => self.open_reader(),
             Shortcut::Downloads => self.open_downloads_page(),
+            Shortcut::ZoomIn => self.zoom_active(crate::menu::MenuCmd::ZoomIn),
+            Shortcut::ZoomOut => self.zoom_active(crate::menu::MenuCmd::ZoomOut),
+            Shortcut::ZoomReset => self.zoom_active(crate::menu::MenuCmd::ZoomReset),
             // Plein écran d'une vidéo (`app::bouclier`).
             Shortcut::Escape => self.on_escape(),
         }
