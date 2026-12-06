@@ -360,12 +360,23 @@ object UpdateChecker {
             .joinToString("\n")
             .removePrefix("release: ")
             .take(400)
+        val message = if (notes.isEmpty()) activity.getString(R.string.update_dialog_message, currentVersion(activity))
+        else activity.getString(R.string.update_dialog_message_notes, currentVersion(activity), notes)
+        // Bulle Nyx (même design que les autres messages), sinon dialogue thémé.
+        if (activity is AppCompatActivity) {
+            NyxMessage.show(
+                activity,
+                title = activity.getString(R.string.update_dialog_title, release.version),
+                text = message,
+                primary = activity.getString(R.string.update_install),
+                onPrimary = { startUpdate(activity) },
+                secondary = activity.getString(R.string.update_later),
+            )
+            return
+        }
         NyxTheme.dialog(activity)
             .setTitle(activity.getString(R.string.update_dialog_title, release.version))
-            .setMessage(
-                if (notes.isEmpty()) activity.getString(R.string.update_dialog_message, currentVersion(activity))
-                else activity.getString(R.string.update_dialog_message_notes, currentVersion(activity), notes),
-            )
+            .setMessage(message)
             .setPositiveButton(R.string.update_install) { _, _ -> startUpdate(activity) }
             .setNegativeButton(R.string.update_later, null)
             .show()
@@ -419,6 +430,30 @@ object UpdateChecker {
     }
 
     private fun askInstallPermission(activity: Activity, release: Release) {
+        val openSettings = {
+            prefs(activity).edit().putString(KEY_RESUME, release.version).apply()
+            try {
+                activity.startActivity(
+                    Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${activity.packageName}")),
+                )
+            } catch (e: android.content.ActivityNotFoundException) {
+                prefs(activity).edit().remove(KEY_RESUME).apply()
+                failNotice(activity, R.string.msg_update_failed_title, R.string.msg_update_failed_text, e.message ?: e.javaClass.simpleName)
+            }
+        }
+        if (activity is AppCompatActivity) {
+            val viaWuos = WuLook.trustedProvider(activity)
+            NyxMessage.show(
+                activity,
+                title = activity.getString(R.string.update_permission_title),
+                text = activity.getString(R.string.update_permission_message),
+                primary = activity.getString(R.string.update_permission_open),
+                onPrimary = { openSettings() },
+                secondary = activity.getString(if (viaWuos) R.string.update_via_wuos else R.string.cancel),
+                onSecondary = { if (viaWuos) updateViaWuos(activity) },
+            )
+            return
+        }
         NyxTheme.dialog(activity)
             .setTitle(R.string.update_permission_title)
             .setMessage(R.string.update_permission_message)

@@ -143,6 +143,9 @@ class MainActivity : AppCompatActivity() {
 
     private val onComfortChanged: () -> Unit = { applyComfort() }
 
+    /** Vérification des mises à jour reportée à la fin de l'animation d'ouverture. */
+    private var updatesAfterSplash = false
+
     /** Favoris / Historique / Mots de passe : l'URL choisie s'ouvre dans l'onglet courant. */
     private val libraryLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -164,6 +167,11 @@ class MainActivity : AppCompatActivity() {
             splashOverlay = null
             // Fin anormale au lancement précédent : bulle après la scène (NyxCrash).
             NyxCrash.attach(this)
+            // Mise à jour proposée APRÈS la scène, jamais par-dessus.
+            if (updatesAfterSplash && ::root.isInitialized && !isFinishing) {
+                updatesAfterSplash = false
+                UpdateChecker.onResume(this, root)
+            }
         }
         setupSplashExit(splash)
         // « Suivre WuOS » : les onglets vivent ici, on re-teinte sans recréer.
@@ -1110,6 +1118,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun askDefaultBrowserOnce() {
         if (isFinishing || isDestroyed || onboarding != null) return
+        // Jamais par-dessus l'animation d'ouverture : réessayé juste après.
+        if (splashOverlay != null) {
+            root.postDelayed({ askDefaultBrowserOnce() }, 600L)
+            return
+        }
         if (!DefaultBrowser.shouldAsk(this)) return
         DefaultBrowser.markAsked(this)
         runCatching { defaultBrowserLauncher.launch(DefaultBrowser.requestIntent(this)) }
@@ -1250,7 +1263,8 @@ class MainActivity : AppCompatActivity() {
         // NyxGuard : listes de malveillance / hameçonnage, au plus une fois par jour.
         NyxGuardAndroid.refreshSecurityLists()
         // Mises à jour intégrées : au lancement, puis toutes les 15 min au plus.
-        UpdateChecker.onResume(this, root)
+        // Animation d'ouverture en cours : la proposition attend sa fin.
+        if (splashOverlay == null) UpdateChecker.onResume(this, root) else updatesAfterSplash = true
         if (!isInPictureInPictureMode) pipSession = false
         // Réglage peut-être changé entre-temps.
         pip.update()
