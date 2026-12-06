@@ -91,6 +91,10 @@ class SettingsActivity : AppCompatActivity() {
             )
         }
         build()
+        // Lien venu de WuOS (« Mots de passe ») : droit au coffre.
+        if (intent?.action == ACTION_OPEN_PASSWORD_SETTINGS) {
+            scroll.post { search.jump("coffre.capture", "coffre") }
+        }
         // Recherche : hors défilement, toujours visible sous l'en-tête.
         root.addView(FrameLayout(this).apply {
             addView(
@@ -848,8 +852,10 @@ class SettingsActivity : AppCompatActivity() {
         if (typed != stored) save()
     }
 
-    private companion object {
-        const val MASTER_TAG = "master"
+    companion object {
+        /** Ouvre directement Paramètres › Coffre (contrat famille WuOS). */
+        const val ACTION_OPEN_PASSWORD_SETTINGS = "io.nyx.action.OPEN_PASSWORD_SETTINGS"
+        private const val MASTER_TAG = "master"
         const val DESKTOP_TAG = "desktop"
         const val APPS_TAG = "webapps"
         const val ABOUT_TAG = "about"

@@ -98,7 +98,11 @@ object VaultDialogs {
     }
 
     /** Saisie du mot de passe principal (annulable : navigation sans coffre). */
-    fun unlock(activity: AppCompatActivity, notice: String?, onReady: () -> Unit) {
+    fun unlock(activity: AppCompatActivity, notice: String?, onReady: () -> Unit) =
+        unlock(activity, notice, onSkip = {}, onReady = onReady)
+
+    /** Comme ci-dessus ; [onSkip] : la personne a choisi de ne pas déverrouiller. */
+    fun unlock(activity: AppCompatActivity, notice: String?, onSkip: () -> Unit, onReady: () -> Unit) {
         passphraseDialog(
             activity,
             title = activity.getString(R.string.vault_unlock_title),
@@ -107,6 +111,7 @@ object VaultDialogs {
             cancelLabel = R.string.vault_skip,
             onCancel = {
                 NyxToast.show(activity, R.string.vault_locked)
+                onSkip()
             },
         ) { values, finish ->
             VaultRepo.unlock(activity, values[0]) { err ->

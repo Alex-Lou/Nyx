@@ -2,6 +2,7 @@ package io.nyx.browser
 
 import android.content.ComponentName
 import android.content.Context
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -39,10 +40,39 @@ object WuosPasswords {
         if (isAutofillService(context)) View.IMPORTANT_FOR_AUTOFILL_AUTO
         else View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
 
-    /** WuOS installé et assez récent pour recevoir les mots de passe ? */
-    fun canReceive(context: Context): Boolean = runCatching {
+    /**
+     * Empreinte SHA-256 du certificat des releases WuOS (CN=WuOS, O=CybWu).
+     * Seul ce WuOS-là reçoit des mots de passe : une appli qui se ferait
+     * passer pour lui (même autorité de fournisseur) ne reçoit rien.
+     */
+    private const val WUOS_CERT_SHA256 = "4b3ac6fb13322683b6b4228ac660555b3a49856f0ff7a8919325e0798ccca20f"
+
+    /** Le fournisseur `app.wuos.passwords` est-il celui du vrai WuOS ? */
+    fun isGenuineWuos(context: Context): Boolean {
+        val pm = context.packageManager
+        val owner = runCatching { pm.resolveContentProvider(PROVIDER.authority ?: return false, 0)?.packageName }.getOrNull()
+        if (owner != WUOS) return false
+        val expected = WUOS_CERT_SHA256.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                pm.hasSigningCertificate(WUOS, expected, PackageManager.CERT_INPUT_SHA256)
+            } else {
+                @Suppress("DEPRECATION")
+                val signatures = pm.getPackageInfo(WUOS, PackageManager.GET_SIGNATURES).signatures.orEmpty()
+                signatures.isNotEmpty() && signatures.all {
+                    java.security.MessageDigest.getInstance("SHA-256").digest(it.toByteArray()).contentEquals(expected)
+                }
+            }
+        }.getOrDefault(false)
+    }
+
+    /** Vrai WuOS installé et assez récent pour recevoir les mots de passe ? */
+    fun canReceive(context: Context): Boolean = isGenuineWuos(context) && runCatching {
         (context.contentResolver.call(PROVIDER, "ping", null, null)?.getInt("v", 0) ?: 0) >= 1
     }.getOrDefault(false)
+
+    /** Nombre de mots de passe du coffre de Nyx (0 s'il est fermé). */
+    fun count(): Int = if (VaultRepo.isOpen) VaultRepo.logins().size else 0
 
     /** Résultat d'un transfert : nombre ajouté, ou raison (rien n'a changé). */
     sealed class Outcome {
@@ -52,6 +82,7 @@ object WuosPasswords {
 
     /** À appeler hors du fil principal (lecture du coffre + appel à WuOS). */
     fun transfer(context: Context): Outcome {
+        if (!isGenuineWuos(context)) return Outcome.Failed(context.getString(R.string.wuos_pw_not_genuine))
         if (!VaultRepo.isOpen) return Outcome.Failed(context.getString(R.string.wuos_pw_locked))
         val logins = VaultRepo.logins()
         if (logins.isEmpty()) return Outcome.Failed(context.getString(R.string.wuos_pw_empty))

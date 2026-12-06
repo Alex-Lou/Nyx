@@ -16,6 +16,15 @@
         <item name="android:isLightTheme" tools:targetApi="29">false</item>
     </style>
 
+    <!-- Bulle Nyx par-dessus une autre appli (WuosSendActivity) : fenêtre
+         transparente, seule la bulle se voit. -->
+    <style name="Theme.Nyx.Overlay" parent="Theme.Nyx">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:colorBackgroundCacheHint">@null</item>
+        <item name="android:windowAnimationStyle">@android:style/Animation.Translucent</item>
+    </style>
+
     <!-- « Suivre WuOS » : bases claire / sombre des menus, dialogues et
          WebView (prefers-color-scheme suit isLightTheme, targetSdk ≥ 33).
          Les couleurs exactes de WuOS sont posées par NyxTheme ; ces

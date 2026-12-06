@@ -284,6 +284,9 @@ class ReglagesSearch(
         marked.clear()
     }
 
+    /** Ouverture directe sur un réglage (lien venu d'une autre appli). */
+    fun jump(id: String, category: String) = go(id, category)
+
     /** Défile jusqu'au réglage [id] (ou sa catégorie) et l'éclaire 1,6 s. */
     private fun go(id: String, category: String) {
         hideKeyboard()
