@@ -240,13 +240,18 @@ impl std::fmt::Debug for Hooks {
 }
 
 impl Drop for Hooks {
+    /// Onglet fermé : les gestionnaires ne sont PAS retirés un à un. La
+    /// WebView est fermée juste après (champ suivant de `ContentView`) et
+    /// WebView2 libère alors elle-même tous ses gestionnaires. Les retirer
+    /// à la main, surtout sur des iframes déjà détruites par la page (pubs),
+    /// arrêtait net le moteur (0x80000003 dans EmbeddedBrowserWebView.dll,
+    /// pile traduite : `Hooks::drop` → retrait d'un gestionnaire).
     fn drop(&mut self) {
         if let Some(ctx) = self.frames.take() {
-            ctx.release_all();
+            ctx.forget_all();
         }
-        for remove in self.removers.drain(..).rev() {
-            remove();
-        }
+        // Références COM rendues sans aucun appel au moteur.
+        self.removers.clear();
     }
 }
 
@@ -262,21 +267,20 @@ struct FrameCtx {
 }
 
 impl FrameCtx {
-    fn release_dead(&self) {
+    /// Fermeture de l'onglet : tout est oublié sans appeler le moteur.
+    fn forget_all(&self) {
+        let live: Vec<_> = self.live.borrow_mut().drain(..).collect();
+        drop(live);
         let dead: Vec<Remover> = self.dead.borrow_mut().drain(..).collect();
-        for remove in dead {
-            remove();
-        }
+        drop(dead);
     }
 
-    fn release_all(&self) {
-        let live: Vec<_> = self.live.borrow_mut().drain(..).collect();
-        for (_, removers) in live {
-            for remove in removers {
-                remove();
-            }
-        }
-        self.release_dead();
+    /// Cadres détruits par la page : leurs gestionnaires sont déjà libérés
+    /// par WebView2 ; appeler `remove_*` sur un cadre détruit arrête le
+    /// moteur. On rend seulement nos références.
+    fn release_dead(&self) {
+        let dead: Vec<Remover> = self.dead.borrow_mut().drain(..).collect();
+        drop(dead);
     }
 
     /// Cadre détruit : ses retraits passent à la file des morts.
