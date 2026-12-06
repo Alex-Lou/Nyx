@@ -198,6 +198,9 @@ class WebViewSetup(
      */
     var onPopup: ((BrowserTab, String) -> Unit)? = null
 
+    /** Téléchargement lancé depuis [BrowserTab] : adresse du fichier. */
+    var onDownloadUrl: ((BrowserTab, String) -> Unit)? = null
+
     private val mainHandler = Handler(Looper.getMainLooper())
 
     /**
@@ -734,7 +737,10 @@ class WebViewSetup(
             NyxLog.i(NyxLog.TELECHARGEMENTS, "Téléchargement lancé (${mimeType ?: "type inconnu"}, .$ext) depuis ${NyxLog.host(url, tab.isPrivate)}")
             // Écran « Téléchargements » : onglets normaux seulement (cf. DownloadIndex).
             if (!tab.isPrivate) DownloadIndex.record(activity, id, name, mimeType, tab.pageUrl, url)
-            NyxToast.show(activity, activity.getString(R.string.download_started, name))
+            // Pastille Nyx : progression, puis « Terminé · Ouvrir ».
+            DownloadPill.track(activity, id, name)
+            // Adresse du fichier visible (et copiable) dans la barre d'adresse.
+            onDownloadUrl?.invoke(tab, url)
         } catch (e: RuntimeException) {
             // IllegalState (stockage indisponible), Security, IllegalArgument…
             Log.w(TAG, "Téléchargement refusé", e)

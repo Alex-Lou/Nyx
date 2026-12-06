@@ -42,6 +42,13 @@ class BrowserTab(webView: WebView? = null, val isPrivate: Boolean = false) {
      * appelables que sur le thread UI.
      */
     @Volatile var pageUrl: String = ""
+
+    /**
+     * Adresse d'un fichier dont le téléchargement vient d'être lancé
+     * depuis cet onglet : montrée dans la barre d'adresse (copiable,
+     * modifiable) jusqu'à la prochaine navigation.
+     */
+    var addressOverride: String? = null
     var title: String = ""
     var progress: Int = 100
 

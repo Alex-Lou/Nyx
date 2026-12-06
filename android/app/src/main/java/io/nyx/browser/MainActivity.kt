@@ -229,6 +229,10 @@ class MainActivity : AppCompatActivity() {
         // NyxGuard : nouvelle fenêtre autorisée → onglet d'arrière-plan.
         // Popup d'un onglet privé : privé lui aussi.
         setup.onPopup = { opener, url -> openTab(url, foreground = false, isPrivate = opener.isPrivate) }
+        setup.onDownloadUrl = { tab, url ->
+            tab.addressOverride = url
+            if (tab === current) refreshAddress()
+        }
         // Liste par-dessus la page, juste sous la barre ; jamais de
         // suggestions distantes depuis un onglet privé.
         suggestions = Suggestions(this, address, container, { current?.isPrivate == true }) { go(it) }
@@ -727,6 +731,10 @@ class MainActivity : AppCompatActivity() {
     private fun refreshAddress() {
         val tab = current ?: return
         if (address.hasFocus()) return
+        tab.addressOverride?.let {
+            address.setText(it)
+            return
+        }
         val url = tab.pageUrl
         address.setText(if (NewTabPage.isNewTab(url)) "" else url)
     }
@@ -1360,6 +1368,7 @@ class MainActivity : AppCompatActivity() {
 
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
             tab.pageUrl = url ?: ""
+            tab.addressOverride = null
             tab.title = ""
             pip.reset(view)
             SiteDarkening.follow(view, url)

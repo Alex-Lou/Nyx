@@ -21,6 +21,12 @@
     <string name="page_file_save_failed">Le fichier n\'a pas pu être enregistré</string>
     <string name="page_file_too_big">Fichier trop gros pour être récupéré depuis la page</string>
     <string name="page_file_lost">La page n\'a pas pu remettre le fichier. Réessaie depuis la page.</string>
+    <string name="dl_pill_starting">Démarrage…</string>
+    <string name="dl_pill_running">En cours…</string>
+    <string name="dl_pill_paused">En pause</string>
+    <string name="dl_pill_percent">%1$d %%</string>
+    <string name="dl_pill_done">Terminé · Ouvrir</string>
+    <string name="dl_pill_failed">Échec · Voir</string>
     <string name="download_unsupported">Téléchargement non pris en charge</string>
     <string name="download_no_storage">Téléchargement annulé : accès au stockage refusé</string>
     <string name="download_failed">Téléchargement impossible</string>
