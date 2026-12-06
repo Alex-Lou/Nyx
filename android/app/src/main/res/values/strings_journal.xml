@@ -32,6 +32,4 @@
     <string name="log_level_detail">Détail</string>
     <string name="log_count">%1$d / %2$d lignes</string>
     <string name="log_empty">Aucune ligne.</string>
-    <string name="log_crash_notice">Nyx s\'est fermé de façon inattendue</string>
-    <string name="log_crash_open">Voir le rapport</string>
 </resources>

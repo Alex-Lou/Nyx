@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Messages de Nyx (NyxMessage, NyxCrash) : une phrase claire, une phrase
+     qui rassure, un gros bouton ; détail technique replié. -->
+<resources>
+    <string name="msg_continue">Continuer</string>
+    <string name="msg_ok">Compris</string>
+    <string name="msg_retry">Réessayer</string>
+    <string name="msg_details">Détails pour les techs</string>
+    <string name="msg_details_open">dépliés</string>
+    <string name="msg_details_closed">repliés</string>
+    <string name="msg_copy">Copier le rapport</string>
+    <string name="msg_copied">Copié ✓</string>
+    <string name="msg_copy_failed">Copie impossible : sélectionne le texte</string>
+    <string name="msg_clip_label">Rapport Nyx</string>
+    <string name="msg_crash_title">Nyx s\'est fermé brusquement la dernière fois</string>
+    <string name="msg_crash_text">Désolé. Tes onglets, favoris et mots de passe sont intacts.</string>
+    <string name="msg_vault_failed_title">Le coffre n\'a pas pu être créé</string>
+    <string name="msg_vault_failed_text">Rien n\'est perdu : réessaie, ça marche le plus souvent du premier coup.</string>
+    <string name="msg_update_check_title">Impossible de vérifier les mises à jour</string>
+    <string name="msg_update_check_text">Vérifie que le téléphone est connecté, puis réessaie plus tard.</string>
+    <string name="msg_update_failed_title">La mise à jour n\'a pas pu se faire</string>
+    <string name="msg_update_failed_text">Ta version actuelle de Nyx reste là, intacte. Réessaie plus tard.</string>
+    <string name="msg_open_failed">%1$s ne s\'ouvre pas d\'ici. Ouvre-le depuis l\'écran d\'accueil du téléphone.</string>
+</resources>

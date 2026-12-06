@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Logo des messages de Nyx (bulles) : lune + vague, chemins EXACTS de
+     l'icône de Nyx (splash_icon.xml, maquette des messages : viewBox
+     « 20 20 70 70 ») — ne jamais les redessiner. Thème clair (WuOS clair : mêmes formes, encres plus soutenues). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="44dp"
+    android:height="44dp"
+    android:viewportWidth="70"
+    android:viewportHeight="70">
+
+    <group
+        android:translateX="-20"
+        android:translateY="-20">
+        <path
+            android:fillColor="#7B5BD6"
+            android:pathData="M52.62,26.04 A24,24 0 1,0 75.12,61.4 A21,21 0 0,1 52.62,26.04 Z" />
+        <path
+            android:pathData="M34,80 Q39,75 44,80 T54,80 T64,80 T74,80"
+            android:strokeWidth="4"
+            android:strokeColor="#0FA884"
+            android:strokeLineCap="round" />
+    </group>
+</vector>

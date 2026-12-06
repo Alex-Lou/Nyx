@@ -160,15 +160,20 @@ class MainActivity : AppCompatActivity() {
         val splash = installSplashScreen()
         super.onCreate(savedInstanceState)
         // Scène 3D après l'icône du système (démarrage à froid, choix ≠ « Aucune »).
-        splashOverlay = SplashOverlay.prepare(this, savedInstanceState) { splashOverlay = null }
+        splashOverlay = SplashOverlay.prepare(this, savedInstanceState) {
+            splashOverlay = null
+            // Fin anormale au lancement précédent : bulle après la scène (NyxCrash).
+            NyxCrash.attach(this)
+        }
         setupSplashExit(splash)
         // « Suivre WuOS » : les onglets vivent ici, on re-teinte sans recréer.
         NyxTheme.track(this) { onPaletteChanged() }
 
         WindowCompat.setDecorFitsSystemWindows(window, false)
         setContentView(R.layout.activity_main)
-        // Fin anormale au lancement précédent : avis « Voir le rapport » (NyxCrash).
-        NyxCrash.attach(this)
+        // Fin anormale au lancement précédent : bulle « Nyx s'est fermé
+        // brusquement la dernière fois » (NyxCrash), tout de suite sans scène.
+        if (splashOverlay == null) NyxCrash.attach(this)
 
         root = findViewById(R.id.root)
         container = findViewById(R.id.web_container)

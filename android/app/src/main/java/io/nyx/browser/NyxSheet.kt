@@ -28,8 +28,17 @@ import com.google.android.material.chip.Chip
  */
 object NyxSheet {
 
-    /** Affiche [content] dans une feuille ; [expanded] : ouverte en grand d'emblée. */
-    fun show(activity: AppCompatActivity, content: View, expanded: Boolean = false): BottomSheetDialog {
+    /**
+     * Affiche [content] dans une feuille ; [expanded] : ouverte en grand
+     * d'emblée ; [onDismiss] : appelé une fois à la fermeture (bouton, glissé,
+     * retour, écran détruit).
+     */
+    fun show(
+        activity: AppCompatActivity,
+        content: View,
+        expanded: Boolean = false,
+        onDismiss: (() -> Unit)? = null,
+    ): BottomSheetDialog {
         val p = NyxTheme.of(activity)
         val d = activity.resources.displayMetrics.density
         fun dp(v: Int) = (v * d + 0.5f).toInt()
@@ -84,7 +93,10 @@ object NyxSheet {
             override fun onDestroy(owner: LifecycleOwner) = dialog.dismiss()
         }
         activity.lifecycle.addObserver(observer)
-        dialog.setOnDismissListener { activity.lifecycle.removeObserver(observer) }
+        dialog.setOnDismissListener {
+            activity.lifecycle.removeObserver(observer)
+            onDismiss?.invoke()
+        }
         dialog.show()
         return dialog
     }
