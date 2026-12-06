@@ -1,0 +1,42 @@
+# Traduction d'une « pile native » de rapport de plantage (Nyx.exe+0x…) en
+# fonctions de Nyx, avec les symboles privés gardés par la CI. Lancé en
+# poussant .github/symboles/demande.txt ; résultat dans le journal du job.
+name: Symboles
+
+on:
+  push:
+    branches: [develop]
+    paths: [".github/symboles/demande.txt"]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  traduire:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Demande
+        run: |
+          run=$(awk '$1=="run"{print $2}' .github/symboles/demande.txt)
+          echo "RUN_ID=$run" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@v4
+        with:
+          name: nyx-windows-symboles
+          run-id: ${{ env.RUN_ID }}
+          github-token: ${{ github.token }}
+          path: sym
+      - name: Pile
+        run: |
+          ls -l sym
+          sz=$(ls /usr/bin/llvm-symbolizer* 2>/dev/null | head -1)
+          [ -n "$sz" ] || { sudo apt-get install -y llvm >/dev/null; sz=llvm-symbolizer; }
+          rd=$(ls /usr/bin/llvm-readobj* 2>/dev/null | head -1)
+          base=$($rd --file-headers sym/nyx-win.exe | awk '/ImageBase:/{print $2}')
+          echo "ImageBase=$base"
+          for off in $(grep -v '^#' .github/symboles/demande.txt | grep -v '^run'); do
+            addr=$(printf '0x%X' $(( base + off - 1 )))
+            echo "=== Nyx.exe+$off"
+            $sz --obj=sym/nyx-win.exe --inlines --demangle "$addr" | sed 's/^/    /'
+          done

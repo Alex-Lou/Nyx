@@ -1,0 +1,4 @@
+# Rapport de plantage à traduire : run de la CI (Release) qui a construit
+# l'exe, puis les décalages « Nyx.exe+0x… » de la pile native.
+run 47594663774
+0x477070 0xAED0A 0xB1F0C 0xBCC7E 0xFC90D 0x130D1C 0x3A768 0x12D658 0x91EE4D 0x91EDA5 0x8FDE0F
