@@ -29,6 +29,7 @@ impl App {
             yes: Cow::Borrowed("Continuer quand même"),
             no: Some(Cow::Borrowed("Rester ici")),
             input: None,
+            login: false,
         };
         self.ask(view, PendingKind::Malware { tab, url: target });
     }

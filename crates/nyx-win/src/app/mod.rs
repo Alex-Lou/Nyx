@@ -13,6 +13,11 @@ pub(crate) mod bouclier;
 mod browser_import;
 /// Adresses, sauvegarde du coffre, envoi d'onglets.
 mod coffre;
+/// Menu du clic droit de Nyx (à la place de celui d'Edge).
+mod ctxmenu;
+/// Demandes des sites : autorisations, identifiant, application externe,
+/// notifications (questions et petites infos de Nyx).
+mod demandes;
 /// Contenu : mode lecture, raccourcis de l'accueil, sites assombris.
 pub(crate) mod contenu;
 /// Journal de diagnostic : actions, menu « Aide et diagnostic », arrêt.
@@ -23,11 +28,15 @@ mod messages;
 /// Onglets : session, privés, fermés récemment, suggestions, vue des onglets.
 mod onglets;
 mod pw_import;
+/// Recherche dans la page : barre de Nyx (Ctrl+F), jamais celle d'Edge.
+mod recherche;
 /// Paramètres en catégories : page, recherche, mots de passe, splash.
 mod reglages;
 /// Animation d'ouverture au démarrage (calque dans le chrome).
 mod splash;
 mod sync;
+/// Téléchargements de Nyx : page, petites infos, Explorateur, annulation.
+mod telechargements;
 mod tools;
 mod update;
 mod vault;
@@ -74,6 +83,14 @@ pub enum UserEvent {
     /// l'onglet d'origine `from` l'est.
     OpenTab { url: String, from: TabId },
     Download { name: String, blocked: bool },
+    /// Téléchargement accepté, suivi dans la page des téléchargements.
+    DownloadStarted { id: u32, name: String, path: String },
+    /// Progression / fin d'un téléchargement suivi.
+    DownloadState { id: u32, state: crate::telechargements::State },
+    /// Ctrl+molette dans une page (`content_ipc::ZOOM_JS`) : zoom de Nyx.
+    Zoom { tab: TabId, dir: i8 },
+    /// Recherche dans la page : résultat actif et nombre de résultats.
+    FindCount { tab: TabId, active: i32, count: i32 },
     Shortcut(Shortcut),
     /// Action interne autorisée (page interne émettrice, `security::decide`).
     Action { tab: TabId, action: Action },
@@ -111,6 +128,19 @@ pub enum UserEvent {
     /// NyxGuard : charger cette URL à la place de la navigation annulée
     /// (tentative https, page « pas de connexion chiffrée »).
     Replace { tab: TabId, url: String },
+    /// La navigation d'un onglet resté vide est devenue un téléchargement
+    /// (lien ouvert dans un nouvel onglet) : l'onglet vide est refermé.
+    DownloadOnlyTab { tab: TabId },
+    /// Clic droit dans un onglet (menu d'Edge retenu) : menu de Nyx.
+    /// `x`, `y` : pixels physiques relatifs à l'onglet.
+    ContextMenu { tab: TabId, x: i32, y: i32, target: crate::ctxmenu::Target, engine: Vec<crate::ctxmenu::EngineItem> },
+    /// Autorisation demandée par un site (`kind` : `COREWEBVIEW2_PERMISSION_KIND`),
+    /// retenue par WebView2 en attente de la question de Nyx.
+    Permission { tab: TabId, uri: String, kind: i32 },
+    /// Identifiant demandé par un site (authentification HTTP), retenu.
+    Login { tab: TabId, uri: String },
+    /// Petite info d'un site : notification (`title`), application externe refusée.
+    SiteNotice { tab: TabId, title: String, text: String },
     /// Téléchargement d'un exécutable / script retenu (alerte JSON de
     /// `guard_api::download_alert`) en attente de « Télécharger quand même ».
     DownloadAsk { tab: TabId, alert: String },
@@ -148,6 +178,11 @@ enum PendingKind {
     Dialog { tab: TabId },
     /// Téléchargement retenu (« Télécharger quand même » = oui).
     Download { tab: TabId },
+    /// Autorisation demandée par un site (`key` : origine retenue pour la
+    /// session, `None` en privé).
+    Permission { tab: TabId, key: Option<String>, ask: crate::demandes::Ask },
+    /// Identifiant demandé par un site (deux champs).
+    Login { tab: TabId },
     /// Adresses, envoi / réception d'onglets (cf. `app::coffre`).
     Coffre(coffre::Ask),
 }
@@ -156,7 +191,11 @@ impl PendingKind {
     fn tab(&self) -> Option<TabId> {
         match self {
             Self::Password { .. } | Self::Coffre(_) => None,
-            Self::Malware { tab, .. } | Self::Dialog { tab } | Self::Download { tab } => Some(*tab),
+            Self::Malware { tab, .. }
+            | Self::Dialog { tab }
+            | Self::Download { tab }
+            | Self::Permission { tab, .. }
+            | Self::Login { tab } => Some(*tab),
         }
     }
 }
@@ -192,6 +231,17 @@ struct App {
     capsule: Option<Capsule>,
     /// Menu ⋮ ouvert (le chrome passe alors devant le contenu, découpé).
     menu_open: bool,
+    /// Menu du clic droit ouvert (chrome découpé au menu, `app::ctxmenu`).
+    ctx: Option<ctxmenu::Open>,
+    next_ctx: u32,
+    /// Autorisations données / refusées aux sites pendant la session
+    /// (origine, demande) ; jamais écrites (`app::demandes`).
+    site_perms: std::collections::HashMap<(String, crate::demandes::Ask), bool>,
+    /// Téléchargements de la session (page `nyx://telechargements`).
+    downloads: crate::telechargements::List,
+    /// Barre de recherche dans la page (`app::recherche`).
+    find: Option<recherche::Open>,
+    next_find: u32,
     /// Console en lecture seule : tampon par onglet.
     consoles: std::collections::HashMap<TabId, crate::console::Log>,
     /// Derniers instantanés du DOM (« Voir le code source »).
@@ -282,6 +332,12 @@ pub fn run() -> Result<(), String> {
         overlay: Some(Overlay::Unlock { notice: String::new(), error: String::new() }),
         capsule: None,
         menu_open: false,
+        ctx: None,
+        next_ctx: 0,
+        site_perms: std::collections::HashMap::new(),
+        downloads: crate::telechargements::List::default(),
+        find: None,
+        next_find: 0,
         consoles: std::collections::HashMap::new(),
         snapshots: crate::source::Snapshots::default(),
         updater: crate::update::Updater::default(),
@@ -466,7 +522,8 @@ impl App {
         }
         let prompt = if self.prompt.is_some() { chrome::PROMPT_HEIGHT } else { 0.0 };
         let banner = if self.vault.is_some() && self.updater.banner().is_some() { chrome::BANNER_HEIGHT } else { 0.0 };
-        chrome::HEIGHT + prompt + banner
+        let find = if self.find.is_some() { chrome::FIND_HEIGHT } else { 0.0 };
+        chrome::HEIGHT + prompt + banner + find
     }
 
     /// Zone de contenu (sous le chrome), en pixels logiques.
@@ -489,6 +546,7 @@ impl App {
         // Animation d'ouverture (`app::splash`) : de même, toute la fenêtre.
         let expanded = !self.in_fullscreen()
             && (self.menu_open
+                || self.ctx.is_some()
                 || self.shield_open()
                 || self.splash_active()
                 || self.bubble_active()
@@ -529,6 +587,10 @@ impl App {
     }
 
     fn select(&mut self, id: TabId) {
+        self.ctx_close();
+        if self.tabs.active_id() != Some(id) {
+            self.close_find();
+        }
         // Onglet restauré en sommeil : sa WebView naît maintenant.
         if !self.wake(id) {
             return;
@@ -551,6 +613,8 @@ impl App {
     }
 
     fn close(&mut self, id: TabId) {
+        self.ctx_close();
+        self.close_find_for(id);
         // Question liée à cet onglet (site dangereux, dialogue) : sans objet.
         if self.prompt.as_ref().is_some_and(|p| p.kind.tab() == Some(id)) {
             self.prompt = None;
@@ -642,6 +706,22 @@ impl App {
             UserEvent::Download { name, blocked } => {
                 let prefix = if blocked { "Téléchargement bloqué" } else { "Téléchargement" };
                 self.toast(&format!("{prefix} : {name}"));
+                if blocked {
+                    self.downloads.blocked(name);
+                }
+            }
+            UserEvent::DownloadStarted { id, name, path } => self.on_download_started(id, name, path),
+            UserEvent::DownloadState { id, state } => self.on_download_state(id, state),
+            UserEvent::FindCount { tab, active, count } => self.on_find_count(tab, active, count),
+            UserEvent::Zoom { tab, dir } => {
+                let cmd = match dir {
+                    d if d > 0 => crate::menu::MenuCmd::ZoomIn,
+                    d if d < 0 => crate::menu::MenuCmd::ZoomOut,
+                    _ => return true,
+                };
+                if self.tabs.active_id() == Some(tab) {
+                    self.zoom_active(cmd);
+                }
             }
             UserEvent::Shortcut(s) => self.on_shortcut(s),
             UserEvent::SplashTimeout => self.splash_end(),
@@ -672,6 +752,15 @@ impl App {
                     t.view.load_replacement(&url);
                 }
             }
+            UserEvent::DownloadOnlyTab { tab } => {
+                if self.tabs.get(tab).is_some_and(|t| !t.can_go_back) {
+                    self.close(tab);
+                }
+            }
+            UserEvent::ContextMenu { tab, x, y, target, engine } => self.on_context_menu(tab, x, y, target, engine),
+            UserEvent::Permission { tab, uri, kind } => self.on_site_permission(tab, &uri, kind),
+            UserEvent::Login { tab, uri } => self.on_site_login(tab, &uri),
+            UserEvent::SiteNotice { tab, title, text } => self.on_site_notice(tab, &title, &text),
             UserEvent::DownloadAsk { tab, alert } => self.on_guard_download(tab, &alert),
             UserEvent::Dialog { tab, kind, frame, message, default } => {
                 self.on_guard_dialog(tab, kind, &frame, message, default)
@@ -729,10 +818,10 @@ impl App {
                 self.select(id);
                 self.close_grid();
             }
-            ChromeMsg::Downloads => self.active_view().into_iter().for_each(webview2::open_downloads),
+            ChromeMsg::Downloads => self.open_downloads_page(),
             ChromeMsg::SplashDone => self.splash_end(),
             ChromeMsg::ToggleBookmark => self.toggle_bookmark(),
-            ChromeMsg::PromptAnswer { id, yes, value } => self.on_prompt_answer(id, yes, value),
+            ChromeMsg::PromptAnswer { id, yes, value, secret } => self.on_prompt_answer(id, yes, value, secret),
             ChromeMsg::Unlock { passphrase } => self.on_unlock(passphrase),
             ChromeMsg::Create { master, passphrase, confirm, import_capsule, capsule_passphrase } => {
                 self.on_create(master, passphrase, confirm, import_capsule, capsule_passphrase)
@@ -771,6 +860,13 @@ impl App {
             // Messages de Nyx (`app::messages`).
             ChromeMsg::Bubble { full, x, y, w, h } => self.on_bubble(full, x, y, w, h),
             ChromeMsg::CrashReopen => self.on_crash_reopen(),
+            // Menu du clic droit (`app::ctxmenu`).
+            ChromeMsg::CtxItem { id, item } => self.on_ctx_item(id, item),
+            ChromeMsg::CtxClose => self.ctx_close(),
+            // Recherche dans la page (`app::recherche`).
+            ChromeMsg::Find { text } => self.on_find_text(&text),
+            ChromeMsg::FindStep { forward } => self.on_find_step(forward),
+            ChromeMsg::FindClose => self.close_find(),
         }
         true
     }
@@ -784,6 +880,7 @@ impl App {
             return;
         }
         self.set_menu(false);
+        self.ctx_close();
         // NyxGuard : bulle fermée, plein écran quitté (`app::bouclier`).
         self.bouclier_shortcut(shortcut);
         match shortcut {
@@ -807,6 +904,13 @@ impl App {
             Shortcut::ReopenClosed => self.reopen_closed(0),
             Shortcut::TabGrid => self.toggle_grid(),
             Shortcut::Reader => self.open_reader(),
+            Shortcut::Downloads => self.open_downloads_page(),
+            Shortcut::Find => self.open_find(),
+            Shortcut::FindNext => self.on_find_step(true),
+            Shortcut::FindPrevious => self.on_find_step(false),
+            Shortcut::ZoomIn => self.zoom_active(crate::menu::MenuCmd::ZoomIn),
+            Shortcut::ZoomOut => self.zoom_active(crate::menu::MenuCmd::ZoomOut),
+            Shortcut::ZoomReset => self.zoom_active(crate::menu::MenuCmd::ZoomReset),
             // Plein écran d'une vidéo (`app::bouclier`).
             Shortcut::Escape => self.on_escape(),
         }
@@ -841,6 +945,8 @@ impl App {
             prompt: self.prompt.as_ref().map(|p| p.view.clone()),
             overlay: self.overlay.clone(),
             menu: self.menu_view(),
+            ctx: self.ctx.as_ref().map(|c| c.view.clone()),
+            find: self.find_view(),
             capsule_cmd: paths::START_CAPSULE_CMD,
             update: self.vault.as_ref().and(self.updater.banner()),
             has_update: self.vault.is_some() && self.updater.manifest().is_some(),

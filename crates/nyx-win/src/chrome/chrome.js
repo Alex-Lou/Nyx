@@ -586,9 +586,117 @@
     // Clic dans la page (hors de la WebView du chrome) : le chrome perd le focus.
     window.addEventListener('blur', closeMenu);
 
+    // Menu du clic droit dans une page : entrées et position décidées par
+    // Rust (src/ctxmenu.rs), même style que le menu ⋮.
+    const ctx = $('ctx');
+    let ctxId = 0;
+    function renderCtx(c) {
+        const id = c ? Number(c.id) : 0;
+        if (id === ctxId) return;
+        ctxId = id;
+        ctx.hidden = !c;
+        if (!c) {
+            ctx.replaceChildren();
+            return;
+        }
+        ctx.style.left = `${Number(c.x)}px`;
+        ctx.style.top = `${Number(c.y)}px`;
+        const rows = [];
+        for (const e of c.items || []) {
+            if (e.sep) {
+                const sep = document.createElement('div');
+                sep.className = 'menu-sep';
+                sep.setAttribute('role', 'separator');
+                rows.push(sep);
+            }
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'menu-item';
+            b.setAttribute('role', 'menuitem');
+            b.dataset.cmd = String(e.cmd);
+            b.textContent = String(e.label);
+            b.disabled = !e.enabled;
+            b.addEventListener('click', () => send('ctxItem', { id, item: String(e.cmd) }));
+            rows.push(b);
+        }
+        ctx.replaceChildren(...rows);
+        const first = ctx.querySelector('.menu-item:not(:disabled)');
+        if (first) first.focus({ preventScroll: true });
+    }
+    const closeCtx = () => { if (ctxId) send('ctxClose'); };
+    ctx.addEventListener('keydown', (e) => {
+        const items = Array.from(ctx.querySelectorAll('.menu-item:not(:disabled)'));
+        const i = items.indexOf(document.activeElement);
+        let next = null;
+        if (e.key === 'ArrowDown') next = items[(i + 1) % items.length];
+        else if (e.key === 'ArrowUp') next = items[(i - 1 + items.length) % items.length];
+        else if (e.key === 'Home') next = items[0];
+        else if (e.key === 'End') next = items[items.length - 1];
+        else if (e.key === 'Escape' || e.key === 'Tab') {
+            e.preventDefault();
+            closeCtx();
+            return;
+        }
+        if (next) {
+            e.preventDefault();
+            next.focus();
+        }
+    });
+    document.addEventListener('mousedown', (e) => {
+        if (ctxId && !ctx.contains(e.target)) closeCtx();
+    });
+    // Clic dans la page (hors de la WebView du chrome) : le chrome perd le focus.
+    window.addEventListener('blur', closeCtx);
+
+    // Recherche dans la page : barre de Nyx (src/app/recherche.rs), la
+    // recherche est celle du moteur ; résultats rendus par Rust.
+    const find = $('find');
+    const findInput = $('find-input');
+    const findCount = $('find-count');
+    let findId = 0;
+    let findTimer = 0;
+    function renderFind(f) {
+        find.hidden = !f;
+        if (!f) {
+            findId = 0;
+            clearTimeout(findTimer);
+            return;
+        }
+        if (f.id !== findId) {
+            findId = f.id;
+            findInput.focus();
+            findInput.select();
+        }
+        const count = Number(f.count) || 0;
+        const active = Number(f.active) || 0;
+        findCount.textContent = !f.searched || !findInput.value ? ''
+            : count === 0 ? 'Aucun résultat' : `${Math.min(Math.max(active, 1), count)} sur ${count}`;
+        find.classList.toggle('none', Boolean(f.searched) && findInput.value !== '' && count === 0);
+    }
+    findInput.addEventListener('input', () => {
+        clearTimeout(findTimer);
+        findTimer = setTimeout(() => send('find', { text: findInput.value }), 120);
+    });
+    findInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            clearTimeout(findTimer);
+            send('findStep', { forward: !e.shiftKey });
+        } else if (e.key === 'Escape') {
+            e.preventDefault();
+            send('findClose');
+        }
+    });
+    $('find-prev').addEventListener('click', () => send('findStep', { forward: false }));
+    $('find-next').addEventListener('click', () => send('findStep', { forward: true }));
+    $('find-close').addEventListener('click', () => send('findClose'));
+
     // Question sous la barre : libellés et champ de saisie donnés par Rust
-    // (`prompt()` d'une page : champ ; alerte : un seul bouton).
+    // (`prompt()` d'une page : champ ; alerte : un seul bouton ;
+    // identifiant demandé par un site : identifiant + mot de passe, ce
+    // dernier envoyé à Rust puis effacé aussitôt).
     const promptInput = $('prompt-input');
+    const promptPass = $('prompt-pass');
     function renderPrompt(p) {
         const fresh = Boolean(p) && p.id !== promptId;
         promptId = p ? p.id : 0;
@@ -607,9 +715,20 @@
             promptInput.select();
         }
         if (!asks) promptInput.value = '';
+        const login = asks && Boolean(p.login);
+        promptInput.placeholder = login ? 'Identifiant' : '';
+        promptInput.setAttribute('aria-label', login ? 'Identifiant' : 'Réponse');
+        promptInput.autocomplete = login ? 'username' : 'off';
+        promptPass.hidden = !login;
+        if (!login || fresh) promptPass.value = '';
     }
-    const answer = (yes) => promptId && send('promptAnswer',
-        Object.assign({ id: promptId, yes }, yes && !promptInput.hidden ? { value: promptInput.value } : {}));
+    const answer = (yes) => {
+        if (!promptId) return;
+        const extra = yes && !promptInput.hidden ? { value: promptInput.value } : {};
+        if (yes && !promptPass.hidden) extra.secret = promptPass.value;
+        promptPass.value = '';
+        send('promptAnswer', Object.assign({ id: promptId, yes }, extra));
+    };
 
     window.nyx = Object.freeze({
         update(s) {
@@ -638,6 +757,8 @@
             renderPair(fresh);
             renderPwImport(fresh);
             renderMenu(s.menu || null);
+            renderCtx(s.ctx || null);
+            renderFind(s.find || null);
             renderUpdate(s.update || null);
             more.classList.toggle('has-update', Boolean(s.hasUpdate));
             more.setAttribute('aria-label', s.hasUpdate ? "Plus d'options — mise à jour disponible" : "Plus d'options");
@@ -690,10 +811,12 @@
 
     $('prompt-yes').addEventListener('click', () => answer(true));
     $('prompt-no').addEventListener('click', () => answer(false));
-    promptInput.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') { e.preventDefault(); answer(true); }
-        else if (e.key === 'Escape') { e.preventDefault(); answer(false); }
-    });
+    for (const field of [promptInput, promptPass]) {
+        field.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') { e.preventDefault(); answer(true); }
+            else if (e.key === 'Escape') { e.preventDefault(); answer(false); }
+        });
+    }
 
     $('lock-form').addEventListener('submit', (e) => {
         e.preventDefault();

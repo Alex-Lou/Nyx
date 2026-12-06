@@ -1,9 +1,10 @@
 //! Plan d'un téléchargement — pur (l'existence des fichiers est injectée).
 //!
-//! WebView2 garde la main sur le téléchargement (UI native, SmartScreen,
-//! Mark-of-the-Web). Nyx se contente de faire passer le nom suggéré par
+//! WebView2 écrit le fichier (SmartScreen, Mark-of-the-Web) ; sa fenêtre
+//! de téléchargement est remplacée par la page de Nyx (`telechargements`).
+//! Ici, Nyx fait passer le nom suggéré par
 //! `nyx_core::download_policy` (bidi, NUL, noms réservés, points finaux…) et
-//! de refuser les verdicts `Block` (origine dangereuse, mensonge MIME).
+//! refuse les verdicts `Block` (origine dangereuse, mensonge MIME).
 
 use std::path::{Path, PathBuf};
 

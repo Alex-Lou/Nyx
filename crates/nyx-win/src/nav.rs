@@ -98,6 +98,9 @@ pub enum Action {
     /// « Mots de passe », téléchargements (`nyx://reglages/…`, analysé par
     /// `reglages::ReglagesOp`). Émetteur interne.
     Reglages(crate::reglages::ReglagesOp),
+    /// Page des téléchargements de Nyx (`nyx://telechargements/dossier|annuler?id=n`,
+    /// analysé par `telechargements::Op`). Émetteur interne.
+    Telechargements(crate::telechargements::Op),
 }
 
 /// Visualiseurs en lecture seule propres à la coquille Windows.
@@ -225,6 +228,16 @@ fn local_decide(target: &str, current: &str) -> Option<Nav> {
                 return Some(Nav::Deny);
             }
             Some(crate::confort::ConfortOp::parse(p, query).map_or(Nav::Deny, |op| Nav::Action(Action::Confort(op))))
+        }
+        // Téléchargements de Nyx : page lisible, actions (dossier, annuler)
+        // réservées aux pages internes.
+        crate::telechargements::PATH => Some(Nav::Allow),
+        p @ (crate::telechargements::SHOW_PATH | crate::telechargements::CANCEL_PATH) => {
+            if !is_trusted(current) {
+                nyx_core::sec_log::emit(nyx_core::sec_log::Level::Block, "nyx://telechargements from remote page");
+                return Some(Nav::Deny);
+            }
+            Some(crate::telechargements::Op::parse(p, query).map_or(Nav::Deny, |op| Nav::Action(Action::Telechargements(op))))
         }
         // Journal de diagnostic : pages lisibles partout (lecture seule),
         // actions réservées aux pages internes.
@@ -559,6 +572,18 @@ mod tests {
             assert_eq!(decide(mode, from, &g()), Nav::Deny, "{from}");
         }
         assert_eq!(decide("https://nyx.localhost/confort/raccourcis?mode=x", SETTINGS_URL, &g()), Nav::Deny);
+        // Téléchargements de Nyx : page lisible, actions depuis une page interne seulement.
+        let dl = crate::telechargements::PAGE;
+        assert_eq!(decide(dl, remote, &g()), Nav::Allow);
+        let show = "https://nyx.localhost/telechargements/dossier?id=3";
+        assert_eq!(decide(show, dl, &g()), Nav::Action(Action::Telechargements(crate::telechargements::Op::Show(3))));
+        let cancel = "https://nyx.localhost/telechargements/annuler?id=3";
+        assert_eq!(decide(cancel, dl, &g()), Nav::Action(Action::Telechargements(crate::telechargements::Op::Cancel(3))));
+        for from in [remote, reader, ""] {
+            assert_eq!(decide(show, from, &g()), Nav::Deny, "{from}");
+            assert_eq!(decide(cancel, from, &g()), Nav::Deny, "{from}");
+        }
+        assert_eq!(decide("https://nyx.localhost/telechargements/annuler?id=x", dl, &g()), Nav::Deny);
         // Journal de diagnostic : pages lisibles, actions depuis une page interne seulement.
         assert_eq!(decide(crate::diagnostic::VIEW_URL, remote, &g()), Nav::Allow);
         assert_eq!(decide(crate::diagnostic::EXPORT_URL, SETTINGS_URL, &g()), Nav::Allow);

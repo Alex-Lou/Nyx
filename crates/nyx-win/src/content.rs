@@ -133,6 +133,22 @@ impl ContentView {
         webview2::set_datasaver(&self.view, &self.shared);
     }
 
+    /// Menu du clic droit fermé : commande du moteur à exécuter (copier,
+    /// coller… ; `None` : rien). Sans clic droit en attente : rien.
+    pub fn answer_ctx(&self, engine_name: Option<&str>) {
+        self.shared.answer_ctx(engine_name);
+    }
+
+    /// Réponse à l'autorisation demandée par le site (sinon rien).
+    pub fn answer_permission(&self, allow: bool) {
+        self.shared.answer_permission(allow);
+    }
+
+    /// Réponse à l'identifiant demandé par le site (`None` : annulé).
+    pub fn answer_login(&self, login: Option<(&str, &str)>) {
+        self.shared.answer_login(login);
+    }
+
     /// Réponse au dialogue JS en attente (sinon rien).
     pub fn answer_dialog(&self, accept: bool, text: Option<&str>) {
         self.shared.answer_dialog(accept, text);
@@ -248,6 +264,7 @@ pub fn build(
             }
             Some(ContentMsg::Action { url }) => content_ipc::action(&source, &url, adblock::guard())
                 .map(|action| UserEvent::Action { tab: id, action }),
+            Some(ContentMsg::Zoom { dir }) => Some(UserEvent::Zoom { tab: id, dir }),
             None => None,
         };
         if let Some(event) = event {
@@ -283,7 +300,9 @@ pub fn build(
         .with_additional_browser_args(BROWSER_ARGS)
         .with_theme(wry::Theme::Dark)
         .with_devtools(cfg!(debug_assertions))
-        .with_hotkeys_zoom(true)
+        // Zoom du moteur coupé (et sa bulle « 110 % ») : Ctrl+±/0 et
+        // Ctrl+molette passent par Nyx (`keys`, `content_ipc::ZOOM_JS`).
+        .with_hotkeys_zoom(false)
         // Onglet privé : profil InPrivate nommé, à part (crate::private).
         .with_incognito(kind.is_private());
     if let Some(profile) = kind.profile() {
@@ -297,6 +316,7 @@ pub fn build(
     }
     let view = builder
         .with_initialization_script_for_main_only(secrets.page_script(), false)
+        .with_initialization_script_for_main_only(content_ipc::ZOOM_JS, true)
         .with_asynchronous_custom_protocol("nyx".into(), on_protocol)
         .with_ipc_handler(on_ipc)
         .with_navigation_handler(on_navigate)
@@ -325,7 +345,7 @@ pub fn build(
         crate::journal::hresult(crate::journal::area::WEBVIEW, &format!("onglet {id} : console"), err.code().0);
     }
     // Journal de diagnostic : processus disparu, navigations en échec.
-    webview2::install_diagnostic_hooks(&view, id, kind.is_private(), shared.clone(), &mut hooks);
+    webview2::install_diagnostic_hooks(&view, id, kind.is_private(), shared.clone(), proxy.clone(), &mut hooks);
     if kind.is_private() {
         crate::journal::info(crate::journal::area::PRIVE, format!("Onglet {id} : profil InPrivate « {} » vérifié", crate::private::PROFILE));
     }
@@ -333,8 +353,9 @@ pub fn build(
 }
 
 /// Permissions : jamais d'accord automatique. Caméra, micro, position,
-/// notifications, capture d'écran, presse-papiers… → invite native WebView2
-/// (l'utilisateur décide) ; capteurs, MIDI, polices locales, gestion des
+/// notifications, presse-papiers, téléchargements multiples, fichiers →
+/// question de Nyx sous la barre (`webview2`, `demandes` : jamais la bulle
+/// d'Edge) ; capteurs, MIDI, polices locales, gestion des
 /// fenêtres → refus silencieux. Lecture automatique (`Autoplay`) et
 /// contenus protégés (DRM PlayReady / Widevine, `Other` : WebView2 n'expose
 /// pas de type dédié) : comportement du runtime, jamais refusés ici.

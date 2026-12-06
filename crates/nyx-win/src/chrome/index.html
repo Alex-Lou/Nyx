@@ -38,12 +38,14 @@
   <button id="star" class="btn" title="Ajouter aux favoris" aria-label="Favori" aria-pressed="false" disabled>&#x2606;</button>
   <button class="btn" data-open="nyx://bookmarks" title="Favoris" aria-label="Favoris">&#x2261;</button>
   <button class="btn" data-open="nyx://history" title="Historique" aria-label="Historique">&#x231B;</button>
-  <button id="downloads" class="btn" title="Téléchargements" aria-label="Téléchargements">&#x2913;</button>
+  <button id="downloads" class="btn" title="Téléchargements (Ctrl+J)" aria-label="Téléchargements">&#x2913;</button>
   <button class="btn" data-open="nyx://settings" title="Paramètres" aria-label="Paramètres">&#x2699;</button>
   <button id="more" class="btn" title="Plus d'options" aria-label="Plus d'options"
           aria-haspopup="menu" aria-expanded="false" aria-controls="menu">&#x22EE;</button>
 </header>
 <div id="menu" role="menu" aria-label="Plus d'options" hidden></div>
+<!-- Menu du clic droit dans une page (entrées et position : src/ctxmenu.rs). -->
+<div id="ctx" role="menu" aria-label="Menu de la page" hidden></div>
 <div id="shield-pop" role="dialog" aria-label="NyxGuard sur ce site" hidden>
   <div id="shield-host"></div>
   <div id="shield-n" aria-live="polite"></div>
@@ -58,6 +60,7 @@
 <div id="prompt" role="alertdialog" aria-live="polite" hidden>
   <span id="prompt-text"></span>
   <input id="prompt-input" type="text" autocomplete="off" spellcheck="false" maxlength="4096" aria-label="Réponse" hidden>
+  <input id="prompt-pass" type="password" autocomplete="off" spellcheck="false" maxlength="1024" placeholder="Mot de passe" aria-label="Mot de passe" hidden>
   <button id="prompt-yes" class="pill primary">Oui</button>
   <button id="prompt-no" class="pill">Non</button>
 </div>
@@ -66,6 +69,15 @@
   <div id="update-bar" aria-hidden="true"><div id="update-fill"></div></div>
   <button id="update-later" class="pill">Plus tard</button>
   <button id="update-ok" class="pill primary"></button>
+</div>
+<!-- Recherche dans la page (Ctrl+F) : barre de Nyx, jamais celle d'Edge. -->
+<div id="find" role="search" aria-label="Rechercher dans la page" hidden>
+  <input id="find-input" type="text" autocomplete="off" spellcheck="false" maxlength="500"
+         placeholder="Rechercher dans la page" aria-label="Rechercher dans la page">
+  <span id="find-count" aria-live="polite"></span>
+  <button id="find-prev" class="btn" type="button" title="Précédent (Maj+Entrée)" aria-label="Résultat précédent">&#x2191;</button>
+  <button id="find-next" class="btn" type="button" title="Suivant (Entrée)" aria-label="Résultat suivant">&#x2193;</button>
+  <button id="find-close" class="btn" type="button" title="Fermer (Échap)" aria-label="Fermer la recherche">&#x2715;</button>
 </div>
 <div id="progress" aria-hidden="true"></div>
 

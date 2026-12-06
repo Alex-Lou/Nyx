@@ -9,15 +9,21 @@
 //!   annulée sur place), fenêtres (`NewWindowRequested`), dialogues JS
 //!   (`ScriptDialogOpening`), amorçage des scriptlets ;
 //! • prévention du pistage `Strict` (API Profile) ;
-//! • `DownloadStarting` SANS masquer l'UI native (SmartScreen, MOTW) ;
-//!   exécutables et scripts retenus (report) jusqu'à « Télécharger quand
-//!   même » ; pays bloqués refusés ;
+//! • `DownloadStarting` : fenêtre de téléchargement d'Edge jamais montrée
+//!   (`Handled`), téléchargement suivi dans la page de Nyx
+//!   (`telechargements` ; SmartScreen et MOTW restent appliqués par le
+//!   moteur) ; exécutables et scripts retenus (report) jusqu'à
+//!   « Télécharger quand même » ; pays bloqués refusés ;
 //! • HTTPS d'abord : `NavigationCompleted` en échec sur la tentative
 //!   https → page « pas de connexion chiffrée » ;
-//! • autres échecs réseau de la navigation principale → page « hors
-//!   ligne » de Nyx (`hors_ligne`) ; son Actualiser / Réessayer et son
-//!   Retour suivent l'historique (protocole DevTools, lecture et saut
-//!   d'entrée seulement) ;
+//! • rien d'Edge dans un onglet ([`set_nyx_only`]) : pages d'erreur
+//!   intégrées, barre d'état, bulles mots de passe / saisie automatique
+//!   coupées ;
+//! • autres échecs de la navigation principale (réseau, certificat annulé
+//!   par `ServerCertificateErrorDetected`, identifiants, page arrêtée par
+//!   `ProcessFailed`) → page d'échec de Nyx (`hors_ligne`) ; son
+//!   Actualiser / Réessayer et son Retour suivent l'historique (protocole
+//!   DevTools, lecture et saut d'entrée seulement) ;
 //! • anti-empreinte (`assets/nyxguard/fp.js`) en début de document ;
 //! • `HistoryChanged` / `SourceChanged`, précédent/suivant/arrêt, titre ;
 //! • raccourcis clavier (`AcceleratorKeyPressed`) ;
@@ -51,12 +57,17 @@ use tao::event_loop::EventLoopProxy;
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
     take_pwstr, AcceleratorKeyPressedEventHandler, AddScriptToExecuteOnDocumentCreatedCompletedHandler,
+    BasicAuthenticationRequestedEventHandler, LaunchingExternalUriSchemeEventHandler, NotificationReceivedEventHandler,
+    PermissionRequestedEventHandler, BytesReceivedChangedEventHandler, StateChangedEventHandler,
+    FindActiveMatchIndexChangedEventHandler, FindMatchCountChangedEventHandler,
     CallDevToolsProtocolMethodCompletedHandler, CapturePreviewCompletedHandler, ContainsFullScreenElementChangedEventHandler,
+    ContextMenuRequestedEventHandler,
     DevToolsProtocolEventReceivedEventHandler,
     DownloadStartingEventHandler, FaviconChangedEventHandler, FrameChildFrameCreatedEventHandler, FrameCreatedEventHandler,
     FrameDestroyedEventHandler, FrameWebMessageReceivedEventHandler, GetFaviconCompletedHandler, HistoryChangedEventHandler,
     NavigationCompletedEventHandler, NavigationStartingEventHandler, NewWindowRequestedEventHandler, ScriptDialogOpeningEventHandler,
-    SourceChangedEventHandler, WebMessageReceivedEventHandler, WebResourceRequestedEventHandler,
+    ServerCertificateErrorDetectedEventHandler, SourceChangedEventHandler, WebMessageReceivedEventHandler,
+    WebResourceRequestedEventHandler,
 };
 use windows::core::{w, IUnknown, Interface, BOOL, HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Foundation::HWND;
@@ -114,6 +125,16 @@ pub struct TabShared {
     /// Page « hors ligne » : « Réessayer » demandé par Nyx, le retour
     /// vers l'entrée en échec qui suit est voulu (une fois).
     offline_retry: Cell<bool>,
+    /// Certificat refusé pendant la navigation principale en cours
+    /// (`ServerCertificateErrorDetected`, code 1 à 5 ; 0 : aucun) : la page
+    /// Nyx « connexion pas sûre » même si WebView2 termine en « annulée ».
+    cert_error: Cell<i32>,
+    /// Clic droit en attente du menu de Nyx (report WebView2).
+    ctx: RefCell<Option<CtxReply>>,
+    /// Autorisation demandée par le site, en attente de la question de Nyx.
+    perm: RefCell<Option<PermReply>>,
+    /// Identifiant demandé par le site, en attente de la question de Nyx.
+    auth: RefCell<Option<AuthReply>>,
 }
 
 impl TabShared {
@@ -132,6 +153,166 @@ impl TabShared {
             reply.answer(accept, text);
         }
     }
+}
+
+impl TabShared {
+    /// Menu du clic droit fermé : commande du moteur `name` à exécuter
+    /// (copier, coller…), `None` : rien.
+    pub fn answer_ctx(&self, name: Option<&str>) {
+        let reply = self.ctx.borrow_mut().take();
+        if let Some(reply) = reply {
+            reply.answer(name);
+        }
+    }
+}
+
+/// Clic droit retenu (report WebView2) : le menu d'Edge n'est jamais
+/// montré ; la commande choisie dans le menu de Nyx lui est rendue.
+pub struct CtxReply {
+    args: ICoreWebView2ContextMenuRequestedEventArgs,
+    deferral: Option<ICoreWebView2Deferral>,
+    /// Entrées du menu par défaut : `(nom, identifiant de commande)`.
+    items: Vec<(String, i32)>,
+}
+
+impl std::fmt::Debug for CtxReply {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("CtxReply")
+    }
+}
+
+impl CtxReply {
+    fn answer(mut self, name: Option<&str>) {
+        let id = name.and_then(|n| self.items.iter().find(|(m, _)| m == n)).map(|(_, id)| *id);
+        if let Some(d) = self.deferral.take() {
+            // SAFETY : `args` et `deferral` viennent de l'événement
+            // ContextMenuRequested de cet onglet, gardés vivants par ce
+            // struct ; thread UI ; report terminé une seule fois.
+            unsafe {
+                if let Some(id) = id {
+                    let _ = self.args.SetSelectedCommandId(id);
+                }
+                let _ = d.Complete();
+            }
+        }
+    }
+}
+
+impl Drop for CtxReply {
+    fn drop(&mut self) {
+        if let Some(d) = self.deferral.take() {
+            // SAFETY : report vivant (possédé), terminé une seule fois.
+            let _ = unsafe { d.Complete() };
+        }
+    }
+}
+
+impl TabShared {
+    /// Réponse à l'autorisation en attente (`false` : refusée).
+    pub fn answer_permission(&self, allow: bool) {
+        let reply = self.perm.borrow_mut().take();
+        if let Some(mut reply) = reply {
+            reply.finish(allow);
+        }
+    }
+
+    /// Réponse à l'identifiant demandé (`None` : annulé).
+    pub fn answer_login(&self, login: Option<(&str, &str)>) {
+        let reply = self.auth.borrow_mut().take();
+        if let Some(mut reply) = reply {
+            reply.finish(login);
+        }
+    }
+}
+
+/// Autorisation retenue (report WebView2) ; sans réponse, refusée.
+pub struct PermReply {
+    args: ICoreWebView2PermissionRequestedEventArgs,
+    deferral: Option<ICoreWebView2Deferral>,
+}
+
+impl std::fmt::Debug for PermReply {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PermReply")
+    }
+}
+
+impl PermReply {
+    fn finish(&mut self, allow: bool) {
+        if let Some(d) = self.deferral.take() {
+            let state = if allow { COREWEBVIEW2_PERMISSION_STATE_ALLOW } else { COREWEBVIEW2_PERMISSION_STATE_DENY };
+            // SAFETY : `args` et `deferral` viennent de l'événement
+            // PermissionRequested de cet onglet, gardés vivants par ce
+            // struct ; thread UI ; report terminé une seule fois.
+            unsafe {
+                let _ = self.args.SetState(state);
+                let _ = d.Complete();
+            }
+        }
+    }
+}
+
+impl Drop for PermReply {
+    fn drop(&mut self) {
+        self.finish(false);
+    }
+}
+
+/// Identifiant demandé par un site, retenu (report WebView2) ; sans
+/// réponse, annulé (le site montre sa page « non autorisé »).
+pub struct AuthReply {
+    args: ICoreWebView2BasicAuthenticationRequestedEventArgs,
+    deferral: Option<ICoreWebView2Deferral>,
+}
+
+impl std::fmt::Debug for AuthReply {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("AuthReply")
+    }
+}
+
+impl AuthReply {
+    fn finish(&mut self, login: Option<(&str, &str)>) {
+        if let Some(d) = self.deferral.take() {
+            // SAFETY : `args` et `deferral` viennent de l'événement
+            // BasicAuthenticationRequested de cet onglet, gardés vivants par
+            // ce struct ; chaînes possédées le temps de l'appel ; thread UI ;
+            // report terminé une seule fois.
+            unsafe {
+                let filled = login.and_then(|(user, pass)| {
+                    let response = self.args.Response().ok()?;
+                    response.SetUserName(&HSTRING::from(user)).ok()?;
+                    response.SetPassword(&HSTRING::from(pass)).ok()
+                });
+                if filled.is_none() {
+                    let _ = self.args.SetCancel(true);
+                }
+                let _ = d.Complete();
+            }
+        }
+    }
+}
+
+impl Drop for AuthReply {
+    fn drop(&mut self) {
+        self.finish(None);
+    }
+}
+
+/// Lit une chaîne COM optionnelle (`has` faux : vide).
+fn read_opt(
+    has: impl FnOnce(&mut BOOL) -> windows::core::Result<()>,
+    get: impl FnOnce(&mut PWSTR) -> windows::core::Result<()>,
+) -> String {
+    let mut on = BOOL::default();
+    if has(&mut on).is_err() || !on.as_bool() {
+        return String::new();
+    }
+    let mut s = PWSTR::null();
+    if get(&mut s).is_err() {
+        return String::new();
+    }
+    take_pwstr(s)
 }
 
 /// Script d'amorçage enregistré (`id` : `None` tant que WebView2 ne l'a pas
@@ -187,6 +368,8 @@ impl Drop for DialogReply {
 pub struct DownloadReply {
     args: ICoreWebView2DownloadStartingEventArgs,
     deferral: Option<ICoreWebView2Deferral>,
+    /// Suivi dans la page des téléchargements, lancé si accepté.
+    track: Option<Box<dyn FnOnce()>>,
 }
 
 impl std::fmt::Debug for DownloadReply {
@@ -201,6 +384,9 @@ impl DownloadReply {
     }
 
     fn finish(&mut self, accept: bool) {
+        if let Some(track) = self.track.take().filter(|_| accept) {
+            track();
+        }
         if let Some(d) = self.deferral.take() {
             // SAFETY : `args` et `deferral` viennent de l'événement
             // DownloadStarting de cet onglet, gardés vivants par ce struct ;
@@ -520,6 +706,7 @@ pub fn install_content_hooks(
     crate::crash::crumb("wv:install_content_hooks");
     let core = view.webview();
     let env = view.environment();
+    set_nyx_only(&core);
     set_strict_tracking_prevention(&core);
     set_fp_script(view, &shared);
     // Économie de données : posée ici (hors de tout gestionnaire), puis
@@ -599,6 +786,10 @@ pub fn install_content_hooks(
             &DownloadStartingEventHandler::create(Box::new(move |_, args| {
                 crate::crash::crumb("wv:DownloadStartingEventHandler");
                 let Some(args) = args else { return Ok(()) };
+                // Jamais la petite fenêtre de téléchargement d'Edge : page
+                // des téléchargements de Nyx (SmartScreen et la marque
+                // « venu d'internet » restent appliqués par le moteur).
+                args.SetHandled(true)?;
                 let op = args.DownloadOperation()?;
                 let (mut uri, mut mime, mut path) = (PWSTR::null(), PWSTR::null(), PWSTR::null());
                 op.Uri(&mut uri)?;
@@ -607,10 +798,15 @@ pub fn install_content_hooks(
                 let (uri, mime, path) = (take_pwstr(uri), take_pwstr(mime), PathBuf::from(take_pwstr(path)));
                 let fallback = std::env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join("Downloads"));
                 let event = match downloads::plan(&path, &uri, &mime, fallback.as_deref(), Path::exists) {
-                    Plan::Save { name, path } => {
-                        if let Some(path) = path {
-                            args.SetResultFilePath(&HSTRING::from(path.as_os_str()))?;
+                    Plan::Save { name, path: chosen } => {
+                        if let Some(chosen) = &chosen {
+                            args.SetResultFilePath(&HSTRING::from(chosen.as_os_str()))?;
                         }
+                        let track: Box<dyn FnOnce()> = {
+                            let (op, proxy, name) = (op.clone(), dl_proxy.clone(), name.clone());
+                            let file = chosen.unwrap_or(path);
+                            Box::new(move || track_download(op, name, &file, proxy))
+                        };
                         // NyxGuard : pays bloqué → refusé en silence ;
                         // exécutable / script → retenu jusqu'à la réponse.
                         let page = dl_shared.current.borrow().clone();
@@ -622,13 +818,15 @@ pub fn install_content_hooks(
                             return Ok(());
                         }
                         if !alert.is_empty() {
-                            let reply = DownloadReply { args: args.clone(), deferral: Some(args.GetDeferral()?) };
+                            let deferral = Some(args.GetDeferral()?);
+                            let reply = DownloadReply { args: args.clone(), deferral, track: Some(track) };
                             // Une alerte précédente sans réponse : annulée.
                             let previous = dl_shared.download.replace(Some(reply));
                             drop(previous);
                             let _ = dl_proxy.send_event(UserEvent::DownloadAsk { tab, alert });
                             return Ok(());
                         }
+                        track();
                         UserEvent::Download { name, blocked: false }
                     }
                     Plan::Cancel { name } => {
@@ -770,17 +968,33 @@ pub fn install_content_hooks(
                 let (mut ok, mut id) = (BOOL::default(), 0u64);
                 args.IsSuccess(&mut ok)?;
                 args.NavigationId(&mut id)?;
+                let cert = done_shared.cert_error.replace(0);
                 if ok.as_bool() {
                     done_shared.guard.borrow_mut().nav_done(id);
                     return Ok(());
                 }
                 let mut status = COREWEBVIEW2_WEB_ERROR_STATUS::default();
                 args.WebErrorStatus(&mut status)?;
-                let page = done_shared.guard.borrow_mut().https_failed(id, status.0);
-                // Sinon, échec réseau : page « hors ligne » de Nyx à la place
-                // de celle d'Edge (certificats, annulations : inchangés).
+                // Certificat refusé par Nyx (`ServerCertificateErrorDetected`) :
+                // son vrai code, même si WebView2 termine en « annulée ».
+                let status = if cert != 0 && matches!(status.0, 0 | 14) { cert } else { status.0 };
+                let mut http = 0i32;
+                if let Ok(args2) = args.cast::<ICoreWebView2NavigationCompletedEventArgs2>() {
+                    let _ = args2.HttpStatusCode(&mut http);
+                }
+                // Navigation devenue téléchargement dans un onglet resté
+                // vide (lien ouvert dans un nouvel onglet) : onglet refermé.
+                if status == 9 && matches!(done_shared.current.borrow().as_str(), "" | "about:blank") {
+                    let _ = done_proxy.send_event(UserEvent::DownloadOnlyTab { tab });
+                    return Ok(());
+                }
+                if crate::hors_ligne::keeps_previous(status, http) {
+                    return Ok(());
+                }
+                let page = done_shared.guard.borrow_mut().https_failed(id, status);
+                // Sinon : page d'échec de Nyx (pages d'Edge coupées).
                 let page = page.or_else(|| {
-                    let page = crate::hors_ligne::page_url(status.0, &done_shared.pending_main.borrow())?;
+                    let page = crate::hors_ligne::page_url(status, &done_shared.pending_main.borrow())?;
                     done_shared.guard.borrow_mut().app_load(&page);
                     Some(page)
                 });
@@ -792,6 +1006,194 @@ pub fn install_content_hooks(
             &mut token,
         )?;
         keep!(core, remove_NavigationCompleted);
+
+        // ── Certificat refusé : annulé avant tout écran d'Edge ───────────
+        // Jamais de « Continuer quand même » : la requête est annulée, la
+        // navigation principale finit sur la page Nyx « connexion pas sûre »
+        // (`hors_ligne`). Runtime trop ancien : rien (page d'Edge).
+        if let Ok(core14) = core.cast::<ICoreWebView2_14>() {
+            let cert_shared = shared.clone();
+            core14.add_ServerCertificateErrorDetected(
+                &ServerCertificateErrorDetectedEventHandler::create(Box::new(move |_, args| {
+                    crate::crash::crumb("wv:ServerCertificateErrorDetectedEventHandler");
+                    let Some(args) = args else { return Ok(()) };
+                    args.SetAction(COREWEBVIEW2_SERVER_CERTIFICATE_ERROR_ACTION_CANCEL)?;
+                    let mut uri = PWSTR::null();
+                    args.RequestUri(&mut uri)?;
+                    let uri = take_pwstr(uri);
+                    let mut status = COREWEBVIEW2_WEB_ERROR_STATUS::default();
+                    args.ErrorStatus(&mut status)?;
+                    let host = nyx_core::url::host_of(&uri);
+                    let main = host.is_some() && host == nyx_core::url::host_of(&cert_shared.pending_main.borrow());
+                    if main {
+                        cert_shared.cert_error.set(if (1..=5).contains(&status.0) { status.0 } else { 5 });
+                    }
+                    Ok(())
+                })),
+                &mut token,
+            )?;
+            keep!(core14, remove_ServerCertificateErrorDetected);
+        }
+
+        // ── Clic droit : menu de Nyx, jamais celui d'Edge ────────────────
+        // Menu par défaut marqué « traité » et retenu (report) le temps que
+        // la personne choisisse dans le menu de Nyx (`ctxmenu`) ; la
+        // commande d'édition choisie est rendue au moteur par son
+        // identifiant. Runtime sans cet événement : menu d'Edge coupé.
+        match core.cast::<ICoreWebView2_11>() {
+            Ok(core11) => {
+                let ctx_shared = shared.clone();
+                let ctx_proxy = proxy.clone();
+                core11.add_ContextMenuRequested(
+                    &ContextMenuRequestedEventHandler::create(Box::new(move |_, args| {
+                        crate::crash::crumb("wv:ContextMenuRequestedEventHandler");
+                        let Some(args) = args else { return Ok(()) };
+                        args.SetHandled(true)?;
+                        let t = args.ContextMenuTarget()?;
+                        let mut kind = COREWEBVIEW2_CONTEXT_MENU_TARGET_KIND::default();
+                        t.Kind(&mut kind)?;
+                        let mut editable = BOOL::default();
+                        t.IsEditable(&mut editable)?;
+                        let target = crate::ctxmenu::Target {
+                            link: crate::ctxmenu::web_link(&read_opt(|b| t.HasLinkUri(b), |s| t.LinkUri(s))),
+                            image: kind == COREWEBVIEW2_CONTEXT_MENU_TARGET_KIND_IMAGE,
+                            selection: read_opt(|b| t.HasSelection(b), |s| t.SelectionText(s)),
+                            editable: editable.as_bool(),
+                        };
+                        let list = args.MenuItems()?;
+                        let mut count = 0u32;
+                        list.Count(&mut count)?;
+                        let (mut items, mut engine) = (Vec::new(), Vec::new());
+                        for i in 0..count.min(64) {
+                            let item = list.GetValueAtIndex(i)?;
+                            let (mut name, mut id, mut on) = (PWSTR::null(), 0i32, BOOL::default());
+                            item.Name(&mut name)?;
+                            item.CommandId(&mut id)?;
+                            item.IsEnabled(&mut on)?;
+                            let name = take_pwstr(name);
+                            engine.push((name.clone(), on.as_bool()));
+                            items.push((name, id));
+                        }
+                        let mut at = windows::Win32::Foundation::POINT::default();
+                        args.Location(&mut at)?;
+                        let reply = CtxReply { args: args.clone(), deferral: Some(args.GetDeferral()?), items };
+                        // Un clic droit précédent sans réponse : fermé (rien).
+                        let previous = ctx_shared.ctx.replace(Some(reply));
+                        drop(previous);
+                        let event = UserEvent::ContextMenu { tab, x: at.x, y: at.y, target, engine };
+                        let _ = ctx_proxy.send_event(event);
+                        Ok(())
+                    })),
+                    &mut token,
+                )?;
+                keep!(core11, remove_ContextMenuRequested);
+            }
+            Err(_) => {
+                let _ = core.Settings().and_then(|s| s.SetAreDefaultContextMenusEnabled(false));
+            }
+        }
+
+        // ── Autorisations : question de Nyx, jamais la bulle d'Edge ──────
+        // Après le gestionnaire de wry (`content::permission` : refus sans
+        // question) ; seules les demandes laissées « par défaut » et listées
+        // par `demandes::ask_of` sont retenues (report), jamais écrites dans
+        // le profil WebView2 (`SavesInProfile = false`).
+        let perm_shared = shared.clone();
+        let perm_proxy = proxy.clone();
+        core.add_PermissionRequested(
+            &PermissionRequestedEventHandler::create(Box::new(move |_, args| {
+                crate::crash::crumb("wv:PermissionRequestedEventHandler");
+                let Some(args) = args else { return Ok(()) };
+                let mut state = COREWEBVIEW2_PERMISSION_STATE::default();
+                args.State(&mut state)?;
+                let mut kind = COREWEBVIEW2_PERMISSION_KIND::default();
+                args.PermissionKind(&mut kind)?;
+                if state != COREWEBVIEW2_PERMISSION_STATE_DEFAULT || crate::demandes::ask_of(kind.0).is_none() {
+                    return Ok(());
+                }
+                if let Ok(args3) = args.cast::<ICoreWebView2PermissionRequestedEventArgs3>() {
+                    let _ = args3.SetSavesInProfile(false);
+                }
+                let mut uri = PWSTR::null();
+                args.Uri(&mut uri)?;
+                let uri = take_pwstr(uri);
+                let reply = PermReply { args: args.clone(), deferral: Some(args.GetDeferral()?) };
+                // Une demande précédente sans réponse : refusée.
+                let previous = perm_shared.perm.replace(Some(reply));
+                drop(previous);
+                let _ = perm_proxy.send_event(UserEvent::Permission { tab, uri, kind: kind.0 });
+                Ok(())
+            })),
+            &mut token,
+        )?;
+        keep!(core, remove_PermissionRequested);
+
+        // ── Identifiant demandé par le site : question de Nyx ────────────
+        if let Ok(core10) = core.cast::<ICoreWebView2_10>() {
+            let auth_shared = shared.clone();
+            let auth_proxy = proxy.clone();
+            core10.add_BasicAuthenticationRequested(
+                &BasicAuthenticationRequestedEventHandler::create(Box::new(move |_, args| {
+                    crate::crash::crumb("wv:BasicAuthenticationRequestedEventHandler");
+                    let Some(args) = args else { return Ok(()) };
+                    let mut uri = PWSTR::null();
+                    args.Uri(&mut uri)?;
+                    let uri = take_pwstr(uri);
+                    let reply = AuthReply { args: args.clone(), deferral: Some(args.GetDeferral()?) };
+                    let previous = auth_shared.auth.replace(Some(reply));
+                    drop(previous);
+                    let _ = auth_proxy.send_event(UserEvent::Login { tab, uri });
+                    Ok(())
+                })),
+                &mut token,
+            )?;
+            keep!(core10, remove_BasicAuthenticationRequested);
+        }
+
+        // ── Application externe : refusée, petite info de Nyx ────────────
+        // (jamais la boîte « Ouvrir cette application ? » d'Edge ; même
+        // règle que pour la page elle-même, `nyx_core::security`).
+        if let Ok(core18) = core.cast::<ICoreWebView2_18>() {
+            let ext_proxy = proxy.clone();
+            core18.add_LaunchingExternalUriScheme(
+                &LaunchingExternalUriSchemeEventHandler::create(Box::new(move |_, args| {
+                    crate::crash::crumb("wv:LaunchingExternalUriSchemeEventHandler");
+                    let Some(args) = args else { return Ok(()) };
+                    args.SetCancel(true)?;
+                    let mut origin = PWSTR::null();
+                    args.InitiatingOrigin(&mut origin)?;
+                    let text = crate::demandes::external_text(&take_pwstr(origin));
+                    let _ = ext_proxy.send_event(UserEvent::SiteNotice { tab, title: String::new(), text });
+                    Ok(())
+                })),
+                &mut token,
+            )?;
+            keep!(core18, remove_LaunchingExternalUriScheme);
+        }
+
+        // ── Notifications d'un site autorisé : petite info de Nyx ────────
+        if let Ok(core24) = core.cast::<ICoreWebView2_24>() {
+            let note_proxy = proxy.clone();
+            core24.add_NotificationReceived(
+                &NotificationReceivedEventHandler::create(Box::new(move |_, args| {
+                    crate::crash::crumb("wv:NotificationReceivedEventHandler");
+                    let Some(args) = args else { return Ok(()) };
+                    args.SetHandled(true)?;
+                    let note = args.Notification()?;
+                    let (mut origin, mut title, mut body) = (PWSTR::null(), PWSTR::null(), PWSTR::null());
+                    args.SenderOrigin(&mut origin)?;
+                    note.Title(&mut title)?;
+                    note.Body(&mut body)?;
+                    let (title, text) =
+                        crate::demandes::notification(&take_pwstr(origin), &take_pwstr(title), &take_pwstr(body));
+                    let _ = note.ReportShown();
+                    let _ = note_proxy.send_event(UserEvent::SiteNotice { tab, title, text });
+                    Ok(())
+                })),
+                &mut token,
+            )?;
+            keep!(core24, remove_NotificationReceived);
+        }
 
         // ── NyxGuard : nouvelles fenêtres ────────────────────────────────
         // wry refuse toujours la fenêtre native ; la décision (onglet ou
@@ -908,6 +1310,8 @@ pub fn install_content_hooks(
     // Suspendu (v0.15.3) : suspect du plantage WebView2 0x80000003 sur PC.
     // Les raccourcis de l'accueil gardent leur lettre en attendant.
     let _ = install_favicon_hook;
+    // Recherche dans la page : barre de Nyx (jamais celle d'Edge).
+    install_find_hooks(&core, tab, &proxy, hooks);
     hooks.removers.push(install_shortcuts(view, proxy)?);
     Ok(())
 }
@@ -996,6 +1400,28 @@ fn resource_type(context: COREWEBVIEW2_WEB_RESOURCE_CONTEXT, uri: &str, pending_
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_WEBSOCKET => "websocket",
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_PING => "ping",
         _ => "other",
+    }
+}
+
+/// Rien d'Edge dans un onglet (réglages `ICoreWebView2Settings*`) :
+/// • pages d'erreur intégrées coupées (« Hmmm… », « connexion pas privée »,
+///   page triste) : pages de Nyx à la place (`hors_ligne`) ;
+/// • barre d'état coupée (adresse du lien survolé en bas à gauche) ;
+/// • bulles d'Edge « Enregistrer le mot de passe » et saisie automatique
+///   coupées : coffre et capture de Nyx, saisie des adresses de Nyx.
+///
+/// Best effort : un runtime trop ancien garde ses réglages par défaut.
+fn set_nyx_only(core: &ICoreWebView2) {
+    crate::crash::crumb("wv:set_nyx_only");
+    // SAFETY : interface vivante (wry), réglages lus et posés sur le thread UI.
+    unsafe {
+        let Ok(settings) = core.Settings() else { return };
+        let _ = settings.SetIsBuiltInErrorPageEnabled(false);
+        let _ = settings.SetIsStatusBarEnabled(false);
+        if let Ok(s4) = settings.cast::<ICoreWebView2Settings4>() {
+            let _ = s4.SetIsPasswordAutosaveEnabled(false);
+            let _ = s4.SetIsGeneralAutofillEnabled(false);
+        }
     }
 }
 
@@ -1128,14 +1554,177 @@ pub fn stop(view: &WebView) {
     let _ = unsafe { view.webview().Stop() };
 }
 
-/// Ouvre le panneau de téléchargements natif de WebView2.
-pub fn open_downloads(view: &WebView) {
-    crate::crash::crumb("wv:open_downloads");
+// ── Recherche dans la page : barre de Nyx (`app::recherche`) ────────────
+
+/// Recherche dans la page possible (API `Find`, runtime récent) ?
+pub fn find_supported(view: &WebView) -> bool {
+    view.webview().cast::<ICoreWebView2_28>().is_ok()
+}
+
+/// Lance (ou relance) la recherche de `term`, sans la barre d'Edge
+/// (`SuppressDefaultFindDialog`), toutes les occurrences surlignées.
+/// Le nombre de résultats revient par `UserEvent::FindCount`.
+pub fn find_start(view: &WebView, term: &str) {
+    crate::crash::crumb("wv:find_start");
+    // SAFETY : WebView et environnement vivants (wry), interfaces obtenues
+    // par `cast` vérifié ; gestionnaire de fin à usage unique, sans état ;
+    // thread UI.
     let _ = unsafe {
-        view.webview()
-            .cast::<ICoreWebView2_9>()
-            .and_then(|c| c.OpenDefaultDownloadDialog())
+        view.webview().cast::<ICoreWebView2_28>().and_then(|core| {
+            let options = view.environment().cast::<ICoreWebView2Environment15>()?.CreateFindOptions()?;
+            options.SetFindTerm(&HSTRING::from(term))?;
+            options.SetSuppressDefaultFindDialog(true)?;
+            options.SetShouldHighlightAllMatches(true)?;
+            options.SetIsCaseSensitive(false)?;
+            let done = webview2_com::FindStartCompletedHandler::create(Box::new(|_| Ok(())));
+            core.Find()?.Start(&options, &done)
+        })
     };
+}
+
+/// Résultat suivant (`forward`) ou précédent.
+pub fn find_step(view: &WebView, forward: bool) {
+    crate::crash::crumb("wv:find_step");
+    // SAFETY : comme `find_start`.
+    let _ = unsafe {
+        view.webview().cast::<ICoreWebView2_28>().and_then(|core| {
+            let find = core.Find()?;
+            if forward { find.FindNext() } else { find.FindPrevious() }
+        })
+    };
+}
+
+/// Fin de la recherche (surlignage retiré).
+pub fn find_stop(view: &WebView) {
+    crate::crash::crumb("wv:find_stop");
+    // SAFETY : comme `find_start`.
+    let _ = unsafe { view.webview().cast::<ICoreWebView2_28>().and_then(|core| core.Find()?.Stop()) };
+}
+
+/// Nombre de résultats et résultat actif de la recherche → barre de Nyx.
+fn install_find_hooks(core: &ICoreWebView2, tab: TabId, proxy: &EventLoopProxy<UserEvent>, hooks: &mut Hooks) {
+    // SAFETY : WebView vivante (wry), `cast` vérifié ; gestionnaires sur le
+    // thread UI, retirés par `hooks` (interface gardée par la fermeture).
+    unsafe {
+        let Ok(find) = core.cast::<ICoreWebView2_28>().and_then(|c| c.Find()) else { return };
+        let read = |f: &ICoreWebView2Find| {
+            let (mut active, mut count) = (0i32, 0i32);
+            let _ = f.ActiveMatchIndex(&mut active);
+            let _ = f.MatchCount(&mut count);
+            (active, count)
+        };
+        let (count_proxy, active_proxy) = (proxy.clone(), proxy.clone());
+        let mut token = 0i64;
+        let on_count = FindMatchCountChangedEventHandler::create(Box::new(move |sender, _| {
+            if let Some(f) = sender {
+                let (active, count) = read(&f);
+                let _ = count_proxy.send_event(UserEvent::FindCount { tab, active, count });
+            }
+            Ok(())
+        }));
+        if find.add_MatchCountChanged(&on_count, &mut token).is_ok() {
+            let (obj, t) = (find.clone(), token);
+            hooks.removers.push(Box::new(move || {
+                let _ = obj.remove_MatchCountChanged(t);
+            }));
+        }
+        let on_active = FindActiveMatchIndexChangedEventHandler::create(Box::new(move |sender, _| {
+            if let Some(f) = sender {
+                let (active, count) = read(&f);
+                let _ = active_proxy.send_event(UserEvent::FindCount { tab, active, count });
+            }
+            Ok(())
+        }));
+        if find.add_ActiveMatchIndexChanged(&on_active, &mut token).is_ok() {
+            let (obj, t) = (find.clone(), token);
+            hooks.removers.push(Box::new(move || {
+                let _ = obj.remove_ActiveMatchIndexChanged(t);
+            }));
+        }
+    }
+}
+
+// ── Téléchargements de Nyx (`telechargements`) ─────────────────────────
+
+thread_local! {
+    /// Téléchargements en cours (identifiant Nyx, opération WebView2) :
+    /// « Annuler » de la page. Retirés à leur fin.
+    static DOWNLOADS: RefCell<Vec<(u32, ICoreWebView2DownloadOperation)>> = const { RefCell::new(Vec::new()) };
+    static NEXT_DOWNLOAD: Cell<u32> = const { Cell::new(0) };
+}
+
+/// Progression postée au plus toutes les… (la page se relit chaque seconde).
+const DOWNLOAD_TICK: std::time::Duration = std::time::Duration::from_millis(400);
+
+/// État courant d'une opération de téléchargement.
+fn download_state(op: &ICoreWebView2DownloadOperation) -> windows::core::Result<crate::telechargements::State> {
+    let (mut state, mut reason) = (COREWEBVIEW2_DOWNLOAD_STATE::default(), COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON::default());
+    let (mut received, mut total) = (0i64, 0i64);
+    // SAFETY : opération vivante (reçue de l'événement), thread UI.
+    unsafe {
+        op.State(&mut state)?;
+        op.InterruptReason(&mut reason)?;
+        op.BytesReceived(&mut received)?;
+        op.TotalBytesToReceive(&mut total)?;
+    }
+    Ok(crate::telechargements::state_of(state.0, reason.0, received, total))
+}
+
+/// Suit un téléchargement accepté : il entre dans la page des
+/// téléchargements de Nyx (`UserEvent::DownloadStarted`), puis chaque
+/// changement d'état et la progression (bornée à [`DOWNLOAD_TICK`]) y
+/// sont postés. Les gestionnaires ne tiennent que l'émetteur et
+/// l'identifiant (aucun cycle) ; ils meurent avec l'opération.
+fn track_download(op: ICoreWebView2DownloadOperation, name: String, file: &Path, proxy: EventLoopProxy<UserEvent>) {
+    crate::crash::crumb("wv:track_download");
+    let id = NEXT_DOWNLOAD.with(|n| {
+        let id = n.get().wrapping_add(1).max(1);
+        n.set(id);
+        id
+    });
+    let _ = proxy.send_event(UserEvent::DownloadStarted { id, name, path: file.display().to_string() });
+    let state_proxy = proxy.clone();
+    let on_state = StateChangedEventHandler::create(Box::new(move |sender, _| {
+        crate::crash::crumb("wv:DownloadStateChanged");
+        let Some(op) = sender else { return Ok(()) };
+        let state = download_state(&op)?;
+        if !state.running() {
+            DOWNLOADS.with(|d| d.borrow_mut().retain(|(i, _)| *i != id));
+        }
+        let _ = state_proxy.send_event(UserEvent::DownloadState { id, state });
+        Ok(())
+    }));
+    let last = Cell::new(Instant::now());
+    let on_bytes = BytesReceivedChangedEventHandler::create(Box::new(move |sender, _| {
+        let Some(op) = sender else { return Ok(()) };
+        if last.get().elapsed() < DOWNLOAD_TICK {
+            return Ok(());
+        }
+        last.set(Instant::now());
+        let state = download_state(&op)?;
+        let _ = proxy.send_event(UserEvent::DownloadState { id, state });
+        Ok(())
+    }));
+    let mut token = 0i64;
+    // SAFETY : opération vivante (gardée dans DOWNLOADS), gestionnaires sur
+    // le thread UI, libérés avec l'opération.
+    unsafe {
+        let _ = op.add_StateChanged(&on_state, &mut token);
+        let _ = op.add_BytesReceivedChanged(&on_bytes, &mut token);
+    }
+    DOWNLOADS.with(|d| d.borrow_mut().push((id, op)));
+}
+
+/// « Annuler » de la page des téléchargements (rien s'il est déjà fini).
+pub fn cancel_download(id: u32) {
+    crate::crash::crumb("wv:cancel_download");
+    let op = DOWNLOADS.with(|d| d.borrow().iter().find(|(i, _)| *i == id).map(|(_, op)| op.clone()));
+    if let Some(op) = op {
+        // SAFETY : opération vivante (clone compté), thread UI ; aucun
+        // emprunt de DOWNLOADS tenu pendant l'appel (son gestionnaire
+        // d'état peut s'exécuter aussitôt).
+        let _ = unsafe { op.Cancel() };
+    }
 }
 
 /// Console en lecture seule : abonnement natif au protocole DevTools de
@@ -1460,10 +2049,18 @@ pub fn runtime_version(view: &WebView) -> Option<String> {
 /// Version prudente (v0.15.4) : ces gestionnaires ne font que journaliser.
 /// Ils lisent leurs `args` et l'état Rust de l'onglet (`shared`), sans
 /// jamais rappeler la WebView (ni `Source`, ni script, ni capture).
-pub fn install_diagnostic_hooks(view: &WebView, tab: TabId, private: bool, shared: Rc<TabShared>, hooks: &mut Hooks) {
+pub fn install_diagnostic_hooks(
+    view: &WebView,
+    tab: TabId,
+    private: bool,
+    shared: Rc<TabShared>,
+    proxy: EventLoopProxy<UserEvent>,
+    hooks: &mut Hooks,
+) {
     crate::crash::crumb("wv:install_diagnostic_hooks");
     let core = view.webview();
     let mut token = 0i64;
+    let crash_shared = shared.clone();
     let failed = webview2_com::ProcessFailedEventHandler::create(Box::new(move |_, args| {
         crate::crash::crumb("wv:ProcessFailedEventHandler(journal)");
         let Some(args) = args else { return Ok(()) };
@@ -1486,6 +2083,21 @@ pub fn install_diagnostic_hooks(view: &WebView, tab: TabId, private: bool, share
         };
         let text = crate::diagnostic::process_failed_text(tab, kind.0, reason, exit, &description);
         crate::journal::erreur(crate::journal::area::WEBVIEW, text);
+        // Page de l'onglet arrêtée (page triste d'Edge coupée) : page Nyx
+        // « Cette page s'est arrêtée » (page web) ou page interne rechargée.
+        // Seulement un événement posté : la WebView n'est pas rappelée ici.
+        if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED {
+            let current = crash_shared.current.borrow().clone();
+            let url = match crate::hors_ligne::page_url(crate::hors_ligne::CRASHED, &current) {
+                Some(page) => {
+                    crash_shared.guard.borrow_mut().app_load(&page);
+                    page
+                }
+                None if crate::nav::is_internal(&current) => current,
+                None => return Ok(()),
+            };
+            let _ = proxy.send_event(UserEvent::Replace { tab, url });
+        }
         Ok(())
     }));
     // SAFETY : WebView vivante (wry) ; gestionnaire sur le thread UI, retiré

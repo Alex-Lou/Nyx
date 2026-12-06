@@ -10,6 +10,10 @@
 //     a le focus et recharge la page (Nyx en fait un nouvel essai) ;
 //  2. nom introuvable, pas d'internet, réponse illisible : titres ;
 //  3. domaine hostile : affiché en texte, aucun élément injecté ;
+//  3 bis. certificat refusé : « La connexion à ce site n'est pas sûre », raison
+//     simple, deux boutons seulement (« Revenir en lieu sûr », « Réessayer »),
+//     AUCUN pour passer outre, détails repliés ; identifiant refusé ; page
+//     arrêtée (processus de rendu) ;
 //  4. téléphone (390 px) : pas de défilement horizontal.
 // Capture chaque état et exige 0 erreur de console.
 //
@@ -44,7 +48,7 @@ const built = spawnSync('cargo', ['test', '-q', '-p', 'nyx-win', 'pages_for_harn
 });
 check(built.status === 0, 'pages « hors ligne » rendues par Rust');
 const PAGES = {};
-for (const name of ['delai', 'introuvable', 'sans-internet', 'illisible', 'hostile']) {
+for (const name of ['delai', 'introuvable', 'sans-internet', 'illisible', 'hostile', 'certificat', 'certificat-autre', 'identifiant', 'arretee']) {
   PAGES[name] = { html: readFileSync(join(pagesDir, `${name}.html`), 'utf8'), query: readFileSync(join(pagesDir, `${name}.query`), 'utf8') };
 }
 rmSync(pagesDir, { recursive: true, force: true });
@@ -60,9 +64,14 @@ const errors = [];
 page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') errors.push(`${m.type()}: ${m.text()}`); });
 page.on('pageerror', (e) => errors.push(`exception : ${e.message}`));
 let served = 0;
+let home = 0;
 const external = [];
-await page.route('**/*', (route) => {
+await context.route('**/*', (route) => {
   const u = route.request().url();
+  if (u === 'https://nyx.localhost/newtab') {
+    home++;
+    return route.fulfill({ status: 200, headers: { 'content-type': 'text/html; charset=utf-8' }, body: '<!doctype html><title>Nouvel onglet</title>' });
+  }
   if (!u.startsWith(PAGE + '?')) {
     external.push(u);
     return route.abort();
@@ -128,11 +137,58 @@ check(await page.locator('img').count() === 0, 'hostile : aucun élément inject
 check((await text('#lead .host')).includes('<img'), 'hostile : balise montrée en texte');
 await shot('05-hostile.png');
 
+// ── 3 bis. Certificat refusé : page Nyx, AUCUN bouton pour passer outre ─
+await open('certificat');
+check(await text('h1') === "La connexion à ce site n'est pas sûre", 'certificat : titre');
+check(await text('#lead .host') === 'banque.example', 'certificat : domaine seul');
+const certBody = await page.locator('main').innerText();
+check(!certBody.includes('compte') && !certBody.includes('id=4'), 'certificat : ni chemin ni requête');
+check(certBody.includes('a expiré'), 'certificat : raison simple (expiré)');
+const certButtons = await page.locator('button').allInnerTexts();
+check(JSON.stringify(certButtons) === JSON.stringify(['Revenir en lieu sûr', 'Réessayer']), `certificat : deux boutons, aucun pour passer outre (${certButtons})`);
+check(!/continuer|ignorer|quand même|passer outre/i.test(certBody), 'certificat : aucun « Continuer quand même »');
+check(await page.locator('a').count() === 0, 'certificat : aucun lien');
+check(await page.evaluate(() => document.activeElement && document.activeElement.id === 'back'), 'certificat : « Revenir en lieu sûr » a le focus');
+check(await page.evaluate(() => !document.getElementById('tech').open), 'certificat : détails REPLIÉS');
+await shot('07-certificat.png');
+await page.locator('#tech summary').click();
+check(await text('#report') === 'code WebView2 : COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_EXPIRED (2)\ndomaine : banque.example', 'certificat : code WebView2 + domaine');
+await shot('08-certificat-details.png');
+// Onglet ouvert directement sur le site : « Revenir en lieu sûr » mène à la
+// page Nouvel onglet de Nyx (rien avant l'échec dans l'historique).
+const fresh = await context.newPage();
+fresh.on('pageerror', (e) => errors.push(`exception : ${e.message}`));
+await fresh.goto(`${PAGE}?${PAGES.certificat.query}`);
+const homeBefore = home;
+await Promise.all([fresh.waitForURL('https://nyx.localhost/newtab'), fresh.locator('#back').click()]);
+check(home === homeBefore + 1, 'certificat, onglet neuf : « Revenir en lieu sûr » → Nouvel onglet');
+await fresh.close();
+// Avec un historique : retour à la page d'avant (Nyx saute l'entrée en échec).
+const previous = page.url();
+await page.goBack();
+const before2 = page.url();
+await page.goForward();
+await Promise.all([page.waitForURL(before2), page.locator('#back').click()]);
+check(page.url() === before2 && before2 !== previous, 'certificat, avec historique : « Revenir en lieu sûr » = page d\'avant');
+await open('certificat-autre');
+check((await page.locator('main').innerText()).includes("n'est pas valide"), 'certificat invalide : raison simple');
+await open('identifiant');
+check(await text('h1') === 'Ce site demande un identifiant', 'identifiant refusé : titre');
+check(JSON.stringify(await page.locator('button').allInnerTexts()) === '["Réessayer"]', 'identifiant refusé : Réessayer seul');
+await shot('09-identifiant.png');
+await open('arretee');
+check(await text('h1') === "Cette page s'est arrêtée", 'page arrêtée : titre');
+check((await page.locator('main').innerText()).includes('Tes autres onglets ne sont pas touchés'), 'page arrêtée : rassure');
+await shot('10-page-arretee.png');
+
 // ── 4. Téléphone ─────────────────────────────────────────────────────────
 await page.setViewportSize({ width: 390, height: 844 });
 await open('delai');
 check(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'téléphone : pas de défilement horizontal');
 await shot('06-delai-telephone.png');
+await open('certificat');
+check(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'téléphone : certificat sans défilement horizontal');
+await shot('11-certificat-telephone.png');
 
 check(external.length === 0, `aucune requête externe (${external.join(', ')})`);
 check(errors.length === 0, `0 erreur de console${errors.length ? ' : ' + errors.join(' | ') : ''}`);

@@ -38,7 +38,7 @@ pub enum ChromeMsg {
     NewTab,
     CloseTab { id: TabId },
     SelectTab { id: TabId },
-    /// Ouvre le panneau de téléchargements natif de WebView2.
+    /// Ouvre la page des téléchargements de Nyx (`telechargements`).
     Downloads,
     /// Animation d'ouverture terminée (fondu fini, contexte WebGL rendu) :
     /// le chrome peut reprendre sa hauteur.
@@ -46,13 +46,16 @@ pub enum ChromeMsg {
     /// Étoile : ajoute / retire la page courante des favoris.
     ToggleBookmark,
     /// Réponse à la question affichée (enregistrer un mot de passe, site
-    /// dangereux, dialogue d'une page). `value` : saisie d'un `prompt()`.
+    /// dangereux, dialogue d'une page). `value` : saisie d'un `prompt()`
+    /// ou identifiant demandé par un site ; `secret` : son mot de passe.
     #[serde(rename_all = "camelCase")]
     PromptAnswer {
         id: u32,
         yes: bool,
         #[serde(default)]
         value: Option<String>,
+        #[serde(default)]
+        secret: Secret,
     },
     /// Déverrouillage par le mot de passe principal.
     Unlock { passphrase: Secret },
@@ -152,6 +155,18 @@ pub enum ChromeMsg {
     },
     /// Bulle de plantage : « Rouvrir mes onglets » (réveille l'onglet actif d'avant).
     CrashReopen,
+    // ── Menu du clic droit (`ctxmenu`, `app::ctxmenu`) ──────────────────
+    /// Entrée choisie dans le menu `id`.
+    CtxItem { id: u32, item: crate::ctxmenu::CtxCmd },
+    /// Menu fermé sans choix (Échap, clic à côté).
+    CtxClose,
+    // ── Recherche dans la page (`app::recherche`) ───────────────────────
+    /// Texte cherché (vide : surlignage retiré).
+    Find { text: String },
+    /// Résultat suivant (`forward`) ou précédent.
+    FindStep { forward: bool },
+    /// Barre de recherche fermée (Échap, ✕).
+    FindClose,
 }
 
 impl ChromeMsg {
@@ -196,13 +211,29 @@ pub struct PromptView {
     pub yes: std::borrow::Cow<'static, str>,
     pub no: Option<std::borrow::Cow<'static, str>>,
     pub input: Option<String>,
+    /// Identifiant + mot de passe demandés par un site (authentification
+    /// HTTP) : deux champs, le mot de passe revient dans `secret`.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub login: bool,
 }
 
 impl PromptView {
     /// Question Oui / Non.
     pub fn yes_no(id: u32, text: String) -> Self {
-        Self { id, text, yes: "Oui".into(), no: Some("Non".into()), input: None }
+        Self { id, text, yes: "Oui".into(), no: Some("Non".into()), input: None, login: false }
     }
+}
+
+/// Barre de recherche dans la page (à la place de celle d'Edge) : `id`
+/// change à chaque ouverture (le champ reprend alors le focus), résultat
+/// actif et nombre de résultats tels que rendus par WebView2.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FindView {
+    pub id: u32,
+    pub active: i32,
+    pub count: i32,
+    /// Une recherche est en cours (texte non vide).
+    pub searched: bool,
 }
 
 /// État de la capsule WSL tel qu'affiché.
@@ -364,6 +395,10 @@ pub struct ChromeState {
     pub overlay: Option<Overlay>,
     /// Menu ⋮ ouvert (`None` : fermé).
     pub menu: Option<MenuView>,
+    /// Menu du clic droit ouvert (`None` : fermé).
+    pub ctx: Option<crate::ctxmenu::CtxView>,
+    /// Barre de recherche dans la page (`None` : fermée).
+    pub find: Option<FindView>,
     /// Commande à lancer si la capsule est injoignable.
     pub capsule_cmd: &'static str,
     /// Bandeau « Nyx vX est disponible » (`None` : masqué).
@@ -424,11 +459,11 @@ mod tests {
         assert_eq!(ChromeMsg::parse(r#"{"cmd":"toggleBookmark"}"#), Some(ChromeMsg::ToggleBookmark));
         assert_eq!(
             ChromeMsg::parse(r#"{"cmd":"promptAnswer","id":7,"yes":true}"#),
-            Some(ChromeMsg::PromptAnswer { id: 7, yes: true, value: None })
+            Some(ChromeMsg::PromptAnswer { id: 7, yes: true, value: None, secret: Default::default() })
         );
         assert_eq!(
             ChromeMsg::parse(r#"{"cmd":"promptAnswer","id":7,"yes":true,"value":"42"}"#),
-            Some(ChromeMsg::PromptAnswer { id: 7, yes: true, value: Some("42".into()) })
+            Some(ChromeMsg::PromptAnswer { id: 7, yes: true, value: Some("42".into()), secret: Default::default() })
         );
     }
 
@@ -521,7 +556,7 @@ mod tests {
         assert!(!ChromeMsg::NewTab.allowed_while_locked());
         assert!(!ChromeMsg::Navigate { text: "x".into() }.allowed_while_locked());
         assert!(!ChromeMsg::ImportCapsule { passphrase: Secret::default() }.allowed_while_locked());
-        assert!(!ChromeMsg::PromptAnswer { id: 1, yes: true, value: None }.allowed_while_locked());
+        assert!(!ChromeMsg::PromptAnswer { id: 1, yes: true, value: None, secret: Secret::default() }.allowed_while_locked());
         assert!(!ChromeMsg::RemoveMaster { passphrase: Secret::default() }.allowed_while_locked());
         let set = ChromeMsg::SetMaster { passphrase: Secret::default(), confirm: Secret::default() };
         assert!(!set.allowed_while_locked());

@@ -222,6 +222,20 @@ html, body {
 
 #menu[hidden] { display: none; }
 
+/* Menu du clic droit dans une page : même verre que ⋮, placé par Rust
+   (src/ctxmenu.rs : WIDTH, hauteurs partagées avec src/menu.rs). */
+#ctx {
+    position: fixed;
+    width: 248px;
+    padding: 6px 0;
+    border-radius: 10px;
+    background: var(--nyx-raised);
+    box-shadow: inset 0 0 0 1px var(--nyx-border);
+}
+
+#ctx[hidden] { display: none; }
+#ctx .menu-item { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; line-height: 32px; }
+
 .menu-item {
     display: flex;
     align-items: center;
@@ -264,7 +278,7 @@ html, body {
 
 #prompt[hidden] { display: none; }
 #prompt-text { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-#prompt-input {
+#prompt-input, #prompt-pass {
     flex: 0 1 260px;
     min-width: 80px;
     height: 26px;
@@ -278,8 +292,8 @@ html, body {
     font: inherit;
     user-select: text;
 }
-#prompt-input:focus { border-color: var(--nyx-aurora); }
-#prompt-input[hidden], #prompt-no[hidden] { display: none; }
+#prompt-input:focus, #prompt-pass:focus { border-color: var(--nyx-aurora); }
+#prompt-input[hidden], #prompt-pass[hidden], #prompt-no[hidden] { display: none; }
 
 /* ── Bandeau de mise à jour (hauteur = chrome::BANNER_HEIGHT) ──────── */
 
@@ -295,6 +309,37 @@ html, body {
 }
 
 #update[hidden] { display: none; }
+
+/* ── Recherche dans la page (Ctrl+F) : barre de Nyx ───────────────────────
+   Hauteur partagée avec src/chrome/mod.rs (FIND_HEIGHT). */
+#find {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+    height: 40px;
+    padding: 0 12px;
+    background: var(--nyx-surface);
+    border-bottom: 1px solid var(--nyx-border);
+}
+#find[hidden] { display: none; }
+#find-input {
+    flex: 0 1 320px;
+    min-width: 120px;
+    height: 28px;
+    padding: 2px 10px;
+    border: 1px solid var(--nyx-border);
+    border-radius: 99px;
+    outline: none;
+    background: var(--nyx-raised);
+    color: var(--nyx-text);
+    caret-color: var(--nyx-aurora);
+    font: inherit;
+    user-select: text;
+}
+#find-input:focus { border-color: var(--nyx-aurora); }
+#find.none #find-input { border-color: color-mix(in srgb, #ff6b81 70%, var(--nyx-border)); }
+#find-count { min-width: 92px; color: var(--nyx-dim); font-variant-numeric: tabular-nums; }
 #update-text { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 #update-text.error { color: var(--nyx-twilight); }
 #update-bar { width: 140px; height: 4px; border-radius: 2px; background: var(--nyx-border); overflow: hidden; }

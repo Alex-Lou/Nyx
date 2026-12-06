@@ -53,6 +53,8 @@ impl App {
         } else {
             match self.menu_view() {
                 Some(view) => extra.push(menu::rect(&view, size.width, chrome::HEIGHT)),
+                // Menu du clic droit (`app::ctxmenu`).
+                None if self.ctx.is_some() => extra.extend(self.ctx_rect()),
                 // Bulle du bouclier NyxGuard (`app::bouclier`).
                 None if self.shield_open() => extra.extend(self.shield_rect(size.width)),
                 None if self.overlay.is_none() => extra.extend(self.onglets.dropdown.rect(size.width, chrome::HEIGHT)),
@@ -137,6 +139,19 @@ impl App {
         }
     }
 
+    /// Ctrl+±/0, Ctrl+molette : zoom de l'onglet affiché par Nyx (celui du
+    /// moteur, et sa bulle « 110 % », est coupé) ; petite info de Nyx.
+    pub(super) fn zoom_active(&mut self, cmd: MenuCmd) {
+        let Some(tab) = self.tabs.active() else { return };
+        let Some(factor) = menu::zoom_after(cmd, tab.view.zoom_level()) else { return };
+        if (factor - tab.view.zoom_level()).abs() < f64::EPSILON {
+            return;
+        }
+        tab.view.set_zoom(factor);
+        self.toast(&format!("Zoom : {} %", menu::zoom_percent(factor)));
+        self.push_state();
+    }
+
     /// Instantané reçu : gardé en mémoire, affiché dans un nouvel onglet.
     pub(super) fn on_snapshot(&mut self, tab: TabId, json: &str) {
         let Some(url) = self.tabs.get(tab).map(|t| t.url.clone()) else { return };
@@ -171,6 +186,8 @@ impl App {
         let empty = Log::default();
         let asset = match (&self.vault, page) {
             (_, Dynamic::Reader(token)) => return self.serve_reader(&token, responder),
+            // Téléchargements de Nyx (`app::telechargements`).
+            (Some(_), Dynamic::Downloads) => return self.serve_downloads(responder),
             (None, _) | (_, Dynamic::Page(_)) => Asset::not_found(),
             (Some(_), Dynamic::Passwords) => self.passwords_page(),
             (Some(_), Dynamic::Source(tab)) => {
