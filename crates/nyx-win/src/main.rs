@@ -54,6 +54,7 @@ mod coffre;
 mod console;
 mod content_ipc;
 mod devices;
+mod dns;
 mod downloads;
 /// Dépannage des appareils liés : profil réseau, règle de pare-feu (UAC).
 mod firewall;

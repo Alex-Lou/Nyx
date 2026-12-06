@@ -254,6 +254,10 @@ pub fn run() -> Result<(), String> {
         .build(&event_loop)
         .map_err(|e| format!("fenêtre : {e}"))?;
 
+    // DNS chiffré, posé avant le démarrage du moteur (cf. `crate::dns`).
+    if let Some(dir) = data_dir() {
+        crate::dns::apply(&dir);
+    }
     let mut context = WebContext::new(data_dir());
     let chrome = build_chrome(&window, &mut context, &proxy).map_err(|e| format!("WebView2 : {e}"))?;
     diagnostic::on_chrome_ready(&chrome);

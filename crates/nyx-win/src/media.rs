@@ -29,8 +29,10 @@ use std::time::Duration;
 /// `HardwareMediaKeyHandling` : touches multimédia et SMTC (Windows) ;
 /// `document-user-activation-required` : son automatique seulement après
 /// une interaction avec la page (une vidéo muette peut démarrer seule).
+/// `EncryptedClientHello`, `UseDnsHttpsSvcb*` : nom du site caché dans la
+/// connexion, comme Chrome (cf. `crate::dns`, même liste).
 pub const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI \
-                                --enable-features=HardwareMediaKeyHandling \
+                                --enable-features=HardwareMediaKeyHandling,EncryptedClientHello,UseDnsHttpsSvcb,UseDnsHttpsSvcbAlpn \
                                 --autoplay-policy=document-user-activation-required";
 
 /// Échap pendant le plein écran d'une vidéo (exécuté dans l'onglet).
