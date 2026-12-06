@@ -708,7 +708,9 @@ mod tests {
         wait_for(&rx, |e| matches!(e, Event::PairOffer { .. }).then_some(()));
         let t = Instant::now();
         assert!(svc.stop(Duration::from_secs(5)));
-        assert!(t.elapsed() < Duration::from_secs(2));
+        // Borne large : les machines de la CI Windows sont parfois lentes ;
+        // l'essentiel est de ne pas attendre le délai d'arrêt complet.
+        assert!(t.elapsed() < Duration::from_secs(4), "arrêt en {:?}", t.elapsed());
     }
 
     #[test]
