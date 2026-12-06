@@ -209,7 +209,7 @@ impl App {
                 self.last_state = None;
                 self.push_state();
                 self.ask(
-                    PromptView { id: 0, text, yes: Cow::Borrowed("OK"), no: None, input: None },
+                    PromptView { id: 0, text, yes: Cow::Borrowed("OK"), no: None, input: None, login: false },
                     PendingKind::Coffre(Ask::Received { id: String::new() }),
                 );
             }
@@ -270,6 +270,7 @@ impl App {
             yes: Cow::Borrowed("Remplir"),
             no: Some(Cow::Borrowed(ui::next_label(index + 1 < choices.len(), "Autre adresse"))),
             input: None,
+            login: false,
         };
         self.ask(view, PendingKind::Coffre(ask));
     }
@@ -301,6 +302,7 @@ impl App {
             yes: Cow::Borrowed("Envoyer"),
             no: Some(Cow::Borrowed(ui::next_label(index + 1 < peers.len(), "Autre appareil"))),
             input: None,
+            login: false,
         };
         self.ask(view, PendingKind::Coffre(ask));
     }
@@ -338,6 +340,7 @@ impl App {
             yes: Cow::Borrowed("Ouvrir"),
             no: Some(Cow::Borrowed("Ignorer")),
             input: None,
+            login: false,
         };
         self.ask(view, PendingKind::Coffre(Ask::Received { id: r.id }));
     }

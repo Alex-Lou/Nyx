@@ -111,6 +111,9 @@ mod diagnostic;
 mod hors_ligne;
 /// Menu du clic droit de Nyx à la place de celui d'Edge (modèle pur).
 mod ctxmenu;
+/// Demandes des sites (autorisations, identifiant, application externe,
+/// notifications) posées par Nyx, jamais par Edge (textes purs).
+mod demandes;
 // ── NyxGuard et vidéo au niveau d'Android, modules purs testés partout ──
 /// Préférences NyxGuard, section des Paramètres, bouclier de la barre,
 /// note « Signaler un problème » ; exécution dans `app::bouclier`.

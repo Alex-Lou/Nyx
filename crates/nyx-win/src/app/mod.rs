@@ -15,6 +15,9 @@ mod browser_import;
 mod coffre;
 /// Menu du clic droit de Nyx (à la place de celui d'Edge).
 mod ctxmenu;
+/// Demandes des sites : autorisations, identifiant, application externe,
+/// notifications (questions et petites infos de Nyx).
+mod demandes;
 /// Contenu : mode lecture, raccourcis de l'accueil, sites assombris.
 pub(crate) mod contenu;
 /// Journal de diagnostic : actions, menu « Aide et diagnostic », arrêt.
@@ -119,6 +122,13 @@ pub enum UserEvent {
     /// Clic droit dans un onglet (menu d'Edge retenu) : menu de Nyx.
     /// `x`, `y` : pixels physiques relatifs à l'onglet.
     ContextMenu { tab: TabId, x: i32, y: i32, target: crate::ctxmenu::Target, engine: Vec<crate::ctxmenu::EngineItem> },
+    /// Autorisation demandée par un site (`kind` : `COREWEBVIEW2_PERMISSION_KIND`),
+    /// retenue par WebView2 en attente de la question de Nyx.
+    Permission { tab: TabId, uri: String, kind: i32 },
+    /// Identifiant demandé par un site (authentification HTTP), retenu.
+    Login { tab: TabId, uri: String },
+    /// Petite info d'un site : notification (`title`), application externe refusée.
+    SiteNotice { tab: TabId, title: String, text: String },
     /// Téléchargement d'un exécutable / script retenu (alerte JSON de
     /// `guard_api::download_alert`) en attente de « Télécharger quand même ».
     DownloadAsk { tab: TabId, alert: String },
@@ -156,6 +166,11 @@ enum PendingKind {
     Dialog { tab: TabId },
     /// Téléchargement retenu (« Télécharger quand même » = oui).
     Download { tab: TabId },
+    /// Autorisation demandée par un site (`key` : origine retenue pour la
+    /// session, `None` en privé).
+    Permission { tab: TabId, key: Option<String>, ask: crate::demandes::Ask },
+    /// Identifiant demandé par un site (deux champs).
+    Login { tab: TabId },
     /// Adresses, envoi / réception d'onglets (cf. `app::coffre`).
     Coffre(coffre::Ask),
 }
@@ -164,7 +179,11 @@ impl PendingKind {
     fn tab(&self) -> Option<TabId> {
         match self {
             Self::Password { .. } | Self::Coffre(_) => None,
-            Self::Malware { tab, .. } | Self::Dialog { tab } | Self::Download { tab } => Some(*tab),
+            Self::Malware { tab, .. }
+            | Self::Dialog { tab }
+            | Self::Download { tab }
+            | Self::Permission { tab, .. }
+            | Self::Login { tab } => Some(*tab),
         }
     }
 }
@@ -203,6 +222,9 @@ struct App {
     /// Menu du clic droit ouvert (chrome découpé au menu, `app::ctxmenu`).
     ctx: Option<ctxmenu::Open>,
     next_ctx: u32,
+    /// Autorisations données / refusées aux sites pendant la session
+    /// (origine, demande) ; jamais écrites (`app::demandes`).
+    site_perms: std::collections::HashMap<(String, crate::demandes::Ask), bool>,
     /// Console en lecture seule : tampon par onglet.
     consoles: std::collections::HashMap<TabId, crate::console::Log>,
     /// Derniers instantanés du DOM (« Voir le code source »).
@@ -295,6 +317,7 @@ pub fn run() -> Result<(), String> {
         menu_open: false,
         ctx: None,
         next_ctx: 0,
+        site_perms: std::collections::HashMap::new(),
         consoles: std::collections::HashMap::new(),
         snapshots: crate::source::Snapshots::default(),
         updater: crate::update::Updater::default(),
@@ -684,6 +707,9 @@ impl App {
                 }
             }
             UserEvent::ContextMenu { tab, x, y, target, engine } => self.on_context_menu(tab, x, y, target, engine),
+            UserEvent::Permission { tab, uri, kind } => self.on_site_permission(tab, &uri, kind),
+            UserEvent::Login { tab, uri } => self.on_site_login(tab, &uri),
+            UserEvent::SiteNotice { tab, title, text } => self.on_site_notice(tab, &title, &text),
             UserEvent::DownloadAsk { tab, alert } => self.on_guard_download(tab, &alert),
             UserEvent::Dialog { tab, kind, frame, message, default } => {
                 self.on_guard_dialog(tab, kind, &frame, message, default)
@@ -744,7 +770,7 @@ impl App {
             ChromeMsg::Downloads => self.active_view().into_iter().for_each(webview2::open_downloads),
             ChromeMsg::SplashDone => self.splash_end(),
             ChromeMsg::ToggleBookmark => self.toggle_bookmark(),
-            ChromeMsg::PromptAnswer { id, yes, value } => self.on_prompt_answer(id, yes, value),
+            ChromeMsg::PromptAnswer { id, yes, value, secret } => self.on_prompt_answer(id, yes, value, secret),
             ChromeMsg::Unlock { passphrase } => self.on_unlock(passphrase),
             ChromeMsg::Create { master, passphrase, confirm, import_capsule, capsule_passphrase } => {
                 self.on_create(master, passphrase, confirm, import_capsule, capsule_passphrase)

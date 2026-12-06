@@ -649,8 +649,11 @@
     window.addEventListener('blur', closeCtx);
 
     // Question sous la barre : libellés et champ de saisie donnés par Rust
-    // (`prompt()` d'une page : champ ; alerte : un seul bouton).
+    // (`prompt()` d'une page : champ ; alerte : un seul bouton ;
+    // identifiant demandé par un site : identifiant + mot de passe, ce
+    // dernier envoyé à Rust puis effacé aussitôt).
     const promptInput = $('prompt-input');
+    const promptPass = $('prompt-pass');
     function renderPrompt(p) {
         const fresh = Boolean(p) && p.id !== promptId;
         promptId = p ? p.id : 0;
@@ -669,9 +672,20 @@
             promptInput.select();
         }
         if (!asks) promptInput.value = '';
+        const login = asks && Boolean(p.login);
+        promptInput.placeholder = login ? 'Identifiant' : '';
+        promptInput.setAttribute('aria-label', login ? 'Identifiant' : 'Réponse');
+        promptInput.autocomplete = login ? 'username' : 'off';
+        promptPass.hidden = !login;
+        if (!login || fresh) promptPass.value = '';
     }
-    const answer = (yes) => promptId && send('promptAnswer',
-        Object.assign({ id: promptId, yes }, yes && !promptInput.hidden ? { value: promptInput.value } : {}));
+    const answer = (yes) => {
+        if (!promptId) return;
+        const extra = yes && !promptInput.hidden ? { value: promptInput.value } : {};
+        if (yes && !promptPass.hidden) extra.secret = promptPass.value;
+        promptPass.value = '';
+        send('promptAnswer', Object.assign({ id: promptId, yes }, extra));
+    };
 
     window.nyx = Object.freeze({
         update(s) {
@@ -753,10 +767,12 @@
 
     $('prompt-yes').addEventListener('click', () => answer(true));
     $('prompt-no').addEventListener('click', () => answer(false));
-    promptInput.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') { e.preventDefault(); answer(true); }
-        else if (e.key === 'Escape') { e.preventDefault(); answer(false); }
-    });
+    for (const field of [promptInput, promptPass]) {
+        field.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') { e.preventDefault(); answer(true); }
+            else if (e.key === 'Escape') { e.preventDefault(); answer(false); }
+        });
+    }
 
     $('lock-form').addEventListener('submit', (e) => {
         e.preventDefault();

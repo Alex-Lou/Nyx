@@ -55,6 +55,8 @@ use tao::event_loop::EventLoopProxy;
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
     take_pwstr, AcceleratorKeyPressedEventHandler, AddScriptToExecuteOnDocumentCreatedCompletedHandler,
+    BasicAuthenticationRequestedEventHandler, LaunchingExternalUriSchemeEventHandler, NotificationReceivedEventHandler,
+    PermissionRequestedEventHandler,
     CallDevToolsProtocolMethodCompletedHandler, CapturePreviewCompletedHandler, ContainsFullScreenElementChangedEventHandler,
     ContextMenuRequestedEventHandler,
     DevToolsProtocolEventReceivedEventHandler,
@@ -126,6 +128,10 @@ pub struct TabShared {
     cert_error: Cell<i32>,
     /// Clic droit en attente du menu de Nyx (report WebView2).
     ctx: RefCell<Option<CtxReply>>,
+    /// Autorisation demandée par le site, en attente de la question de Nyx.
+    perm: RefCell<Option<PermReply>>,
+    /// Identifiant demandé par le site, en attente de la question de Nyx.
+    auth: RefCell<Option<AuthReply>>,
 }
 
 impl TabShared {
@@ -195,6 +201,98 @@ impl Drop for CtxReply {
             // SAFETY : report vivant (possédé), terminé une seule fois.
             let _ = unsafe { d.Complete() };
         }
+    }
+}
+
+impl TabShared {
+    /// Réponse à l'autorisation en attente (`false` : refusée).
+    pub fn answer_permission(&self, allow: bool) {
+        let reply = self.perm.borrow_mut().take();
+        if let Some(mut reply) = reply {
+            reply.finish(allow);
+        }
+    }
+
+    /// Réponse à l'identifiant demandé (`None` : annulé).
+    pub fn answer_login(&self, login: Option<(&str, &str)>) {
+        let reply = self.auth.borrow_mut().take();
+        if let Some(mut reply) = reply {
+            reply.finish(login);
+        }
+    }
+}
+
+/// Autorisation retenue (report WebView2) ; sans réponse, refusée.
+pub struct PermReply {
+    args: ICoreWebView2PermissionRequestedEventArgs,
+    deferral: Option<ICoreWebView2Deferral>,
+}
+
+impl std::fmt::Debug for PermReply {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PermReply")
+    }
+}
+
+impl PermReply {
+    fn finish(&mut self, allow: bool) {
+        if let Some(d) = self.deferral.take() {
+            let state = if allow { COREWEBVIEW2_PERMISSION_STATE_ALLOW } else { COREWEBVIEW2_PERMISSION_STATE_DENY };
+            // SAFETY : `args` et `deferral` viennent de l'événement
+            // PermissionRequested de cet onglet, gardés vivants par ce
+            // struct ; thread UI ; report terminé une seule fois.
+            unsafe {
+                let _ = self.args.SetState(state);
+                let _ = d.Complete();
+            }
+        }
+    }
+}
+
+impl Drop for PermReply {
+    fn drop(&mut self) {
+        self.finish(false);
+    }
+}
+
+/// Identifiant demandé par un site, retenu (report WebView2) ; sans
+/// réponse, annulé (le site montre sa page « non autorisé »).
+pub struct AuthReply {
+    args: ICoreWebView2BasicAuthenticationRequestedEventArgs,
+    deferral: Option<ICoreWebView2Deferral>,
+}
+
+impl std::fmt::Debug for AuthReply {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("AuthReply")
+    }
+}
+
+impl AuthReply {
+    fn finish(&mut self, login: Option<(&str, &str)>) {
+        if let Some(d) = self.deferral.take() {
+            // SAFETY : `args` et `deferral` viennent de l'événement
+            // BasicAuthenticationRequested de cet onglet, gardés vivants par
+            // ce struct ; chaînes possédées le temps de l'appel ; thread UI ;
+            // report terminé une seule fois.
+            unsafe {
+                let filled = login.and_then(|(user, pass)| {
+                    let response = self.args.Response().ok()?;
+                    response.SetUserName(&HSTRING::from(user)).ok()?;
+                    response.SetPassword(&HSTRING::from(pass)).ok()
+                });
+                if filled.is_none() {
+                    let _ = self.args.SetCancel(true);
+                }
+                let _ = d.Complete();
+            }
+        }
+    }
+}
+
+impl Drop for AuthReply {
+    fn drop(&mut self) {
+        self.finish(None);
     }
 }
 
@@ -970,6 +1068,108 @@ pub fn install_content_hooks(
             Err(_) => {
                 let _ = core.Settings().and_then(|s| s.SetAreDefaultContextMenusEnabled(false));
             }
+        }
+
+        // ── Autorisations : question de Nyx, jamais la bulle d'Edge ──────
+        // Après le gestionnaire de wry (`content::permission` : refus sans
+        // question) ; seules les demandes laissées « par défaut » et listées
+        // par `demandes::ask_of` sont retenues (report), jamais écrites dans
+        // le profil WebView2 (`SavesInProfile = false`).
+        let perm_shared = shared.clone();
+        let perm_proxy = proxy.clone();
+        core.add_PermissionRequested(
+            &PermissionRequestedEventHandler::create(Box::new(move |_, args| {
+                crate::crash::crumb("wv:PermissionRequestedEventHandler");
+                let Some(args) = args else { return Ok(()) };
+                let mut state = COREWEBVIEW2_PERMISSION_STATE::default();
+                args.State(&mut state)?;
+                let mut kind = COREWEBVIEW2_PERMISSION_KIND::default();
+                args.PermissionKind(&mut kind)?;
+                if state != COREWEBVIEW2_PERMISSION_STATE_DEFAULT || crate::demandes::ask_of(kind.0).is_none() {
+                    return Ok(());
+                }
+                if let Ok(args3) = args.cast::<ICoreWebView2PermissionRequestedEventArgs3>() {
+                    let _ = args3.SetSavesInProfile(false);
+                }
+                let mut uri = PWSTR::null();
+                args.Uri(&mut uri)?;
+                let uri = take_pwstr(uri);
+                let reply = PermReply { args: args.clone(), deferral: Some(args.GetDeferral()?) };
+                // Une demande précédente sans réponse : refusée.
+                let previous = perm_shared.perm.replace(Some(reply));
+                drop(previous);
+                let _ = perm_proxy.send_event(UserEvent::Permission { tab, uri, kind: kind.0 });
+                Ok(())
+            })),
+            &mut token,
+        )?;
+        keep!(core, remove_PermissionRequested);
+
+        // ── Identifiant demandé par le site : question de Nyx ────────────
+        if let Ok(core10) = core.cast::<ICoreWebView2_10>() {
+            let auth_shared = shared.clone();
+            let auth_proxy = proxy.clone();
+            core10.add_BasicAuthenticationRequested(
+                &BasicAuthenticationRequestedEventHandler::create(Box::new(move |_, args| {
+                    crate::crash::crumb("wv:BasicAuthenticationRequestedEventHandler");
+                    let Some(args) = args else { return Ok(()) };
+                    let mut uri = PWSTR::null();
+                    args.Uri(&mut uri)?;
+                    let uri = take_pwstr(uri);
+                    let reply = AuthReply { args: args.clone(), deferral: Some(args.GetDeferral()?) };
+                    let previous = auth_shared.auth.replace(Some(reply));
+                    drop(previous);
+                    let _ = auth_proxy.send_event(UserEvent::Login { tab, uri });
+                    Ok(())
+                })),
+                &mut token,
+            )?;
+            keep!(core10, remove_BasicAuthenticationRequested);
+        }
+
+        // ── Application externe : refusée, petite info de Nyx ────────────
+        // (jamais la boîte « Ouvrir cette application ? » d'Edge ; même
+        // règle que pour la page elle-même, `nyx_core::security`).
+        if let Ok(core18) = core.cast::<ICoreWebView2_18>() {
+            let ext_proxy = proxy.clone();
+            core18.add_LaunchingExternalUriScheme(
+                &LaunchingExternalUriSchemeEventHandler::create(Box::new(move |_, args| {
+                    crate::crash::crumb("wv:LaunchingExternalUriSchemeEventHandler");
+                    let Some(args) = args else { return Ok(()) };
+                    args.SetCancel(true)?;
+                    let mut origin = PWSTR::null();
+                    args.InitiatingOrigin(&mut origin)?;
+                    let text = crate::demandes::external_text(&take_pwstr(origin));
+                    let _ = ext_proxy.send_event(UserEvent::SiteNotice { tab, title: String::new(), text });
+                    Ok(())
+                })),
+                &mut token,
+            )?;
+            keep!(core18, remove_LaunchingExternalUriScheme);
+        }
+
+        // ── Notifications d'un site autorisé : petite info de Nyx ────────
+        if let Ok(core24) = core.cast::<ICoreWebView2_24>() {
+            let note_proxy = proxy.clone();
+            core24.add_NotificationReceived(
+                &NotificationReceivedEventHandler::create(Box::new(move |_, args| {
+                    crate::crash::crumb("wv:NotificationReceivedEventHandler");
+                    let Some(args) = args else { return Ok(()) };
+                    args.SetHandled(true)?;
+                    let note = args.Notification()?;
+                    let (mut origin, mut title, mut body) = (PWSTR::null(), PWSTR::null(), PWSTR::null());
+                    args.SenderOrigin(&mut origin)?;
+                    note.Title(&mut title)?;
+                    note.Body(&mut body)?;
+                    let (title, text) =
+                        crate::demandes::notification(&take_pwstr(origin), &take_pwstr(title), &take_pwstr(body));
+                    let _ = note.ReportShown();
+                    let _ = note_proxy.send_event(UserEvent::SiteNotice { tab, title, text });
+                    Ok(())
+                })),
+                &mut token,
+            )?;
+            keep!(core24, remove_NotificationReceived);
         }
 
         // ── NyxGuard : nouvelles fenêtres ────────────────────────────────

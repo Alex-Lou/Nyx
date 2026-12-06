@@ -592,7 +592,7 @@ pub fn dialog_prompt(kind: DialogKind, origin: &str, message: &str, default: &st
             None,
         ),
     };
-    PromptView { id: 0, text, yes: yes.into(), no: no.map(Into::into), input }
+    PromptView { id: 0, text, yes: yes.into(), no: no.map(Into::into), input, login: false }
 }
 
 /// Alerte de téléchargement (JSON de `guard_api::download_alert`) → question
@@ -618,6 +618,7 @@ pub fn download_prompt(alert: &str) -> Option<PromptView> {
         yes: "Télécharger quand même".into(),
         no: Some("Annuler".into()),
         input: None,
+        login: false,
     })
 }
 

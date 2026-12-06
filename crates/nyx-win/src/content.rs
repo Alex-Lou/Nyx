@@ -139,6 +139,16 @@ impl ContentView {
         self.shared.answer_ctx(engine_name);
     }
 
+    /// Réponse à l'autorisation demandée par le site (sinon rien).
+    pub fn answer_permission(&self, allow: bool) {
+        self.shared.answer_permission(allow);
+    }
+
+    /// Réponse à l'identifiant demandé par le site (`None` : annulé).
+    pub fn answer_login(&self, login: Option<(&str, &str)>) {
+        self.shared.answer_login(login);
+    }
+
     /// Réponse au dialogue JS en attente (sinon rien).
     pub fn answer_dialog(&self, accept: bool, text: Option<&str>) {
         self.shared.answer_dialog(accept, text);
@@ -339,8 +349,9 @@ pub fn build(
 }
 
 /// Permissions : jamais d'accord automatique. Caméra, micro, position,
-/// notifications, capture d'écran, presse-papiers… → invite native WebView2
-/// (l'utilisateur décide) ; capteurs, MIDI, polices locales, gestion des
+/// notifications, presse-papiers, téléchargements multiples, fichiers →
+/// question de Nyx sous la barre (`webview2`, `demandes` : jamais la bulle
+/// d'Edge) ; capteurs, MIDI, polices locales, gestion des
 /// fenêtres → refus silencieux. Lecture automatique (`Autoplay`) et
 /// contenus protégés (DRM PlayReady / Widevine, `Other` : WebView2 n'expose
 /// pas de type dédié) : comportement du runtime, jamais refusés ici.

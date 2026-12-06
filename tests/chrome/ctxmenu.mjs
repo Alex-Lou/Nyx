@@ -12,7 +12,10 @@
 //     de saisie (« Coller » grisé : presse-papiers vide), page dans le coin
 //     de la fenêtre (retourné, reste dans la fenêtre) ;
 //  3. clavier : flèches, Échap → `ctxClose` ; clic à côté → `ctxClose` ;
-//  4. jamais « Inspecter », « Imprimer », ni autre entrée d'Edge.
+//  4. jamais « Inspecter », « Imprimer », ni autre entrée d'Edge ;
+//  5. demandes des sites (à la place des bulles d'Edge) : autorisation
+//     (Autoriser / Refuser), identifiant demandé par un site (identifiant +
+//     mot de passe masqué, envoyés puis mot de passe effacé).
 // Capture chaque état et exige 0 erreur de console.
 //
 // Usage (depuis la racine du dépôt) :
@@ -174,6 +177,32 @@ for (const name of Object.keys(MENUS)) {
   const all = MENUS[name].view.items.map((e) => e.label).join(' | ');
   check(!/Inspecter|Imprimer|QR|Edge|Lire à voix haute|Rechercher sur le web/.test(all), `${name} : aucune entrée d'Edge (${all})`);
 }
+
+// ── 5. Demandes des sites : questions de Nyx (jamais les bulles d'Edge) ─
+await page.evaluate((s) => window.nyx.update(s), { ...BASE, prompt: { id: 41, text: 'visio.example veut utiliser ta caméra.', yes: 'Autoriser', no: 'Refuser', input: null } });
+check(await page.locator('#prompt').isVisible() && await page.locator('#prompt-pass').isHidden() && await page.locator('#prompt-input').isHidden(), 'autorisation : question sans champ');
+check(await page.locator('#prompt-yes').textContent() === 'Autoriser' && await page.locator('#prompt-no').textContent() === 'Refuser', 'autorisation : Autoriser / Refuser');
+await shot('06-autorisation.png');
+await sent();
+await page.locator('#prompt-no').click();
+msgs = await sent();
+check(msgs.length === 1 && msgs[0].cmd === 'promptAnswer' && msgs[0].id === 41 && msgs[0].yes === false && !('secret' in msgs[0]), 'autorisation : Refuser → réponse');
+
+await page.evaluate((s) => window.nyx.update(s), { ...BASE, prompt: { id: 42, text: 'nas.example demande un identifiant et un mot de passe.', yes: 'Se connecter', no: 'Annuler', input: '', login: true } });
+check(await page.locator('#prompt-input').isVisible() && await page.locator('#prompt-pass').isVisible(), 'identifiant : deux champs');
+check(await page.locator('#prompt-input').getAttribute('placeholder') === 'Identifiant' && await page.locator('#prompt-pass').getAttribute('type') === 'password', 'identifiant : identifiant + mot de passe masqué');
+check(await page.evaluate(() => document.activeElement.id === 'prompt-input'), 'identifiant : focus sur l\'identifiant');
+await page.locator('#prompt-input').fill('admin');
+await page.locator('#prompt-pass').fill('s3cret');
+await shot('07-identifiant.png');
+await sent();
+await page.locator('#prompt-pass').press('Enter');
+msgs = await sent();
+check(msgs.length === 1 && msgs[0].id === 42 && msgs[0].yes === true && msgs[0].value === 'admin' && msgs[0].secret === 's3cret', 'identifiant : Entrée → identifiant + mot de passe envoyés');
+check(await page.locator('#prompt-pass').inputValue() === '', 'identifiant : mot de passe effacé aussitôt');
+await page.evaluate((s) => window.nyx.update(s), { ...BASE, prompt: { id: 43, text: 'Question', yes: 'OK', no: null, input: '' } });
+check(await page.locator('#prompt-pass').isHidden() && await page.locator('#prompt-input').getAttribute('placeholder') === '', 'prompt() d\'une page : un seul champ, comme avant');
+await hide();
 
 check(errors.length === 0, `0 erreur de console${errors.length ? ' : ' + errors.join(' | ') : ''}`);
 await browser.close();

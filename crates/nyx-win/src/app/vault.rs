@@ -409,11 +409,22 @@ impl App {
                     t.view.answer_download(false);
                 }
             }
+            // Demande d'un site sans réponse : refusée / annulée (jamais retenue).
+            PendingKind::Permission { tab, .. } => {
+                if let Some(t) = self.tabs.get(tab) {
+                    t.view.answer_permission(false);
+                }
+            }
+            PendingKind::Login { tab } => {
+                if let Some(t) = self.tabs.get(tab) {
+                    t.view.answer_login(None);
+                }
+            }
             _ => {}
         }
     }
 
-    pub(super) fn on_prompt_answer(&mut self, id: u32, yes: bool, value: Option<String>) {
+    pub(super) fn on_prompt_answer(&mut self, id: u32, yes: bool, value: Option<String>, secret: Secret) {
         if self.prompt.as_ref().is_none_or(|p| p.id != id) {
             return;
         }
@@ -450,6 +461,9 @@ impl App {
                 }
             }
             PendingKind::Coffre(ask) => self.on_coffre_answer(ask, yes),
+            // Demandes des sites (`app::demandes`).
+            PendingKind::Permission { tab, key, ask } => self.answer_site_permission(tab, key, ask, yes),
+            PendingKind::Login { tab } => self.answer_site_login(tab, yes, value, secret),
         }
         self.layout();
         self.push_state();
