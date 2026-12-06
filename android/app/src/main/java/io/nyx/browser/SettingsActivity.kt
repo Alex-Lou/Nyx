@@ -387,6 +387,12 @@ class SettingsActivity : AppCompatActivity() {
             },
             "coffre.liste",
         ))
+        if (WuosPasswords.canReceive(this)) {
+            body.addView(anchor(
+                linkRow(R.string.wuos_pw_row, R.string.wuos_pw_row_desc) { sendPasswordsToWuos() },
+                "coffre.wuos",
+            ))
+        }
         body.addView(anchor(
             linkRow(R.string.reglages_addresses_row, R.string.reglages_addresses_row_desc) {
                 openLibrary(LibraryActivity.MODE_ADDRESSES)
@@ -801,6 +807,37 @@ class SettingsActivity : AppCompatActivity() {
             NyxToast.show(this, err)
             refresh()
         }
+    }
+
+    /** Envoi unique des mots de passe à WuOS, puis choix : WuOS seul ou les deux. */
+    private fun sendPasswordsToWuos() {
+        NyxToast.show(this, R.string.wuos_pw_sending)
+        Thread {
+            val outcome = WuosPasswords.transfer(applicationContext)
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                when (outcome) {
+                    is WuosPasswords.Outcome.Sent -> NyxFeedback.success(window.decorView).also { NyxMessage.show(
+                        this,
+                        title = resources.getQuantityString(R.plurals.wuos_pw_sent, outcome.added, outcome.added),
+                        text = getString(R.string.wuos_pw_sent_text),
+                        more = getString(R.string.wuos_pw_sent_more),
+                        primary = getString(R.string.wuos_pw_only_wuos),
+                        onPrimary = {
+                            savePasswords.isChecked = false
+                            save()
+                        },
+                        secondary = getString(R.string.wuos_pw_keep_both),
+                    ) }
+                    is WuosPasswords.Outcome.Failed -> NyxMessage.show(
+                        this,
+                        title = getString(R.string.wuos_pw_failed),
+                        text = getString(R.string.wuos_pw_failed_text),
+                        details = outcome.reason,
+                    )
+                }
+            }
+        }.start()
     }
 
     private fun saveHome() {

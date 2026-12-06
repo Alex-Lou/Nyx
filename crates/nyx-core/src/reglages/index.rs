@@ -322,6 +322,14 @@ pub const ENTRIES: &[Entry] = &[
         on: BOTH,
     },
     Entry {
+        id: "coffre.wuos",
+        category: "coffre",
+        title: "Envoyer mes mots de passe à WuOS",
+        desc: "WuOS les garde pour tout le téléphone et les remplit partout.",
+        keywords: &["wuos", "transferer", "envoyer", "mots de passe", "saisie automatique"],
+        on: ANDROID,
+    },
+    Entry {
         id: "coffre.adresses",
         category: "coffre",
         title: "Adresses",

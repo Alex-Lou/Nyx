@@ -92,6 +92,23 @@
     <!-- Réglages -->
     <string name="settings_title">Réglages</string>
     <string name="settings_search">Moteur de recherche</string>
+    <string name="wuos_pw_row">Envoyer mes mots de passe à WuOS</string>
+    <string name="wuos_pw_row_desc">WuOS les garde pour tout le téléphone et les remplit partout.</string>
+    <string name="wuos_pw_sending">Envoi à WuOS…</string>
+    <plurals name="wuos_pw_sent">
+        <item quantity="one">%d mot de passe transféré à WuOS</item>
+        <item quantity="other">%d mots de passe transférés à WuOS</item>
+    </plurals>
+    <string name="wuos_pw_sent_text">WuOS pourra les remplir dans Nyx et dans tes autres applis.</string>
+    <string name="wuos_pw_sent_more">Nyx garde aussi les siens, pour ton PC. Tu peux laisser WuOS enregistrer les nouveaux.</string>
+    <string name="wuos_pw_only_wuos">Laisser WuOS s\'en charger</string>
+    <string name="wuos_pw_keep_both">Garder les deux</string>
+    <string name="wuos_pw_failed">Le transfert n\'a pas marché</string>
+    <string name="wuos_pw_failed_text">Rien n\'a changé, tes mots de passe sont toujours dans Nyx.</string>
+    <string name="wuos_pw_locked">coffre de Nyx verrouillé</string>
+    <string name="wuos_pw_empty">aucun mot de passe dans le coffre de Nyx</string>
+    <string name="wuos_pw_too_big">trop de mots de passe pour un seul envoi (plus de 512 Ko)</string>
+    <string name="wuos_pw_unreachable">WuOS n\'a pas répondu</string>
     <string name="settings_default_browser">Navigateur par défaut</string>
     <string name="settings_default_browser_yes">Nyx ouvre tous les liens du téléphone.</string>
     <string name="settings_default_browser_no">Les liens des autres applis s\'ouvrent encore ailleurs.</string>

@@ -941,7 +941,9 @@ class MainActivity : AppCompatActivity() {
         // Le service de saisie automatique du système (Google…) ne se branche
         // jamais sur les pages : Nyx enregistre et remplit lui-même, dans son
         // coffre chiffré.
-        webView.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+        // Exception : WuOS, coffre de tout le téléphone, s'il est le service
+        // de saisie choisi dans Android (jamais Google).
+        webView.importantForAutofill = WuosPasswords.webViewAutofillMode(this)
         tab.wake(webView)
         setup.configure(tab, initialUrl)
         webView.webViewClient = TabClient(tab)
