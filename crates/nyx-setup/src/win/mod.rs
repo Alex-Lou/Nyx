@@ -130,13 +130,13 @@ pub fn main() -> i32 {
     let args = match args::parse(std::env::args().skip(1)) {
         Ok(a) => a,
         Err(e) => {
-            shell::error_box(&e);
+            shell::error_box(&crate::notices::bad_arguments(&e));
             return 2;
         }
     };
     let Some(places) = places() else {
         if !args.silent {
-            shell::error_box("Dossier %LOCALAPPDATA% introuvable : installation impossible.");
+            shell::error_box(&crate::notices::no_local_app_data());
         }
         return 1;
     };
@@ -156,19 +156,16 @@ pub fn main() -> i32 {
             // Fenêtre impossible (runtime WebView2 absent…) : à l'installation,
             // proposer les options par défaut, sans fenêtre.
             let code = if args.mode == Mode::Install
-                && shell::ask(&format!(
-                    "La fenêtre de l'installateur ne peut pas s'ouvrir ({e}).\n\n\
-                     Installer Nyx quand même, avec les options par défaut ?"
-                )) {
+                && shell::ask(&crate::notices::window_failed_ask(&e.to_string())) {
                 match silent(&args, &places) {
                     0 => {
-                        shell::info_box("Nyx est installé. Il est dans le menu Démarrer et sur le Bureau.");
+                        shell::info_box(crate::notices::INSTALLED);
                         0
                     }
                     c => c,
                 }
             } else {
-                shell::error_box(&format!("La fenêtre de l'installateur ne peut pas s'ouvrir : {e}"));
+                shell::error_box(&crate::notices::window_failed(&e.to_string()));
                 1
             };
             cleanup_on_exit(&args, true);
@@ -201,7 +198,7 @@ fn silent(args: &Args, places: &Places) -> i32 {
         Err(e) => {
             // Silencieux : seul le code de sortie parle, sauf repli fenêtré.
             if !args.silent {
-                shell::error_box(&e);
+                shell::error_box(&crate::notices::failed(args.mode == Mode::Uninstall, &e));
             }
             1
         }

@@ -22,6 +22,8 @@ mod browsers;
 mod fsops;
 mod install;
 mod ipc;
+/// Textes des boîtes de Windows de dernier recours (ton de Nyx).
+mod notices;
 mod payload;
 mod plan;
 /// Demande de premier lancement : même source que `nyx_core::setup_request`
