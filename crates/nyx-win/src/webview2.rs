@@ -14,6 +14,10 @@
 //!   même » ; pays bloqués refusés ;
 //! • HTTPS d'abord : `NavigationCompleted` en échec sur la tentative
 //!   https → page « pas de connexion chiffrée » ;
+//! • autres échecs réseau de la navigation principale → page « hors
+//!   ligne » de Nyx (`hors_ligne`) ; son Actualiser / Réessayer et son
+//!   Retour suivent l'historique (protocole DevTools, lecture et saut
+//!   d'entrée seulement) ;
 //! • anti-empreinte (`assets/nyxguard/fp.js`) en début de document ;
 //! • `HistoryChanged` / `SourceChanged`, précédent/suivant/arrêt, titre ;
 //! • raccourcis clavier (`AcceleratorKeyPressed`) ;
@@ -37,7 +41,7 @@
 //! ([`Hooks`]) : aucune fermeture ne survit à la WebView.
 #![allow(unsafe_code)]
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -70,6 +74,7 @@ use wry::{WebView, WebViewExtWindows};
 use crate::app::UserEvent;
 use crate::downloads::{self, Plan};
 use crate::guard::{self, DialogKind, MainNav, NavKind, NavVerdict, Secrets, TabGuard};
+use crate::hors_ligne::Intercept;
 use crate::tabs::TabId;
 use crate::{adblock, console, keys};
 
@@ -106,6 +111,9 @@ pub struct TabShared {
     pub datasaver: RefCell<nyx_core::datasaver::PageState>,
     /// Économie de données : script de début de document (réglage actif).
     datasaver_js: RefCell<Option<Primed>>,
+    /// Page « hors ligne » : « Réessayer » demandé par Nyx, le retour
+    /// vers l'entrée en échec qui suit est voulu (une fois).
+    offline_retry: Cell<bool>,
 }
 
 impl TabShared {
@@ -700,6 +708,19 @@ pub fn install_content_hooks(
                     _ => NavKind::NewDocument,
                 };
                 let from = nav_shared.current.borrow().clone();
+                // Page « hors ligne » : Actualiser / Réessayer = nouvel essai
+                // de l'adresse en échec ; Retour saute l'entrée en échec.
+                if let Some(take) = crate::hors_ligne::intercept(&uri, &from, kind) {
+                    let wanted = matches!(take, Intercept::Back(_)) && nav_shared.offline_retry.replace(false);
+                    if !wanted {
+                        args.SetCancel(true)?;
+                        *nav_shared.pending_main.borrow_mut() = from;
+                        if let Some(core) = sender {
+                            offline_history(core, nav_shared.clone(), take);
+                        }
+                        return Ok(());
+                    }
+                }
                 let nav = MainNav { url: &uri, from: &from, gesture: user.as_bool(), id, kind };
                 let verdict = nav_shared.guard.borrow_mut().navigation(nav, Instant::now());
                 if verdict == NavVerdict::Allow {
@@ -752,6 +773,13 @@ pub fn install_content_hooks(
                 let mut status = COREWEBVIEW2_WEB_ERROR_STATUS::default();
                 args.WebErrorStatus(&mut status)?;
                 let page = done_shared.guard.borrow_mut().https_failed(id, status.0);
+                // Sinon, échec réseau : page « hors ligne » de Nyx à la place
+                // de celle d'Edge (certificats, annulations : inchangés).
+                let page = page.or_else(|| {
+                    let page = crate::hors_ligne::page_url(status.0, &done_shared.pending_main.borrow())?;
+                    done_shared.guard.borrow_mut().app_load(&page);
+                    Some(page)
+                });
                 if let Some(url) = page {
                     let _ = done_proxy.send_event(UserEvent::Replace { tab, url });
                 }
@@ -1042,6 +1070,48 @@ pub fn document_title(view: &WebView) -> String {
 pub fn go_back(view: &WebView) {
     crate::crash::crumb("wv:go_back");
     let _ = unsafe { view.webview().GoBack() };
+}
+
+/// Page « hors ligne » : Réessayer (`retry`) ou Retour, décidés sur
+/// l'historique réel de l'onglet (`hors_ligne::retry_step` / `back_step`).
+/// Protocole DevTools, deux méthodes de lecture / navigation dans
+/// l'historique seulement (`Page.getNavigationHistory`,
+/// `Page.navigateToHistoryEntry`) : aucune évaluation de script.
+fn offline_history(core: ICoreWebView2, shared: Rc<TabShared>, take: Intercept) {
+    use crate::hors_ligne::{back_step, retry_step, Step};
+    crate::crash::crumb("wv:offline_history");
+    let (retry, target) = match take {
+        Intercept::Retry(t) => (true, t),
+        Intercept::Back(t) => (false, t),
+    };
+    let webview = core.clone();
+    // Gestionnaire à usage unique : il garde l'interface le temps de la
+    // réponse, rien de plus (aucun état de l'app, aucun cycle).
+    let done = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |result, json| {
+        crate::crash::crumb("wv:offline_history(done)");
+        let json = if result.is_ok() { json } else { String::new() };
+        let step = if retry { retry_step(&json, &target) } else { back_step(&json, &target) };
+        match step {
+            Step::Entry(id) => {
+                shared.offline_retry.set(retry);
+                let params = HSTRING::from(format!("{{\"entryId\":{id}}}"));
+                let ignore = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_, _| Ok(())));
+                // SAFETY : interface vivante (gardée par la fermeture), thread UI.
+                unsafe { webview.CallDevToolsProtocolMethod(w!("Page.navigateToHistoryEntry"), &params, &ignore) }?;
+            }
+            Step::Load(url) => {
+                // Historique inattendu : nouveau chargement de l'adresse,
+                // avec les vérifications NyxGuard d'une adresse tapée.
+                let load = shared.guard.borrow_mut().user_load(&url);
+                // SAFETY : comme ci-dessus.
+                unsafe { webview.Navigate(&HSTRING::from(load)) }?;
+            }
+            Step::Stay => {}
+        }
+        Ok(())
+    }));
+    // SAFETY : interface reçue de l'événement en cours, thread UI.
+    let _ = unsafe { core.CallDevToolsProtocolMethod(w!("Page.getNavigationHistory"), w!("{}"), &done) };
 }
 
 pub fn go_forward(view: &WebView) {

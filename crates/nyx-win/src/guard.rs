@@ -906,6 +906,25 @@ mod tests {
         assert!(https_failure(1) && https_failure(12) && !https_failure(13) && !https_failure(0));
     }
 
+    /// Site de streaming en `.lat` (domaine générique, pas un pays) : ni
+    /// pays bloqué, ni dark web, ni alerte, ni HTTPS d'abord (déjà https).
+    /// S'il est inaccessible, c'est la connexion (page « hors ligne »).
+    #[test]
+    fn generic_streaming_tld_is_not_blocked() {
+        test_engine();
+        let u = "https://juststreami.lat/";
+        assert_eq!(guard_api::hard_block(u), "");
+        assert_eq!(guard_api::check_typed(u), "");
+        assert_eq!(guard_api::https_upgrade(u), "", "déjà https");
+        let mut g = TabGuard::default();
+        assert_eq!(g.user_load(u), u);
+        assert_eq!(g.navigation(nav(u, nav::NEWTAB_URL, true, 1), Instant::now()), NavVerdict::Allow);
+        let back = MainNav { kind: NavKind::BackOrForward, ..nav(u, "https://a.example/", false, 2) };
+        assert_eq!(g.navigation(back, Instant::now()), NavVerdict::Allow);
+        assert_eq!(g.https_failed(1, 7), None, "pas de tentative https : page « hors ligne »");
+        assert!(crate::hors_ligne::page_url(7, u).is_some());
+    }
+
     #[test]
     fn dialogs() {
         let page = "https://stream.example/watch";

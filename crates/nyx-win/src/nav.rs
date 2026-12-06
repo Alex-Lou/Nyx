@@ -159,6 +159,8 @@ fn local_decide(target: &str, current: &str) -> Option<Nav> {
             Some(tab_param(query).map_or(Nav::Deny, |tab| Nav::Action(Action::ClearConsole(tab, filter))))
         }
         BLOCKED_PATH => Some(Nav::Allow),
+        // Page « hors ligne » : texte seulement (domaine échappé).
+        crate::hors_ligne::PATH => Some(Nav::Allow),
         // Note « Signaler un problème » : page locale, paramètres en texte.
         crate::bouclier::REPORT_PATH => Some(Nav::Allow),
         p if p.starts_with(crate::bouclier::PREFIX) => {
@@ -333,10 +335,13 @@ pub fn is_newtab(url: &str) -> bool {
 }
 
 /// URL affichée dans la barre d'adresse : vide pour Nouvel onglet (le
-/// placeholder s'affiche), `nyx://…` pour les autres pages internes.
+/// placeholder s'affiche), adresse demandée pour la page « hors ligne »,
+/// `nyx://…` pour les autres pages internes.
 pub fn display_url(url: &str) -> String {
     if is_newtab(url) || url == "about:blank" {
         String::new()
+    } else if let Some(target) = crate::hors_ligne::target_of(url) {
+        target
     } else {
         to_policy_url(url).into_owned()
     }
@@ -466,6 +471,11 @@ mod tests {
         assert_eq!(display_url("about:blank"), "");
         assert_eq!(display_url("https://nyx.localhost/history"), "nyx://history");
         assert_eq!(display_url("https://a.b/c"), "https://a.b/c");
+        // Page « hors ligne » : l'adresse demandée reste dans la barre.
+        assert_eq!(display_url("https://nyx.localhost/hors-ligne?c=7&u=https%3A%2F%2Fa.lat%2Fx"), "https://a.lat/x");
+        assert_eq!(display_url("https://nyx.localhost/hors-ligne"), "nyx://hors-ligne");
+        let g = NyxGuard::default();
+        assert_eq!(decide("https://nyx.localhost/hors-ligne?c=7", "https://a.lat/", &g), Nav::Allow);
     }
 
     #[test]
