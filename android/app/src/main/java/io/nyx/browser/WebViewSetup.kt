@@ -88,6 +88,13 @@ class WebViewSetup(
             next?.invoke()
         }
 
+    /** Fichiers fabriqués dans la page (`blob:`/`data:`) : cf. [PageDownloads]. */
+    private val pageDownloads = PageDownloads(activity) { onGranted ->
+        withPermissions(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE)) { granted ->
+            if (Manifest.permission.WRITE_EXTERNAL_STORAGE in granted) onGranted() else NyxToast.show(activity, R.string.download_no_storage)
+        }
+    }
+
     /** Origines autorisées à lire du contenu protégé (DRM), pour la session. */
     private val drmOrigins = mutableSetOf<String>()
 
@@ -147,6 +154,7 @@ class WebViewSetup(
         val cookies = cookiesFor(tab, webView)
         cookies.setAcceptCookie(true)
         cookies.setAcceptThirdPartyCookies(webView, false)
+        pageDownloads.attach(webView)
         webView.setDownloadListener { link, userAgent, contentDisposition, mimeType, _ ->
             confirmDownload(tab, link, userAgent, contentDisposition, mimeType, cookiesFor(tab, webView))
         }
@@ -586,6 +594,7 @@ class WebViewSetup(
         (webView.parent as? ViewGroup)?.removeView(webView)
         webView.stopLoading()
         webView.setDownloadListener(null)
+        pageDownloads.detach(webView)
         webView.setFindListener(null)
         webView.webChromeClient = null
         webView.destroy()
@@ -684,8 +693,12 @@ class WebViewSetup(
         cookies: CookieManager,
     ) {
         val scheme = url?.let { Uri.parse(it).scheme?.lowercase() }
+        if (url != null && (scheme == "blob" || scheme == "data") && isAlive(tab)) {
+            // Fichier fabriqué dans la page : relu depuis la page elle-même.
+            pageDownloads.start(tab.webView, url, contentDisposition, mimeType)
+            return
+        }
         if (url == null || (scheme != "http" && scheme != "https")) {
-            // blob:/data: : il faudrait lire le contenu depuis la page (plus tard).
             NyxToast.show(activity, R.string.download_unsupported)
             return
         }

@@ -4,4 +4,6 @@
      lui-même ni le reste des fichiers de l'app. -->
 <paths>
     <cache-path name="journal" path="journal/" />
+    <!-- Fichier fabriqué par une page (PageDownloads), le temps du partage. -->
+    <cache-path name="partage" path="partage/" />
 </paths>

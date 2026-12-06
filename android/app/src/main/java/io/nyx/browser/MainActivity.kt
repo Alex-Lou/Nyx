@@ -258,7 +258,11 @@ class MainActivity : AppCompatActivity() {
         }
         // Restes d'une session privée tuée avec Nyx : effacés une fois la
         // page affichée (WebView déjà chargée, rien ne ralentit le lancement).
-        root.postDelayed({ PrivateMode.purgeLeftovers() }, PURGE_DELAY_MS)
+        root.postDelayed({
+            PrivateMode.purgeLeftovers()
+            // Copies de partage d'un fichier de page (CSV de mots de passe…).
+            PageDownloads.purge(this)
+        }, PURGE_DELAY_MS)
     }
 
     // ── Splash ─────────────────────────────────────────────────────────────

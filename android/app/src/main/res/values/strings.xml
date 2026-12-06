@@ -13,6 +13,14 @@
     <string name="address_refused">Adresse refusée</string>
     <string name="no_app">Aucune application pour ouvrir ce lien</string>
     <string name="download_started">Téléchargement : %1$s</string>
+    <string name="page_file_ready">Fichier prêt : %1$s</string>
+    <string name="page_file_ready_text">Tu peux l\'envoyer directement à une appli (WuOS, Nyx…) ou le garder dans Téléchargements.</string>
+    <string name="page_file_share">Partager</string>
+    <string name="page_file_save">Enregistrer</string>
+    <string name="page_file_saved">Enregistré dans Téléchargements : %1$s</string>
+    <string name="page_file_save_failed">Le fichier n\'a pas pu être enregistré</string>
+    <string name="page_file_too_big">Fichier trop gros pour être récupéré depuis la page</string>
+    <string name="page_file_lost">La page n\'a pas pu remettre le fichier. Réessaie depuis la page.</string>
     <string name="download_unsupported">Téléchargement non pris en charge</string>
     <string name="download_no_storage">Téléchargement annulé : accès au stockage refusé</string>
     <string name="download_failed">Téléchargement impossible</string>
