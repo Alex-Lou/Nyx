@@ -53,6 +53,8 @@ impl App {
         } else {
             match self.menu_view() {
                 Some(view) => extra.push(menu::rect(&view, size.width, chrome::HEIGHT)),
+                // Menu du clic droit (`app::ctxmenu`).
+                None if self.ctx.is_some() => extra.extend(self.ctx_rect()),
                 // Bulle du bouclier NyxGuard (`app::bouclier`).
                 None if self.shield_open() => extra.extend(self.shield_rect(size.width)),
                 None if self.overlay.is_none() => extra.extend(self.onglets.dropdown.rect(size.width, chrome::HEIGHT)),

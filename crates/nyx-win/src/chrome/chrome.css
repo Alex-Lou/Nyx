@@ -222,6 +222,20 @@ html, body {
 
 #menu[hidden] { display: none; }
 
+/* Menu du clic droit dans une page : même verre que ⋮, placé par Rust
+   (src/ctxmenu.rs : WIDTH, hauteurs partagées avec src/menu.rs). */
+#ctx {
+    position: fixed;
+    width: 248px;
+    padding: 6px 0;
+    border-radius: 10px;
+    background: var(--nyx-raised);
+    box-shadow: inset 0 0 0 1px var(--nyx-border);
+}
+
+#ctx[hidden] { display: none; }
+#ctx .menu-item { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; line-height: 32px; }
+
 .menu-item {
     display: flex;
     align-items: center;

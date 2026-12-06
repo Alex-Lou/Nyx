@@ -133,6 +133,12 @@ impl ContentView {
         webview2::set_datasaver(&self.view, &self.shared);
     }
 
+    /// Menu du clic droit fermé : commande du moteur à exécuter (copier,
+    /// coller… ; `None` : rien). Sans clic droit en attente : rien.
+    pub fn answer_ctx(&self, engine_name: Option<&str>) {
+        self.shared.answer_ctx(engine_name);
+    }
+
     /// Réponse au dialogue JS en attente (sinon rien).
     pub fn answer_dialog(&self, accept: bool, text: Option<&str>) {
         self.shared.answer_dialog(accept, text);

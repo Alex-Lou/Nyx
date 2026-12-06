@@ -586,6 +586,68 @@
     // Clic dans la page (hors de la WebView du chrome) : le chrome perd le focus.
     window.addEventListener('blur', closeMenu);
 
+    // Menu du clic droit dans une page : entrées et position décidées par
+    // Rust (src/ctxmenu.rs), même style que le menu ⋮.
+    const ctx = $('ctx');
+    let ctxId = 0;
+    function renderCtx(c) {
+        const id = c ? Number(c.id) : 0;
+        if (id === ctxId) return;
+        ctxId = id;
+        ctx.hidden = !c;
+        if (!c) {
+            ctx.replaceChildren();
+            return;
+        }
+        ctx.style.left = `${Number(c.x)}px`;
+        ctx.style.top = `${Number(c.y)}px`;
+        const rows = [];
+        for (const e of c.items || []) {
+            if (e.sep) {
+                const sep = document.createElement('div');
+                sep.className = 'menu-sep';
+                sep.setAttribute('role', 'separator');
+                rows.push(sep);
+            }
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'menu-item';
+            b.setAttribute('role', 'menuitem');
+            b.dataset.cmd = String(e.cmd);
+            b.textContent = String(e.label);
+            b.disabled = !e.enabled;
+            b.addEventListener('click', () => send('ctxItem', { id, item: String(e.cmd) }));
+            rows.push(b);
+        }
+        ctx.replaceChildren(...rows);
+        const first = ctx.querySelector('.menu-item:not(:disabled)');
+        if (first) first.focus({ preventScroll: true });
+    }
+    const closeCtx = () => { if (ctxId) send('ctxClose'); };
+    ctx.addEventListener('keydown', (e) => {
+        const items = Array.from(ctx.querySelectorAll('.menu-item:not(:disabled)'));
+        const i = items.indexOf(document.activeElement);
+        let next = null;
+        if (e.key === 'ArrowDown') next = items[(i + 1) % items.length];
+        else if (e.key === 'ArrowUp') next = items[(i - 1 + items.length) % items.length];
+        else if (e.key === 'Home') next = items[0];
+        else if (e.key === 'End') next = items[items.length - 1];
+        else if (e.key === 'Escape' || e.key === 'Tab') {
+            e.preventDefault();
+            closeCtx();
+            return;
+        }
+        if (next) {
+            e.preventDefault();
+            next.focus();
+        }
+    });
+    document.addEventListener('mousedown', (e) => {
+        if (ctxId && !ctx.contains(e.target)) closeCtx();
+    });
+    // Clic dans la page (hors de la WebView du chrome) : le chrome perd le focus.
+    window.addEventListener('blur', closeCtx);
+
     // Question sous la barre : libellés et champ de saisie donnés par Rust
     // (`prompt()` d'une page : champ ; alerte : un seul bouton).
     const promptInput = $('prompt-input');
@@ -638,6 +700,7 @@
             renderPair(fresh);
             renderPwImport(fresh);
             renderMenu(s.menu || null);
+            renderCtx(s.ctx || null);
             renderUpdate(s.update || null);
             more.classList.toggle('has-update', Boolean(s.hasUpdate));
             more.setAttribute('aria-label', s.hasUpdate ? "Plus d'options — mise à jour disponible" : "Plus d'options");

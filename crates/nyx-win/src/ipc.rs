@@ -152,6 +152,11 @@ pub enum ChromeMsg {
     },
     /// Bulle de plantage : « Rouvrir mes onglets » (réveille l'onglet actif d'avant).
     CrashReopen,
+    // ── Menu du clic droit (`ctxmenu`, `app::ctxmenu`) ──────────────────
+    /// Entrée choisie dans le menu `id`.
+    CtxItem { id: u32, item: crate::ctxmenu::CtxCmd },
+    /// Menu fermé sans choix (Échap, clic à côté).
+    CtxClose,
 }
 
 impl ChromeMsg {
@@ -364,6 +369,8 @@ pub struct ChromeState {
     pub overlay: Option<Overlay>,
     /// Menu ⋮ ouvert (`None` : fermé).
     pub menu: Option<MenuView>,
+    /// Menu du clic droit ouvert (`None` : fermé).
+    pub ctx: Option<crate::ctxmenu::CtxView>,
     /// Commande à lancer si la capsule est injoignable.
     pub capsule_cmd: &'static str,
     /// Bandeau « Nyx vX est disponible » (`None` : masqué).

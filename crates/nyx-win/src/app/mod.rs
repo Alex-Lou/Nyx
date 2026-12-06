@@ -13,6 +13,8 @@ pub(crate) mod bouclier;
 mod browser_import;
 /// Adresses, sauvegarde du coffre, envoi d'onglets.
 mod coffre;
+/// Menu du clic droit de Nyx (à la place de celui d'Edge).
+mod ctxmenu;
 /// Contenu : mode lecture, raccourcis de l'accueil, sites assombris.
 pub(crate) mod contenu;
 /// Journal de diagnostic : actions, menu « Aide et diagnostic », arrêt.
@@ -114,6 +116,9 @@ pub enum UserEvent {
     /// La navigation d'un onglet resté vide est devenue un téléchargement
     /// (lien ouvert dans un nouvel onglet) : l'onglet vide est refermé.
     DownloadOnlyTab { tab: TabId },
+    /// Clic droit dans un onglet (menu d'Edge retenu) : menu de Nyx.
+    /// `x`, `y` : pixels physiques relatifs à l'onglet.
+    ContextMenu { tab: TabId, x: i32, y: i32, target: crate::ctxmenu::Target, engine: Vec<crate::ctxmenu::EngineItem> },
     /// Téléchargement d'un exécutable / script retenu (alerte JSON de
     /// `guard_api::download_alert`) en attente de « Télécharger quand même ».
     DownloadAsk { tab: TabId, alert: String },
@@ -195,6 +200,9 @@ struct App {
     capsule: Option<Capsule>,
     /// Menu ⋮ ouvert (le chrome passe alors devant le contenu, découpé).
     menu_open: bool,
+    /// Menu du clic droit ouvert (chrome découpé au menu, `app::ctxmenu`).
+    ctx: Option<ctxmenu::Open>,
+    next_ctx: u32,
     /// Console en lecture seule : tampon par onglet.
     consoles: std::collections::HashMap<TabId, crate::console::Log>,
     /// Derniers instantanés du DOM (« Voir le code source »).
@@ -285,6 +293,8 @@ pub fn run() -> Result<(), String> {
         overlay: Some(Overlay::Unlock { notice: String::new(), error: String::new() }),
         capsule: None,
         menu_open: false,
+        ctx: None,
+        next_ctx: 0,
         consoles: std::collections::HashMap::new(),
         snapshots: crate::source::Snapshots::default(),
         updater: crate::update::Updater::default(),
@@ -492,6 +502,7 @@ impl App {
         // Animation d'ouverture (`app::splash`) : de même, toute la fenêtre.
         let expanded = !self.in_fullscreen()
             && (self.menu_open
+                || self.ctx.is_some()
                 || self.shield_open()
                 || self.splash_active()
                 || self.bubble_active()
@@ -532,6 +543,7 @@ impl App {
     }
 
     fn select(&mut self, id: TabId) {
+        self.ctx_close();
         // Onglet restauré en sommeil : sa WebView naît maintenant.
         if !self.wake(id) {
             return;
@@ -549,6 +561,7 @@ impl App {
     }
 
     fn close(&mut self, id: TabId) {
+        self.ctx_close();
         // Question liée à cet onglet (site dangereux, dialogue) : sans objet.
         if self.prompt.as_ref().is_some_and(|p| p.kind.tab() == Some(id)) {
             self.prompt = None;
@@ -670,6 +683,7 @@ impl App {
                     self.close(tab);
                 }
             }
+            UserEvent::ContextMenu { tab, x, y, target, engine } => self.on_context_menu(tab, x, y, target, engine),
             UserEvent::DownloadAsk { tab, alert } => self.on_guard_download(tab, &alert),
             UserEvent::Dialog { tab, kind, frame, message, default } => {
                 self.on_guard_dialog(tab, kind, &frame, message, default)
@@ -769,6 +783,9 @@ impl App {
             // Messages de Nyx (`app::messages`).
             ChromeMsg::Bubble { full, x, y, w, h } => self.on_bubble(full, x, y, w, h),
             ChromeMsg::CrashReopen => self.on_crash_reopen(),
+            // Menu du clic droit (`app::ctxmenu`).
+            ChromeMsg::CtxItem { id, item } => self.on_ctx_item(id, item),
+            ChromeMsg::CtxClose => self.ctx_close(),
         }
         true
     }
@@ -782,6 +799,7 @@ impl App {
             return;
         }
         self.set_menu(false);
+        self.ctx_close();
         // NyxGuard : bulle fermée, plein écran quitté (`app::bouclier`).
         self.bouclier_shortcut(shortcut);
         match shortcut {
@@ -839,6 +857,7 @@ impl App {
             prompt: self.prompt.as_ref().map(|p| p.view.clone()),
             overlay: self.overlay.clone(),
             menu: self.menu_view(),
+            ctx: self.ctx.as_ref().map(|c| c.view.clone()),
             capsule_cmd: paths::START_CAPSULE_CMD,
             update: self.vault.as_ref().and(self.updater.banner()),
             has_update: self.vault.is_some() && self.updater.manifest().is_some(),

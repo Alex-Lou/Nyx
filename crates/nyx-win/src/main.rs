@@ -106,9 +106,11 @@ mod messages;
 mod journal;
 /// Page « Journal de diagnostic », section des Paramètres, actions.
 mod diagnostic;
-/// Page « hors ligne » de Nyx à la place de la page d'erreur réseau
-/// d'Edge (textes, rendu, Retour / Réessayer dans l'historique).
+/// Pages d'échec de Nyx à la place des pages d'erreur d'Edge (réseau,
+/// certificat, identifiant, page arrêtée ; Retour / Réessayer).
 mod hors_ligne;
+/// Menu du clic droit de Nyx à la place de celui d'Edge (modèle pur).
+mod ctxmenu;
 // ── NyxGuard et vidéo au niveau d'Android, modules purs testés partout ──
 /// Préférences NyxGuard, section des Paramètres, bouclier de la barre,
 /// note « Signaler un problème » ; exécution dans `app::bouclier`.

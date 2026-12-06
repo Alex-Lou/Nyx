@@ -56,6 +56,7 @@ use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
     take_pwstr, AcceleratorKeyPressedEventHandler, AddScriptToExecuteOnDocumentCreatedCompletedHandler,
     CallDevToolsProtocolMethodCompletedHandler, CapturePreviewCompletedHandler, ContainsFullScreenElementChangedEventHandler,
+    ContextMenuRequestedEventHandler,
     DevToolsProtocolEventReceivedEventHandler,
     DownloadStartingEventHandler, FaviconChangedEventHandler, FrameChildFrameCreatedEventHandler, FrameCreatedEventHandler,
     FrameDestroyedEventHandler, FrameWebMessageReceivedEventHandler, GetFaviconCompletedHandler, HistoryChangedEventHandler,
@@ -123,6 +124,8 @@ pub struct TabShared {
     /// (`ServerCertificateErrorDetected`, code 1 à 5 ; 0 : aucun) : la page
     /// Nyx « connexion pas sûre » même si WebView2 termine en « annulée ».
     cert_error: Cell<i32>,
+    /// Clic droit en attente du menu de Nyx (report WebView2).
+    ctx: RefCell<Option<CtxReply>>,
 }
 
 impl TabShared {
@@ -141,6 +144,74 @@ impl TabShared {
             reply.answer(accept, text);
         }
     }
+}
+
+impl TabShared {
+    /// Menu du clic droit fermé : commande du moteur `name` à exécuter
+    /// (copier, coller…), `None` : rien.
+    pub fn answer_ctx(&self, name: Option<&str>) {
+        let reply = self.ctx.borrow_mut().take();
+        if let Some(reply) = reply {
+            reply.answer(name);
+        }
+    }
+}
+
+/// Clic droit retenu (report WebView2) : le menu d'Edge n'est jamais
+/// montré ; la commande choisie dans le menu de Nyx lui est rendue.
+pub struct CtxReply {
+    args: ICoreWebView2ContextMenuRequestedEventArgs,
+    deferral: Option<ICoreWebView2Deferral>,
+    /// Entrées du menu par défaut : `(nom, identifiant de commande)`.
+    items: Vec<(String, i32)>,
+}
+
+impl std::fmt::Debug for CtxReply {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("CtxReply")
+    }
+}
+
+impl CtxReply {
+    fn answer(mut self, name: Option<&str>) {
+        let id = name.and_then(|n| self.items.iter().find(|(m, _)| m == n)).map(|(_, id)| *id);
+        if let Some(d) = self.deferral.take() {
+            // SAFETY : `args` et `deferral` viennent de l'événement
+            // ContextMenuRequested de cet onglet, gardés vivants par ce
+            // struct ; thread UI ; report terminé une seule fois.
+            unsafe {
+                if let Some(id) = id {
+                    let _ = self.args.SetSelectedCommandId(id);
+                }
+                let _ = d.Complete();
+            }
+        }
+    }
+}
+
+impl Drop for CtxReply {
+    fn drop(&mut self) {
+        if let Some(d) = self.deferral.take() {
+            // SAFETY : report vivant (possédé), terminé une seule fois.
+            let _ = unsafe { d.Complete() };
+        }
+    }
+}
+
+/// Lit une chaîne COM optionnelle (`has` faux : vide).
+fn read_opt(
+    has: impl FnOnce(&mut BOOL) -> windows::core::Result<()>,
+    get: impl FnOnce(&mut PWSTR) -> windows::core::Result<()>,
+) -> String {
+    let mut on = BOOL::default();
+    if has(&mut on).is_err() || !on.as_bool() {
+        return String::new();
+    }
+    let mut s = PWSTR::null();
+    if get(&mut s).is_err() {
+        return String::new();
+    }
+    take_pwstr(s)
 }
 
 /// Script d'amorçage enregistré (`id` : `None` tant que WebView2 ne l'a pas
@@ -841,6 +912,64 @@ pub fn install_content_hooks(
                 &mut token,
             )?;
             keep!(core14, remove_ServerCertificateErrorDetected);
+        }
+
+        // ── Clic droit : menu de Nyx, jamais celui d'Edge ────────────────
+        // Menu par défaut marqué « traité » et retenu (report) le temps que
+        // la personne choisisse dans le menu de Nyx (`ctxmenu`) ; la
+        // commande d'édition choisie est rendue au moteur par son
+        // identifiant. Runtime sans cet événement : menu d'Edge coupé.
+        match core.cast::<ICoreWebView2_11>() {
+            Ok(core11) => {
+                let ctx_shared = shared.clone();
+                let ctx_proxy = proxy.clone();
+                core11.add_ContextMenuRequested(
+                    &ContextMenuRequestedEventHandler::create(Box::new(move |_, args| {
+                        crate::crash::crumb("wv:ContextMenuRequestedEventHandler");
+                        let Some(args) = args else { return Ok(()) };
+                        args.SetHandled(true)?;
+                        let t = args.ContextMenuTarget()?;
+                        let mut kind = COREWEBVIEW2_CONTEXT_MENU_TARGET_KIND::default();
+                        t.Kind(&mut kind)?;
+                        let mut editable = BOOL::default();
+                        t.IsEditable(&mut editable)?;
+                        let target = crate::ctxmenu::Target {
+                            link: crate::ctxmenu::web_link(&read_opt(|b| t.HasLinkUri(b), |s| t.LinkUri(s))),
+                            image: kind == COREWEBVIEW2_CONTEXT_MENU_TARGET_KIND_IMAGE,
+                            selection: read_opt(|b| t.HasSelection(b), |s| t.SelectionText(s)),
+                            editable: editable.as_bool(),
+                        };
+                        let list = args.MenuItems()?;
+                        let mut count = 0u32;
+                        list.Count(&mut count)?;
+                        let (mut items, mut engine) = (Vec::new(), Vec::new());
+                        for i in 0..count.min(64) {
+                            let item = list.GetValueAtIndex(i)?;
+                            let (mut name, mut id, mut on) = (PWSTR::null(), 0i32, BOOL::default());
+                            item.Name(&mut name)?;
+                            item.CommandId(&mut id)?;
+                            item.IsEnabled(&mut on)?;
+                            let name = take_pwstr(name);
+                            engine.push((name.clone(), on.as_bool()));
+                            items.push((name, id));
+                        }
+                        let mut at = windows::Win32::Foundation::POINT::default();
+                        args.Location(&mut at)?;
+                        let reply = CtxReply { args: args.clone(), deferral: Some(args.GetDeferral()?), items };
+                        // Un clic droit précédent sans réponse : fermé (rien).
+                        let previous = ctx_shared.ctx.replace(Some(reply));
+                        drop(previous);
+                        let event = UserEvent::ContextMenu { tab, x: at.x, y: at.y, target, engine };
+                        let _ = ctx_proxy.send_event(event);
+                        Ok(())
+                    })),
+                    &mut token,
+                )?;
+                keep!(core11, remove_ContextMenuRequested);
+            }
+            Err(_) => {
+                let _ = core.Settings().and_then(|s| s.SetAreDefaultContextMenusEnabled(false));
+            }
         }
 
         // ── NyxGuard : nouvelles fenêtres ────────────────────────────────
