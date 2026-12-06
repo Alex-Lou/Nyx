@@ -30,6 +30,18 @@ object DefaultBrowser {
         return info?.activityInfo?.packageName == context.packageName
     }
 
+    private const val PREFS = "nyx_default_browser"
+    private const val KEY_ASKED = "asked"
+
+    /** À proposer au lancement : pas encore par défaut, jamais demandé. */
+    fun shouldAsk(context: Context): Boolean =
+        !isDefault(context) &&
+            !context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_ASKED, false)
+
+    fun markAsked(context: Context) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_ASKED, true).apply()
+    }
+
     /** Intention qui propose de choisir Nyx (dialogue du rôle, ou Réglages). */
     fun requestIntent(context: Context): Intent {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {

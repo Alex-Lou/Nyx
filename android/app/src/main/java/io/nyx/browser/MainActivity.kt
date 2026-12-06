@@ -150,6 +150,12 @@ class MainActivity : AppCompatActivity() {
             if (result.resultCode == Activity.RESULT_OK && url != null) openFromLibrary(url)
         }
 
+    /** Dialogue système « navigateur par défaut » proposé une fois au lancement. */
+    private val defaultBrowserLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+            if (!DefaultBrowser.isDefault(this)) NyxToast.show(this, R.string.default_browser_later)
+        }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         val splash = installSplashScreen()
         super.onCreate(savedInstanceState)
@@ -241,6 +247,9 @@ class MainActivity : AppCompatActivity() {
             HomeShortcuts.syncFromVault(this)
             // Appareils liés : synchronisation à l'ouverture (Wi-Fi seulement).
             SyncRepo.autoSync(this)
+            // Nyx pas encore navigateur par défaut : proposé UNE fois, après
+            // l'introduction d'une nouvelle installation.
+            if (onboarding == null) root.postDelayed({ askDefaultBrowserOnce() }, DEFAULT_ASK_DELAY_MS)
         }
         // Restes d'une session privée tuée avec Nyx : effacés une fois la
         // page affichée (WebView déjà chargée, rien ne ralentit le lancement).
@@ -1083,6 +1092,13 @@ class MainActivity : AppCompatActivity() {
         else -> tab.pageUrl
     }
 
+    private fun askDefaultBrowserOnce() {
+        if (isFinishing || isDestroyed || onboarding != null) return
+        if (!DefaultBrowser.shouldAsk(this)) return
+        DefaultBrowser.markAsked(this)
+        runCatching { defaultBrowserLauncher.launch(DefaultBrowser.requestIntent(this)) }
+    }
+
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     // ── Confort : barre, gestes, recherche externe, accueil ───────────────
@@ -1406,5 +1422,7 @@ class MainActivity : AppCompatActivity() {
 
         /** Effacement des restes privés, une fois l'interface affichée. */
         const val PURGE_DELAY_MS = 2500L
+        /** Proposition « navigateur par défaut » : après l'ouverture, sans gêner. */
+        const val DEFAULT_ASK_DELAY_MS = 1800L
     }
 }
