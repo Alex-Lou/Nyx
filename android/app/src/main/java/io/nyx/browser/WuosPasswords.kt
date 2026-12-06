@@ -25,7 +25,8 @@ import android.view.autofill.AutofillManager
  *   sur le disque, jamais journalisé. Toujours hors du fil principal.
  */
 object WuosPasswords {
-    private const val WUOS = "app.wuos"
+    const val WUOS_PACKAGE = "app.wuos"
+    private const val WUOS = WUOS_PACKAGE
     private val PROVIDER: Uri = Uri.parse("content://app.wuos.passwords")
     /** Limite annoncée par WuOS pour un import. */
     private const val MAX_CSV_BYTES = 512 * 1024

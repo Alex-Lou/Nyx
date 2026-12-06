@@ -175,6 +175,21 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity-alias>
+        <!-- Famille WuOS : guide d'installation de WuOS (navigateur par
+             défaut, mots de passe). Invisible ; réservé au vrai WuOS
+             (appelant app.wuos + certificat vérifié dans l'activité). -->
+        <activity
+            android:name=".WuosBridgeActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="false"
+            android:theme="@style/Theme.Nyx.Overlay">
+            <intent-filter>
+                <action android:name="io.nyx.browser.action.BECOME_DEFAULT_BROWSER" />
+                <action android:name="io.nyx.browser.action.GIVE_PASSWORDS_TO_WUOS" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
         <activity
             android:name=".BlockedCountriesActivity"
             android:exported="false"
