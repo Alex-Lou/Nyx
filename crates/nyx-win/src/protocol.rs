@@ -82,6 +82,9 @@ pub enum Dynamic {
     /// « Mots de passe » (`nyx://motsdepasse`) : sites et noms
     /// d'utilisateur du coffre, jamais les secrets.
     Passwords,
+    /// Téléchargements de la session (`nyx://telechargements`), à la place
+    /// du panneau d'Edge.
+    Downloads,
 }
 
 /// Routage du protocole `nyx`.
@@ -129,6 +132,7 @@ pub fn internal_route(host: &str, path: &str, query: &str) -> Route {
         ("bookmarks", _) => Dynamic::Page(Page::Bookmarks),
         ("history", _) => Dynamic::Page(Page::History),
         (crate::reglages::PASSWORDS_PATH, _) => Dynamic::Passwords,
+        (crate::telechargements::PATH, _) => Dynamic::Downloads,
         (nav::SOURCE_PATH, Some(tab)) => Dynamic::Source(tab),
         (crate::reader::READER_PATH, _) => Dynamic::Reader(crate::reader::token_param(query)),
         (nav::CONSOLE_PATH, Some(tab)) => {
@@ -318,6 +322,8 @@ mod tests {
     #[test]
     fn passwords_route() {
         assert_eq!(internal_route("localhost", "/motsdepasse", ""), Route::Dynamic(Dynamic::Passwords));
+        assert_eq!(internal_route("localhost", "/telechargements", ""), Route::Dynamic(Dynamic::Downloads));
+        assert_eq!(internal_route("localhost", "/telechargements/dossier", "id=1"), Route::Static(Asset::not_found()));
         assert_eq!(body(internal_route("evil", "/motsdepasse", "")).status, 404);
     }
 

@@ -255,9 +255,9 @@ pub fn texts(status: i32, host: &str) -> Texts {
 }
 
 /// Logo lune + vague : chemins exacts de l'icône de Nyx (comme le chrome).
-const LOGO: &str = r#"<svg class="logo" viewBox="20 20 70 70" aria-hidden="true"><path class="m" d="M52.62,26.04 A24,24 0 1,0 75.12,61.4 A21,21 0 0,1 52.62,26.04 Z"/><path class="w" d="M34,80 Q39,75 44,80 T54,80 T64,80 T74,80"/></svg>"#;
+pub(crate) const LOGO: &str = r#"<svg class="logo" viewBox="20 20 70 70" aria-hidden="true"><path class="m" d="M52.62,26.04 A24,24 0 1,0 75.12,61.4 A21,21 0 0,1 52.62,26.04 Z"/><path class="w" d="M34,80 Q39,75 44,80 T54,80 T64,80 T74,80"/></svg>"#;
 
-const CSS: &str = r#"
+pub(crate) const CSS: &str = r#"
 :root{color-scheme:dark}
 *{box-sizing:border-box}
 html,body{margin:0;min-height:100%}

@@ -33,6 +33,8 @@ mod reglages;
 /// Animation d'ouverture au démarrage (calque dans le chrome).
 mod splash;
 mod sync;
+/// Téléchargements de Nyx : page, petites infos, Explorateur, annulation.
+mod telechargements;
 mod tools;
 mod update;
 mod vault;
@@ -79,6 +81,10 @@ pub enum UserEvent {
     /// l'onglet d'origine `from` l'est.
     OpenTab { url: String, from: TabId },
     Download { name: String, blocked: bool },
+    /// Téléchargement accepté, suivi dans la page des téléchargements.
+    DownloadStarted { id: u32, name: String, path: String },
+    /// Progression / fin d'un téléchargement suivi.
+    DownloadState { id: u32, state: crate::telechargements::State },
     Shortcut(Shortcut),
     /// Action interne autorisée (page interne émettrice, `security::decide`).
     Action { tab: TabId, action: Action },
@@ -225,6 +231,8 @@ struct App {
     /// Autorisations données / refusées aux sites pendant la session
     /// (origine, demande) ; jamais écrites (`app::demandes`).
     site_perms: std::collections::HashMap<(String, crate::demandes::Ask), bool>,
+    /// Téléchargements de la session (page `nyx://telechargements`).
+    downloads: crate::telechargements::List,
     /// Console en lecture seule : tampon par onglet.
     consoles: std::collections::HashMap<TabId, crate::console::Log>,
     /// Derniers instantanés du DOM (« Voir le code source »).
@@ -318,6 +326,7 @@ pub fn run() -> Result<(), String> {
         ctx: None,
         next_ctx: 0,
         site_perms: std::collections::HashMap::new(),
+        downloads: crate::telechargements::List::default(),
         consoles: std::collections::HashMap::new(),
         snapshots: crate::source::Snapshots::default(),
         updater: crate::update::Updater::default(),
@@ -671,7 +680,12 @@ impl App {
             UserEvent::Download { name, blocked } => {
                 let prefix = if blocked { "Téléchargement bloqué" } else { "Téléchargement" };
                 self.toast(&format!("{prefix} : {name}"));
+                if blocked {
+                    self.downloads.blocked(name);
+                }
             }
+            UserEvent::DownloadStarted { id, name, path } => self.on_download_started(id, name, path),
+            UserEvent::DownloadState { id, state } => self.on_download_state(id, state),
             UserEvent::Shortcut(s) => self.on_shortcut(s),
             UserEvent::SplashTimeout => self.splash_end(),
             UserEvent::Action { tab, action } => self.on_action(tab, action),
@@ -767,7 +781,7 @@ impl App {
                 self.select(id);
                 self.close_grid();
             }
-            ChromeMsg::Downloads => self.active_view().into_iter().for_each(webview2::open_downloads),
+            ChromeMsg::Downloads => self.open_downloads_page(),
             ChromeMsg::SplashDone => self.splash_end(),
             ChromeMsg::ToggleBookmark => self.toggle_bookmark(),
             ChromeMsg::PromptAnswer { id, yes, value, secret } => self.on_prompt_answer(id, yes, value, secret),
@@ -849,6 +863,7 @@ impl App {
             Shortcut::ReopenClosed => self.reopen_closed(0),
             Shortcut::TabGrid => self.toggle_grid(),
             Shortcut::Reader => self.open_reader(),
+            Shortcut::Downloads => self.open_downloads_page(),
             // Plein écran d'une vidéo (`app::bouclier`).
             Shortcut::Escape => self.on_escape(),
         }

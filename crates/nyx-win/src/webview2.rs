@@ -9,9 +9,11 @@
 //!   annulée sur place), fenêtres (`NewWindowRequested`), dialogues JS
 //!   (`ScriptDialogOpening`), amorçage des scriptlets ;
 //! • prévention du pistage `Strict` (API Profile) ;
-//! • `DownloadStarting` SANS masquer l'UI native (SmartScreen, MOTW) ;
-//!   exécutables et scripts retenus (report) jusqu'à « Télécharger quand
-//!   même » ; pays bloqués refusés ;
+//! • `DownloadStarting` : fenêtre de téléchargement d'Edge jamais montrée
+//!   (`Handled`), téléchargement suivi dans la page de Nyx
+//!   (`telechargements` ; SmartScreen et MOTW restent appliqués par le
+//!   moteur) ; exécutables et scripts retenus (report) jusqu'à
+//!   « Télécharger quand même » ; pays bloqués refusés ;
 //! • HTTPS d'abord : `NavigationCompleted` en échec sur la tentative
 //!   https → page « pas de connexion chiffrée » ;
 //! • rien d'Edge dans un onglet ([`set_nyx_only`]) : pages d'erreur
@@ -56,7 +58,7 @@ use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
     take_pwstr, AcceleratorKeyPressedEventHandler, AddScriptToExecuteOnDocumentCreatedCompletedHandler,
     BasicAuthenticationRequestedEventHandler, LaunchingExternalUriSchemeEventHandler, NotificationReceivedEventHandler,
-    PermissionRequestedEventHandler,
+    PermissionRequestedEventHandler, BytesReceivedChangedEventHandler, StateChangedEventHandler,
     CallDevToolsProtocolMethodCompletedHandler, CapturePreviewCompletedHandler, ContainsFullScreenElementChangedEventHandler,
     ContextMenuRequestedEventHandler,
     DevToolsProtocolEventReceivedEventHandler,
@@ -365,6 +367,8 @@ impl Drop for DialogReply {
 pub struct DownloadReply {
     args: ICoreWebView2DownloadStartingEventArgs,
     deferral: Option<ICoreWebView2Deferral>,
+    /// Suivi dans la page des téléchargements, lancé si accepté.
+    track: Option<Box<dyn FnOnce()>>,
 }
 
 impl std::fmt::Debug for DownloadReply {
@@ -379,6 +383,9 @@ impl DownloadReply {
     }
 
     fn finish(&mut self, accept: bool) {
+        if let Some(track) = self.track.take().filter(|_| accept) {
+            track();
+        }
         if let Some(d) = self.deferral.take() {
             // SAFETY : `args` et `deferral` viennent de l'événement
             // DownloadStarting de cet onglet, gardés vivants par ce struct ;
@@ -774,6 +781,10 @@ pub fn install_content_hooks(
             &DownloadStartingEventHandler::create(Box::new(move |_, args| {
                 crate::crash::crumb("wv:DownloadStartingEventHandler");
                 let Some(args) = args else { return Ok(()) };
+                // Jamais la petite fenêtre de téléchargement d'Edge : page
+                // des téléchargements de Nyx (SmartScreen et la marque
+                // « venu d'internet » restent appliqués par le moteur).
+                args.SetHandled(true)?;
                 let op = args.DownloadOperation()?;
                 let (mut uri, mut mime, mut path) = (PWSTR::null(), PWSTR::null(), PWSTR::null());
                 op.Uri(&mut uri)?;
@@ -782,10 +793,15 @@ pub fn install_content_hooks(
                 let (uri, mime, path) = (take_pwstr(uri), take_pwstr(mime), PathBuf::from(take_pwstr(path)));
                 let fallback = std::env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join("Downloads"));
                 let event = match downloads::plan(&path, &uri, &mime, fallback.as_deref(), Path::exists) {
-                    Plan::Save { name, path } => {
-                        if let Some(path) = path {
-                            args.SetResultFilePath(&HSTRING::from(path.as_os_str()))?;
+                    Plan::Save { name, path: chosen } => {
+                        if let Some(chosen) = &chosen {
+                            args.SetResultFilePath(&HSTRING::from(chosen.as_os_str()))?;
                         }
+                        let track: Box<dyn FnOnce()> = {
+                            let (op, proxy, name) = (op.clone(), dl_proxy.clone(), name.clone());
+                            let file = chosen.unwrap_or(path);
+                            Box::new(move || track_download(op, name, &file, proxy))
+                        };
                         // NyxGuard : pays bloqué → refusé en silence ;
                         // exécutable / script → retenu jusqu'à la réponse.
                         let page = dl_shared.current.borrow().clone();
@@ -797,13 +813,15 @@ pub fn install_content_hooks(
                             return Ok(());
                         }
                         if !alert.is_empty() {
-                            let reply = DownloadReply { args: args.clone(), deferral: Some(args.GetDeferral()?) };
+                            let deferral = Some(args.GetDeferral()?);
+                            let reply = DownloadReply { args: args.clone(), deferral, track: Some(track) };
                             // Une alerte précédente sans réponse : annulée.
                             let previous = dl_shared.download.replace(Some(reply));
                             drop(previous);
                             let _ = dl_proxy.send_event(UserEvent::DownloadAsk { tab, alert });
                             return Ok(());
                         }
+                        track();
                         UserEvent::Download { name, blocked: false }
                     }
                     Plan::Cancel { name } => {
@@ -1529,14 +1547,87 @@ pub fn stop(view: &WebView) {
     let _ = unsafe { view.webview().Stop() };
 }
 
-/// Ouvre le panneau de téléchargements natif de WebView2.
-pub fn open_downloads(view: &WebView) {
-    crate::crash::crumb("wv:open_downloads");
-    let _ = unsafe {
-        view.webview()
-            .cast::<ICoreWebView2_9>()
-            .and_then(|c| c.OpenDefaultDownloadDialog())
-    };
+// ── Téléchargements de Nyx (`telechargements`) ─────────────────────────
+
+thread_local! {
+    /// Téléchargements en cours (identifiant Nyx, opération WebView2) :
+    /// « Annuler » de la page. Retirés à leur fin.
+    static DOWNLOADS: RefCell<Vec<(u32, ICoreWebView2DownloadOperation)>> = const { RefCell::new(Vec::new()) };
+    static NEXT_DOWNLOAD: Cell<u32> = const { Cell::new(0) };
+}
+
+/// Progression postée au plus toutes les… (la page se relit chaque seconde).
+const DOWNLOAD_TICK: std::time::Duration = std::time::Duration::from_millis(400);
+
+/// État courant d'une opération de téléchargement.
+fn download_state(op: &ICoreWebView2DownloadOperation) -> windows::core::Result<crate::telechargements::State> {
+    let (mut state, mut reason) = (COREWEBVIEW2_DOWNLOAD_STATE::default(), COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON::default());
+    let (mut received, mut total) = (0i64, 0i64);
+    // SAFETY : opération vivante (reçue de l'événement), thread UI.
+    unsafe {
+        op.State(&mut state)?;
+        op.InterruptReason(&mut reason)?;
+        op.BytesReceived(&mut received)?;
+        op.TotalBytesToReceive(&mut total)?;
+    }
+    Ok(crate::telechargements::state_of(state.0, reason.0, received, total))
+}
+
+/// Suit un téléchargement accepté : il entre dans la page des
+/// téléchargements de Nyx (`UserEvent::DownloadStarted`), puis chaque
+/// changement d'état et la progression (bornée à [`DOWNLOAD_TICK`]) y
+/// sont postés. Les gestionnaires ne tiennent que l'émetteur et
+/// l'identifiant (aucun cycle) ; ils meurent avec l'opération.
+fn track_download(op: ICoreWebView2DownloadOperation, name: String, file: &Path, proxy: EventLoopProxy<UserEvent>) {
+    crate::crash::crumb("wv:track_download");
+    let id = NEXT_DOWNLOAD.with(|n| {
+        let id = n.get().wrapping_add(1).max(1);
+        n.set(id);
+        id
+    });
+    let _ = proxy.send_event(UserEvent::DownloadStarted { id, name, path: file.display().to_string() });
+    let state_proxy = proxy.clone();
+    let on_state = StateChangedEventHandler::create(Box::new(move |sender, _| {
+        crate::crash::crumb("wv:DownloadStateChanged");
+        let Some(op) = sender else { return Ok(()) };
+        let state = download_state(&op)?;
+        if !state.running() {
+            DOWNLOADS.with(|d| d.borrow_mut().retain(|(i, _)| *i != id));
+        }
+        let _ = state_proxy.send_event(UserEvent::DownloadState { id, state });
+        Ok(())
+    }));
+    let last = Cell::new(Instant::now());
+    let on_bytes = BytesReceivedChangedEventHandler::create(Box::new(move |sender, _| {
+        let Some(op) = sender else { return Ok(()) };
+        if last.get().elapsed() < DOWNLOAD_TICK {
+            return Ok(());
+        }
+        last.set(Instant::now());
+        let state = download_state(&op)?;
+        let _ = proxy.send_event(UserEvent::DownloadState { id, state });
+        Ok(())
+    }));
+    let mut token = 0i64;
+    // SAFETY : opération vivante (gardée dans DOWNLOADS), gestionnaires sur
+    // le thread UI, libérés avec l'opération.
+    unsafe {
+        let _ = op.add_StateChanged(&on_state, &mut token);
+        let _ = op.add_BytesReceivedChanged(&on_bytes, &mut token);
+    }
+    DOWNLOADS.with(|d| d.borrow_mut().push((id, op)));
+}
+
+/// « Annuler » de la page des téléchargements (rien s'il est déjà fini).
+pub fn cancel_download(id: u32) {
+    crate::crash::crumb("wv:cancel_download");
+    let op = DOWNLOADS.with(|d| d.borrow().iter().find(|(i, _)| *i == id).map(|(_, op)| op.clone()));
+    if let Some(op) = op {
+        // SAFETY : opération vivante (clone compté), thread UI ; aucun
+        // emprunt de DOWNLOADS tenu pendant l'appel (son gestionnaire
+        // d'état peut s'exécuter aussitôt).
+        let _ = unsafe { op.Cancel() };
+    }
 }
 
 /// Console en lecture seule : abonnement natif au protocole DevTools de

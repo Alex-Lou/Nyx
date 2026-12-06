@@ -173,6 +173,8 @@ impl App {
         let empty = Log::default();
         let asset = match (&self.vault, page) {
             (_, Dynamic::Reader(token)) => return self.serve_reader(&token, responder),
+            // Téléchargements de Nyx (`app::telechargements`).
+            (Some(_), Dynamic::Downloads) => return self.serve_downloads(responder),
             (None, _) | (_, Dynamic::Page(_)) => Asset::not_found(),
             (Some(_), Dynamic::Passwords) => self.passwords_page(),
             (Some(_), Dynamic::Source(tab)) => {

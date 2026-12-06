@@ -17,6 +17,8 @@ pub enum Shortcut {
     ReopenClosed,
     /// Ctrl+Maj+A : vue des onglets (grille).
     TabGrid,
+    /// Ctrl+J : page des téléchargements de Nyx (jamais le panneau d'Edge).
+    Downloads,
     /// F9 : mode lecture (comme Edge / Firefox).
     Reader,
     /// Échap : sortie du plein écran d'une vidéo. Jamais retenue : la page
@@ -39,6 +41,7 @@ const VK_NEXT: u32 = 0x22; // Page suiv.
 const VK_F6: u32 = 0x75;
 const VK_A: u32 = 0x41;
 const VK_F9: u32 = 0x78;
+const VK_J: u32 = 0x4A;
 const VK_L: u32 = 0x4C;
 const VK_N: u32 = 0x4E;
 const VK_T: u32 = 0x54;
@@ -56,6 +59,7 @@ pub fn shortcut(vk: u32, ctrl: bool, shift: bool) -> Option<Shortcut> {
         (VK_N, true, true) => Some(Shortcut::NewPrivateTab),
         (VK_T, true, true) => Some(Shortcut::ReopenClosed),
         (VK_A, true, true) => Some(Shortcut::TabGrid),
+        (VK_J, true, false) => Some(Shortcut::Downloads),
         (VK_F9, false, false) => Some(Shortcut::Reader),
         (VK_ESCAPE, false, false) => Some(Shortcut::Escape),
         _ => None,
@@ -80,6 +84,8 @@ mod tests {
         assert_eq!(shortcut(VK_T, true, true), Some(Shortcut::ReopenClosed));
         assert_eq!(shortcut(VK_A, true, true), Some(Shortcut::TabGrid));
         assert_eq!(shortcut(VK_F9, false, false), Some(Shortcut::Reader));
+        assert_eq!(shortcut(VK_J, true, false), Some(Shortcut::Downloads));
+        assert_eq!(shortcut(VK_J, false, false), None);
         assert_eq!(shortcut(VK_F9, true, false), None);
         assert_eq!(shortcut(VK_ESCAPE, false, false), Some(Shortcut::Escape));
         assert!(!Shortcut::Escape.handled() && Shortcut::NewTab.handled());

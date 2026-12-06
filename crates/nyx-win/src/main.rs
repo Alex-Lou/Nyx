@@ -114,6 +114,9 @@ mod ctxmenu;
 /// Demandes des sites (autorisations, identifiant, application externe,
 /// notifications) posées par Nyx, jamais par Edge (textes purs).
 mod demandes;
+/// Téléchargements de Nyx (`nyx://telechargements`) à la place de la
+/// fenêtre et du panneau d'Edge (liste, états, page).
+mod telechargements;
 // ── NyxGuard et vidéo au niveau d'Android, modules purs testés partout ──
 /// Préférences NyxGuard, section des Paramètres, bouclier de la barre,
 /// note « Signaler un problème » ; exécution dans `app::bouclier`.

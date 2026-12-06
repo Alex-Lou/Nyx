@@ -38,7 +38,7 @@ pub enum ChromeMsg {
     NewTab,
     CloseTab { id: TabId },
     SelectTab { id: TabId },
-    /// Ouvre le panneau de téléchargements natif de WebView2.
+    /// Ouvre la page des téléchargements de Nyx (`telechargements`).
     Downloads,
     /// Animation d'ouverture terminée (fondu fini, contexte WebGL rendu) :
     /// le chrome peut reprendre sa hauteur.

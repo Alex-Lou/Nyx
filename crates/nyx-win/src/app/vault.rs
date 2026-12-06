@@ -592,6 +592,7 @@ impl App {
             Action::Journal(op) => self.on_journal_op(tab, op),
             Action::Bouclier(op) => self.on_bouclier_action(op),
             Action::Reglages(op) => self.on_reglages_op(tab, op),
+            Action::Telechargements(op) => self.on_downloads_op(tab, op),
             Action::BlockedTldsReset => {
                 self.set_blocked_tld(None);
                 if let Some(t) = self.tabs.get(tab) {

@@ -14,7 +14,7 @@ use crate::pages::{self, Parts};
 use crate::protocol::Asset;
 use crate::reglages::{self as ui, ReglagesOp};
 use crate::tabs::TabId;
-use crate::{ipc, update, webview2};
+use crate::{ipc, update};
 
 impl App {
     /// Page des Paramètres (coffre ouvert).
@@ -142,9 +142,9 @@ impl App {
                 }
             }
             ReglagesOp::Telechargements => {
+                // Page des téléchargements de Nyx, dans l'onglet des Paramètres.
                 if let Some(t) = self.tabs.get(tab) {
-                    crate::crash::crumb("reglages:open_downloads");
-                    webview2::open_downloads(&t.view);
+                    t.view.load(crate::telechargements::PAGE);
                 }
             }
         }
