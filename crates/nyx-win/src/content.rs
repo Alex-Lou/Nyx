@@ -325,7 +325,7 @@ pub fn build(
         crate::journal::hresult(crate::journal::area::WEBVIEW, &format!("onglet {id} : console"), err.code().0);
     }
     // Journal de diagnostic : processus disparu, navigations en échec.
-    webview2::install_diagnostic_hooks(&view, id, kind.is_private(), shared.clone(), &mut hooks);
+    webview2::install_diagnostic_hooks(&view, id, kind.is_private(), shared.clone(), proxy.clone(), &mut hooks);
     if kind.is_private() {
         crate::journal::info(crate::journal::area::PRIVE, format!("Onglet {id} : profil InPrivate « {} » vérifié", crate::private::PROFILE));
     }

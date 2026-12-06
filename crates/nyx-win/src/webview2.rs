@@ -14,10 +14,14 @@
 //!   même » ; pays bloqués refusés ;
 //! • HTTPS d'abord : `NavigationCompleted` en échec sur la tentative
 //!   https → page « pas de connexion chiffrée » ;
-//! • autres échecs réseau de la navigation principale → page « hors
-//!   ligne » de Nyx (`hors_ligne`) ; son Actualiser / Réessayer et son
-//!   Retour suivent l'historique (protocole DevTools, lecture et saut
-//!   d'entrée seulement) ;
+//! • rien d'Edge dans un onglet ([`set_nyx_only`]) : pages d'erreur
+//!   intégrées, barre d'état, bulles mots de passe / saisie automatique
+//!   coupées ;
+//! • autres échecs de la navigation principale (réseau, certificat annulé
+//!   par `ServerCertificateErrorDetected`, identifiants, page arrêtée par
+//!   `ProcessFailed`) → page d'échec de Nyx (`hors_ligne`) ; son
+//!   Actualiser / Réessayer et son Retour suivent l'historique (protocole
+//!   DevTools, lecture et saut d'entrée seulement) ;
 //! • anti-empreinte (`assets/nyxguard/fp.js`) en début de document ;
 //! • `HistoryChanged` / `SourceChanged`, précédent/suivant/arrêt, titre ;
 //! • raccourcis clavier (`AcceleratorKeyPressed`) ;
@@ -56,7 +60,8 @@ use webview2_com::{
     DownloadStartingEventHandler, FaviconChangedEventHandler, FrameChildFrameCreatedEventHandler, FrameCreatedEventHandler,
     FrameDestroyedEventHandler, FrameWebMessageReceivedEventHandler, GetFaviconCompletedHandler, HistoryChangedEventHandler,
     NavigationCompletedEventHandler, NavigationStartingEventHandler, NewWindowRequestedEventHandler, ScriptDialogOpeningEventHandler,
-    SourceChangedEventHandler, WebMessageReceivedEventHandler, WebResourceRequestedEventHandler,
+    ServerCertificateErrorDetectedEventHandler, SourceChangedEventHandler, WebMessageReceivedEventHandler,
+    WebResourceRequestedEventHandler,
 };
 use windows::core::{w, IUnknown, Interface, BOOL, HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Foundation::HWND;
@@ -114,6 +119,10 @@ pub struct TabShared {
     /// Page « hors ligne » : « Réessayer » demandé par Nyx, le retour
     /// vers l'entrée en échec qui suit est voulu (une fois).
     offline_retry: Cell<bool>,
+    /// Certificat refusé pendant la navigation principale en cours
+    /// (`ServerCertificateErrorDetected`, code 1 à 5 ; 0 : aucun) : la page
+    /// Nyx « connexion pas sûre » même si WebView2 termine en « annulée ».
+    cert_error: Cell<i32>,
 }
 
 impl TabShared {
@@ -516,6 +525,7 @@ pub fn install_content_hooks(
     crate::crash::crumb("wv:install_content_hooks");
     let core = view.webview();
     let env = view.environment();
+    set_nyx_only(&core);
     set_strict_tracking_prevention(&core);
     set_fp_script(view, &shared);
     // Économie de données : posée ici (hors de tout gestionnaire), puis
@@ -766,17 +776,33 @@ pub fn install_content_hooks(
                 let (mut ok, mut id) = (BOOL::default(), 0u64);
                 args.IsSuccess(&mut ok)?;
                 args.NavigationId(&mut id)?;
+                let cert = done_shared.cert_error.replace(0);
                 if ok.as_bool() {
                     done_shared.guard.borrow_mut().nav_done(id);
                     return Ok(());
                 }
                 let mut status = COREWEBVIEW2_WEB_ERROR_STATUS::default();
                 args.WebErrorStatus(&mut status)?;
-                let page = done_shared.guard.borrow_mut().https_failed(id, status.0);
-                // Sinon, échec réseau : page « hors ligne » de Nyx à la place
-                // de celle d'Edge (certificats, annulations : inchangés).
+                // Certificat refusé par Nyx (`ServerCertificateErrorDetected`) :
+                // son vrai code, même si WebView2 termine en « annulée ».
+                let status = if cert != 0 && matches!(status.0, 0 | 14) { cert } else { status.0 };
+                let mut http = 0i32;
+                if let Ok(args2) = args.cast::<ICoreWebView2NavigationCompletedEventArgs2>() {
+                    let _ = args2.HttpStatusCode(&mut http);
+                }
+                // Navigation devenue téléchargement dans un onglet resté
+                // vide (lien ouvert dans un nouvel onglet) : onglet refermé.
+                if status == 9 && matches!(done_shared.current.borrow().as_str(), "" | "about:blank") {
+                    let _ = done_proxy.send_event(UserEvent::DownloadOnlyTab { tab });
+                    return Ok(());
+                }
+                if crate::hors_ligne::keeps_previous(status, http) {
+                    return Ok(());
+                }
+                let page = done_shared.guard.borrow_mut().https_failed(id, status);
+                // Sinon : page d'échec de Nyx (pages d'Edge coupées).
                 let page = page.or_else(|| {
-                    let page = crate::hors_ligne::page_url(status.0, &done_shared.pending_main.borrow())?;
+                    let page = crate::hors_ligne::page_url(status, &done_shared.pending_main.borrow())?;
                     done_shared.guard.borrow_mut().app_load(&page);
                     Some(page)
                 });
@@ -788,6 +814,34 @@ pub fn install_content_hooks(
             &mut token,
         )?;
         keep!(core, remove_NavigationCompleted);
+
+        // ── Certificat refusé : annulé avant tout écran d'Edge ───────────
+        // Jamais de « Continuer quand même » : la requête est annulée, la
+        // navigation principale finit sur la page Nyx « connexion pas sûre »
+        // (`hors_ligne`). Runtime trop ancien : rien (page d'Edge).
+        if let Ok(core14) = core.cast::<ICoreWebView2_14>() {
+            let cert_shared = shared.clone();
+            core14.add_ServerCertificateErrorDetected(
+                &ServerCertificateErrorDetectedEventHandler::create(Box::new(move |_, args| {
+                    crate::crash::crumb("wv:ServerCertificateErrorDetectedEventHandler");
+                    let Some(args) = args else { return Ok(()) };
+                    args.SetAction(COREWEBVIEW2_SERVER_CERTIFICATE_ERROR_ACTION_CANCEL)?;
+                    let mut uri = PWSTR::null();
+                    args.RequestUri(&mut uri)?;
+                    let uri = take_pwstr(uri);
+                    let mut status = COREWEBVIEW2_WEB_ERROR_STATUS::default();
+                    args.ErrorStatus(&mut status)?;
+                    let host = nyx_core::url::host_of(&uri);
+                    let main = host.is_some() && host == nyx_core::url::host_of(&cert_shared.pending_main.borrow());
+                    if main {
+                        cert_shared.cert_error.set(if (1..=5).contains(&status.0) { status.0 } else { 5 });
+                    }
+                    Ok(())
+                })),
+                &mut token,
+            )?;
+            keep!(core14, remove_ServerCertificateErrorDetected);
+        }
 
         // ── NyxGuard : nouvelles fenêtres ────────────────────────────────
         // wry refuse toujours la fenêtre native ; la décision (onglet ou
@@ -992,6 +1046,28 @@ fn resource_type(context: COREWEBVIEW2_WEB_RESOURCE_CONTEXT, uri: &str, pending_
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_WEBSOCKET => "websocket",
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_PING => "ping",
         _ => "other",
+    }
+}
+
+/// Rien d'Edge dans un onglet (réglages `ICoreWebView2Settings*`) :
+/// • pages d'erreur intégrées coupées (« Hmmm… », « connexion pas privée »,
+///   page triste) : pages de Nyx à la place (`hors_ligne`) ;
+/// • barre d'état coupée (adresse du lien survolé en bas à gauche) ;
+/// • bulles d'Edge « Enregistrer le mot de passe » et saisie automatique
+///   coupées : coffre et capture de Nyx, saisie des adresses de Nyx.
+///
+/// Best effort : un runtime trop ancien garde ses réglages par défaut.
+fn set_nyx_only(core: &ICoreWebView2) {
+    crate::crash::crumb("wv:set_nyx_only");
+    // SAFETY : interface vivante (wry), réglages lus et posés sur le thread UI.
+    unsafe {
+        let Ok(settings) = core.Settings() else { return };
+        let _ = settings.SetIsBuiltInErrorPageEnabled(false);
+        let _ = settings.SetIsStatusBarEnabled(false);
+        if let Ok(s4) = settings.cast::<ICoreWebView2Settings4>() {
+            let _ = s4.SetIsPasswordAutosaveEnabled(false);
+            let _ = s4.SetIsGeneralAutofillEnabled(false);
+        }
     }
 }
 
@@ -1456,10 +1532,18 @@ pub fn runtime_version(view: &WebView) -> Option<String> {
 /// Version prudente (v0.15.4) : ces gestionnaires ne font que journaliser.
 /// Ils lisent leurs `args` et l'état Rust de l'onglet (`shared`), sans
 /// jamais rappeler la WebView (ni `Source`, ni script, ni capture).
-pub fn install_diagnostic_hooks(view: &WebView, tab: TabId, private: bool, shared: Rc<TabShared>, hooks: &mut Hooks) {
+pub fn install_diagnostic_hooks(
+    view: &WebView,
+    tab: TabId,
+    private: bool,
+    shared: Rc<TabShared>,
+    proxy: EventLoopProxy<UserEvent>,
+    hooks: &mut Hooks,
+) {
     crate::crash::crumb("wv:install_diagnostic_hooks");
     let core = view.webview();
     let mut token = 0i64;
+    let crash_shared = shared.clone();
     let failed = webview2_com::ProcessFailedEventHandler::create(Box::new(move |_, args| {
         crate::crash::crumb("wv:ProcessFailedEventHandler(journal)");
         let Some(args) = args else { return Ok(()) };
@@ -1482,6 +1566,21 @@ pub fn install_diagnostic_hooks(view: &WebView, tab: TabId, private: bool, share
         };
         let text = crate::diagnostic::process_failed_text(tab, kind.0, reason, exit, &description);
         crate::journal::erreur(crate::journal::area::WEBVIEW, text);
+        // Page de l'onglet arrêtée (page triste d'Edge coupée) : page Nyx
+        // « Cette page s'est arrêtée » (page web) ou page interne rechargée.
+        // Seulement un événement posté : la WebView n'est pas rappelée ici.
+        if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED {
+            let current = crash_shared.current.borrow().clone();
+            let url = match crate::hors_ligne::page_url(crate::hors_ligne::CRASHED, &current) {
+                Some(page) => {
+                    crash_shared.guard.borrow_mut().app_load(&page);
+                    page
+                }
+                None if crate::nav::is_internal(&current) => current,
+                None => return Ok(()),
+            };
+            let _ = proxy.send_event(UserEvent::Replace { tab, url });
+        }
         Ok(())
     }));
     // SAFETY : WebView vivante (wry) ; gestionnaire sur le thread UI, retiré

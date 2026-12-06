@@ -111,6 +111,9 @@ pub enum UserEvent {
     /// NyxGuard : charger cette URL à la place de la navigation annulée
     /// (tentative https, page « pas de connexion chiffrée »).
     Replace { tab: TabId, url: String },
+    /// La navigation d'un onglet resté vide est devenue un téléchargement
+    /// (lien ouvert dans un nouvel onglet) : l'onglet vide est refermé.
+    DownloadOnlyTab { tab: TabId },
     /// Téléchargement d'un exécutable / script retenu (alerte JSON de
     /// `guard_api::download_alert`) en attente de « Télécharger quand même ».
     DownloadAsk { tab: TabId, alert: String },
@@ -660,6 +663,11 @@ impl App {
             UserEvent::Replace { tab, url } => {
                 if let Some(t) = self.tabs.get(tab) {
                     t.view.load_replacement(&url);
+                }
+            }
+            UserEvent::DownloadOnlyTab { tab } => {
+                if self.tabs.get(tab).is_some_and(|t| !t.can_go_back) {
+                    self.close(tab);
                 }
             }
             UserEvent::DownloadAsk { tab, alert } => self.on_guard_download(tab, &alert),

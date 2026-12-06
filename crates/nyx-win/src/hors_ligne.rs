@@ -1,17 +1,32 @@
-//! Page « hors ligne » de Nyx (`nyx://hors-ligne?c=<code>&u=<adresse>`) —
-//! pur, testé sur l'hôte.
+//! Pages d'échec de Nyx (`nyx://hors-ligne?c=<code>&u=<adresse>`) — pur,
+//! testé sur l'hôte.
 //!
-//! Remplace la page d'erreur réseau d'Edge/WebView2 (« Hmmm… impossible
-//! d'accéder à cette page ») quand la navigation PRINCIPALE d'un onglet
-//! échoue : délai dépassé, connexion refusée ou réinitialisée, nom
-//! introuvable, pas d'internet, réponse illisible. Ni les iframes (leurs
-//! échecs ne passent pas par `NavigationCompleted`), ni les annulations
-//! (Nyx, NyxGuard, l'utilisateur), ni les téléchargements (WebView2 les
-//! termine en « connexion interrompue »), ni les certificats (page d'Edge
-//! dédiée, inchangée), ni la tentative `https://` de HTTPS d'abord (page
-//! NyxGuard « pas de connexion chiffrée », `TabGuard::https_failed`).
+//! Les pages d'erreur intégrées d'Edge/WebView2 sont coupées dans chaque
+//! onglet (`IsBuiltInErrorPageEnabled = false`, `webview2`) : ni « Hmmm…
+//! impossible d'accéder à cette page », ni « Votre connexion n'est pas
+//! privée », ni page triste après un plantage. Quand la navigation
+//! PRINCIPALE d'un onglet échoue, Nyx charge cette page, pour TOUS les
+//! codes `COREWEBVIEW2_WEB_ERROR_STATUS` ([`case_of`]) :
+//! • délai dépassé, connexion refusée ou réinitialisée, nom introuvable,
+//!   pas d'internet, réponse illisible, redirection en échec, inconnu ;
+//! • certificat refusé (1 à 5) : « La connexion à ce site n'est pas sûre »,
+//!   explication simple, détails repliés, AUCUN bouton pour passer outre
+//!   (la page du site est annulée avant tout écran d'Edge :
+//!   `ServerCertificateErrorDetected`, `webview2`) ;
+//! • identifiants refusés (17 site, 18 proxy) ;
+//! • processus de la page arrêté (`ProcessFailed`, pseudo-code
+//!   [`CRASHED`]) : à la place de l'onglet vide.
 //!
-//! Historique : l'échec laisse une entrée (l'adresse visée, page d'Edge),
+//! Exceptions, sans page : 9 (connexion interrompue = la navigation est
+//! devenue un téléchargement : la page d'avant reste ; un onglet resté vide
+//! est refermé, `webview2`), 14 (annulée par Nyx, NyxGuard ou la personne :
+//! la page d'avant reste), 0 avec une réponse HTTP 204 / 205 (« pas de
+//! contenu », [`keeps_previous`]), la tentative `https://` de HTTPS
+//! d'abord (page NyxGuard « pas de connexion chiffrée »,
+//! `TabGuard::https_failed`). Les iframes en échec restent vides (leurs
+//! échecs ne passent pas par `NavigationCompleted`).
+//!
+//! Historique : l'échec laisse une entrée (l'adresse visée, page vide),
 //! la page Nyx s'ajoute après elle. Pour que « Retour » ne retombe pas sur
 //! l'échec (nouvelle attente, puis de nouveau cette page), la navigation
 //! « Retour » de cette page vers l'adresse en échec est annulée et remplacée
@@ -45,24 +60,41 @@ pub enum Case {
     NotFound,
     /// Pas de connexion internet.
     Offline,
-    /// Réponse illisible, redirection en échec, erreur inattendue.
+    /// Réponse illisible, redirection en échec, erreur inattendue ou inconnue.
     Broken,
+    /// Certificat refusé : jamais de « Continuer quand même ».
+    Certificate,
+    /// Identifiant ou mot de passe refusé (site ou proxy).
+    Auth,
+    /// Processus de la page arrêté (plantage du moteur de rendu).
+    Crashed,
 }
 
-/// Page Nyx pour cet échec de navigation principale, `None` : laisser
-/// WebView2 faire (certificats, annulation, téléchargement, inconnu,
-/// authentification).
+/// Pseudo-code de la page « processus de la page arrêté » (WebView2 n'a
+/// que des codes positifs).
+pub const CRASHED: i32 = -2;
+
+/// Page Nyx pour cet échec de navigation principale, `None` : la page
+/// d'avant reste (9 téléchargement, 14 annulation).
 pub fn case_of(status: i32) -> Option<Case> {
     match status {
+        1..=5 => Some(Case::Certificate),
         6 | 7 | 10 | 12 => Some(Case::Unreachable),
         13 => Some(Case::NotFound),
         11 => Some(Case::Offline),
-        8 | 15 | 16 => Some(Case::Broken),
-        // 0 inconnu (réponses 204…), 1 à 5 certificats, 9 connexion
-        // interrompue (navigation devenue téléchargement), 14 annulée,
-        // 17-18 identifiants : pas de page Nyx.
-        _ => None,
+        17 | 18 => Some(Case::Auth),
+        CRASHED => Some(Case::Crashed),
+        9 | 14 => None,
+        // 0 inconnu, 8 réponse illisible, 15 redirection, 16 inattendu, et
+        // tout code futur : jamais d'onglet vide.
+        _ => Some(Case::Broken),
     }
+}
+
+/// Échec sans page : 0 (inconnu) avec une réponse HTTP 204 / 205 (« pas de
+/// contenu » : la page d'avant reste affichée, comme partout).
+pub fn keeps_previous(status: i32, http: i32) -> bool {
+    status == 0 && matches!(http, 204 | 205)
 }
 
 /// Nom WebView2 du code (`COREWEBVIEW2_WEB_ERROR_STATUS_…`).
@@ -86,6 +118,7 @@ pub fn status_name(status: i32) -> &'static str {
         16 => "COREWEBVIEW2_WEB_ERROR_STATUS_UNEXPECTED_ERROR",
         17 => "COREWEBVIEW2_WEB_ERROR_STATUS_VALID_AUTHENTICATION_CREDENTIALS_REQUIRED",
         18 => "COREWEBVIEW2_WEB_ERROR_STATUS_VALID_PROXY_AUTHENTICATION_REQUIRED",
+        CRASHED => "COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED",
         _ => "COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN",
     }
 }
@@ -141,8 +174,24 @@ pub struct Texts {
     pub title: &'static str,
     /// Première phrase ; `{host}` est remplacé par le domaine (échappé).
     pub lead: &'static str,
+    /// Deuxième phrase (vide : aucune).
+    pub more: &'static str,
     /// Phrase « fournisseur » et pistes DNS / VPN.
     pub isp: bool,
+}
+
+/// Titre de la page certificat (jamais de bouton pour passer outre).
+pub const CERT_TITLE: &str = "La connexion à ce site n'est pas sûre";
+
+/// Raison simple d'un certificat refusé (codes 1 à 5).
+fn cert_reason(status: i32) -> &'static str {
+    match status {
+        1 => "Son certificat de sécurité a été fait pour un autre site.",
+        2 => "Son certificat de sécurité a expiré. Si la date ou l'heure de ton PC est fausse, corrige-la puis réessaie.",
+        3 => "Le site demande un certificat personnel que Nyx n'a pas pu lui donner.",
+        4 => "Son certificat de sécurité a été révoqué par celui qui l'avait délivré.",
+        _ => "Son certificat de sécurité n'est pas valide.",
+    }
 }
 
 /// Textes selon le code et l'hôte (réseau local : jamais de piste
@@ -157,21 +206,49 @@ pub fn texts(status: i32, host: &str) -> Texts {
             } else {
                 "{host} n'a pas répondu."
             },
+            more: "",
             isp: !local,
         },
         Case::NotFound => Texts {
             title: "Ce site est introuvable",
             lead: "Aucun site ne répond au nom {host}. Vérifie l'adresse : une lettre de travers suffit.",
+            more: "",
             isp: !local,
         },
         Case::Offline => Texts {
             title: "Pas de connexion internet",
             lead: "Nyx n'arrive à joindre aucun site. Vérifie le Wi-Fi ou le câble réseau, puis réessaie.",
+            more: "",
             isp: false,
         },
         Case::Broken => Texts {
             title: "Ce site n'a pas pu s'afficher",
             lead: "{host} a renvoyé une réponse que Nyx ne peut pas lire. Le souci vient sans doute du site : réessaie dans un moment.",
+            more: "",
+            isp: false,
+        },
+        Case::Certificate => Texts {
+            title: CERT_TITLE,
+            lead: "{host} n'a pas pu prouver qu'il est bien le vrai site. Quelqu'un pourrait lire ou modifier ce que tu envoies : Nyx a donc arrêté la page avant qu'elle s'affiche, pour te protéger.",
+            more: cert_reason(status),
+            isp: false,
+        },
+        Case::Auth if status == 18 => Texts {
+            title: "Ce site demande un identifiant",
+            lead: "Le proxy de ta connexion a refusé l'identifiant ou le mot de passe donné pour {host}.",
+            more: "Vérifie l'identifiant du proxy, puis réessaie.",
+            isp: false,
+        },
+        Case::Auth => Texts {
+            title: "Ce site demande un identifiant",
+            lead: "{host} a refusé l'identifiant ou le mot de passe donné.",
+            more: "Réessaie : Nyx te le redemandera.",
+            isp: false,
+        },
+        Case::Crashed => Texts {
+            title: "Cette page s'est arrêtée",
+            lead: "{host} a cessé de fonctionner. Tes autres onglets ne sont pas touchés.",
+            more: "Réessaie : la page repartira de zéro.",
             isp: false,
         },
     }
@@ -206,7 +283,9 @@ a{color:var(--nyx-aurora)}
 button{min-height:44px;padding:10px 20px;border:0;border-radius:99px;cursor:pointer;
 background:linear-gradient(90deg,var(--nyx-star),var(--nyx-aurora));color:var(--nyx-void);
 font:500 15px "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}
+button.alt{background:transparent;color:var(--nyx-text);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--nyx-moon) 35%,transparent)}
 button:hover{filter:brightness(1.06)}
+.why{color:var(--nyx-text)}
 button:focus-visible,summary:focus-visible,a:focus-visible{outline:2px solid var(--nyx-aurora);outline-offset:2px}
 details{margin-top:14px;padding-top:10px;border-top:1px solid var(--nyx-border)}
 summary{display:flex;align-items:center;gap:8px;min-height:32px;list-style:none;color:var(--nyx-dim);font-size:14px;cursor:pointer}
@@ -221,9 +300,13 @@ font:12.5px/1.5 "JetBrains Mono","Cascadia Mono",Consolas,monospace;white-space:
 "#;
 
 /// « Réessayer » : recharge la page, ce que Nyx traduit en nouvel essai de
-/// l'adresse en échec (`webview2`, [`intercept`]).
-const JS: &str = "document.getElementById('retry').addEventListener('click',function(){location.reload();});\
-document.getElementById('retry').focus();";
+/// l'adresse en échec (`webview2`, [`intercept`]). « Revenir en lieu sûr »
+/// (certificat) : page d'avant l'échec (Nyx saute l'entrée en échec), ou
+/// la page Nouvel onglet s'il n'y en a pas.
+const JS: &str = "var r=document.getElementById('retry'),b=document.getElementById('back');\
+r.addEventListener('click',function(){location.reload();});\
+if(b){b.addEventListener('click',function(){if(history.length>2){history.back();}else{location.assign('https://nyx.localhost/newtab');}});b.focus();}\
+else{r.focus();}";
 
 /// Page complète pour la query `c=<code>&u=<adresse>` (sans le `?`).
 pub fn render(query: &str) -> String {
@@ -231,8 +314,17 @@ pub fn render(query: &str) -> String {
     let host = url::host_of(&target).map(|h| h.into_owned()).unwrap_or_default();
     let shown = if host.is_empty() { "Ce site".to_owned() } else { host.clone() };
     let c = texts(status, &host);
+    let cert = case_of(status) == Some(Case::Certificate);
     let lead = html_escape(c.lead)
         .replace("{host}", &format!("<b class=\"host\">{}</b>", html_escape(&shown)));
+    let more = if c.more.is_empty() { String::new() } else { format!("<p class=\"why\">{}</p>", html_escape(c.more)) };
+    // Certificat : retour en lieu sûr d'abord, aucun « Continuer quand même ».
+    let acts = if cert {
+        "<button id=\"back\" type=\"button\">Revenir en lieu sûr</button>\
+<button id=\"retry\" type=\"button\" class=\"alt\">Réessayer</button>"
+    } else {
+        "<button id=\"retry\" type=\"button\">Réessayer</button>"
+    };
     let isp = if c.isp {
         format!(
             "<p>{}</p><p class=\"tips-h\">Ce que tu peux essayer :</p><ul><li>{}</li><li>{} \
@@ -249,8 +341,8 @@ pub fn render(query: &str) -> String {
     format!(
         "<!doctype html><html lang=\"fr\"><head><meta charset=\"utf-8\">\
 <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>{title}</title>{tokens}<style>{CSS}</style></head>\
-<body><main role=\"alert\" aria-labelledby=\"title\">{LOGO}<h1 id=\"title\">{h1}</h1><p id=\"lead\">{lead}</p>{isp}\
-<div class=\"acts\"><button id=\"retry\" type=\"button\">Réessayer</button></div>\
+<body><main role=\"alert\" aria-labelledby=\"title\">{LOGO}<h1 id=\"title\">{h1}</h1><p id=\"lead\">{lead}</p>{more}{isp}\
+<div class=\"acts\">{acts}</div>\
 <details id=\"tech\"><summary>Détails pour les techs</summary><pre id=\"report\">{tech}</pre></details>\
 </main><script>{JS}</script></body></html>",
         title = html_escape(&shown),
@@ -345,13 +437,22 @@ mod tests {
         assert!(p.starts_with("https://nyx.localhost/hors-ligne?c=7&u=https%3A%2F%2Fjuststreami.lat"), "{p}");
         assert!(is_page(&p));
         assert_eq!(target_of(&p).as_deref(), Some(T));
-        for s in [6, 7, 8, 10, 11, 12, 13, 15, 16] {
+        // Tous les codes d'échec ont une page Nyx (plus aucune page d'Edge),
+        // codes inconnus et futurs compris…
+        for s in (0..=18).chain([99, -1, CRASHED]).filter(|s| ![9, 14].contains(s)) {
             assert!(page_url(s, T).is_some(), "{s}");
         }
-        // Certificats, téléchargement, annulation, inconnu, identifiants.
-        for s in [0, 1, 2, 3, 4, 5, 9, 14, 17, 18, 99, -1] {
+        // … sauf téléchargement (9) et annulation (14) : la page d'avant reste.
+        for s in [9, 14] {
             assert!(page_url(s, T).is_none(), "{s}");
         }
+        assert_eq!(case_of(2), Some(Case::Certificate));
+        assert_eq!(case_of(17), Some(Case::Auth));
+        assert_eq!(case_of(0), Some(Case::Broken));
+        assert_eq!(case_of(CRASHED), Some(Case::Crashed));
+        // Réponse « pas de contenu » : rien à remplacer.
+        assert!(keeps_previous(0, 204) && keeps_previous(0, 205));
+        assert!(!keeps_previous(0, 0) && !keeps_previous(0, 200) && !keeps_previous(7, 204));
         for t in ["https://nyx.localhost/settings", "file:///C:/x", "data:text/html,x", "", "javascript:alert(1)"] {
             assert!(page_url(7, t).is_none(), "{t}");
         }
@@ -378,6 +479,15 @@ mod tests {
             let c = texts(s, h);
             assert_eq!((c.title, c.isp), ("Ce site n'a pas pu s'afficher", false), "{s}");
         }
+        for s in 1..=5 {
+            let c = texts(s, h);
+            assert_eq!((c.title, c.isp), (CERT_TITLE, false), "{s}");
+            assert!(!c.more.is_empty(), "{s}");
+        }
+        assert!(texts(2, h).more.contains("expiré"));
+        assert_eq!(texts(17, h).title, "Ce site demande un identifiant");
+        assert!(texts(18, h).lead.contains("proxy"));
+        assert_eq!(texts(CRASHED, h).title, "Cette page s'est arrêtée");
         // Réseau local : pas de « fournisseur internet ».
         assert!(!texts(7, "nas.local").isp && !texts(13, "192.168.1.20").isp);
         assert_eq!(status_name(7), "COREWEBVIEW2_WEB_ERROR_STATUS_TIMEOUT");
@@ -427,6 +537,10 @@ mod tests {
             ("sans-internet", 11, "https://juststreami.lat/"),
             ("illisible", 8, "https://site.example/"),
             ("hostile", 7, "https://a<img src=x onerror=alert(1)>.example/"),
+            ("certificat", 2, "https://banque.example/compte?id=4"),
+            ("certificat-autre", 5, "https://intranet.example/"),
+            ("identifiant", 17, "https://nas.example/"),
+            ("arretee", CRASHED, "https://lourd.example/"),
         ];
         for (name, status, target) in cases {
             let query = page_url(status, target).expect("page").split_once('?').unwrap().1.to_owned();
@@ -438,6 +552,28 @@ mod tests {
                 std::fs::write(dir.join(format!("{name}.query")), query).expect("query écrite");
             }
         }
+    }
+
+    #[test]
+    fn certificate_page_never_offers_to_proceed() {
+        for s in 1..=5 {
+            let html = render(&format!("c={s}&u={}", form_encode("https://banque.example/compte")));
+            assert!(html.contains(&format!("<h1 id=\"title\">{}</h1>", html_escape(CERT_TITLE))), "{s}");
+            assert!(html.contains("<button id=\"back\" type=\"button\">Revenir en lieu sûr</button>"), "{s}");
+            assert!(html.contains("id=\"retry\""), "{s}");
+            // Deux boutons seulement : jamais « Continuer », « Ignorer »…
+            assert_eq!(html.matches("<button").count(), 2, "{s}");
+            let lower = html.to_lowercase();
+            for word in ["continuer", "ignorer", "passer outre", "quand même", "proceed", "unsafe"] {
+                assert!(!lower.contains(word), "{s} : {word}");
+            }
+            assert!(html.contains("<details id=\"tech\">") && html.contains(status_name(s)), "{s}");
+            assert_eq!(html.matches("href=").count(), 0, "{s} : aucun lien");
+        }
+        // Les autres pages n'ont qu'un bouton : Réessayer.
+        let html = render(&format!("c={CRASHED}&u={}", form_encode(T)));
+        assert!(html.contains("Cette page s&#39;est arrêtée") && !html.contains("id=\"back\""));
+        assert!(html.contains("RENDER_PROCESS_EXITED (-2)"));
     }
 
     #[test]
