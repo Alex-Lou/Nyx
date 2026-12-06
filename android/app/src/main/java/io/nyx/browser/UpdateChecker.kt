@@ -17,7 +17,7 @@ import android.os.Looper
 import android.provider.Settings
 import android.util.Log
 import android.view.View
-import android.widget.Toast
+import androidx.appcompat.app.AppCompatActivity
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -26,6 +26,7 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
+import java.lang.ref.WeakReference
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
@@ -270,7 +271,9 @@ object UpdateChecker {
                     setState(State.Idle)
                     Log.w(TAG, "Vérification impossible", e)
                     NyxLog.w(NyxLog.MISES_A_JOUR, "Vérification impossible : ${e.message ?: e.javaClass.simpleName}")
-                    if (manual) toast(app, app.getString(R.string.update_check_failed, e.message ?: ""))
+                    if (manual) {
+                        failNotice(activity, R.string.msg_update_check_title, R.string.msg_update_check_text, e.message ?: e.javaClass.simpleName)
+                    }
                 }
             }
         }
@@ -384,6 +387,8 @@ object UpdateChecker {
         val app = activity.applicationContext
         setState(State.Downloading(release, 0))
         toast(app, app.getString(R.string.update_downloading, release.version, 0))
+        // Écran d'origine, sans le retenir pendant le téléchargement.
+        val screen = WeakReference(activity)
         io.execute {
             val error = try {
                 val apk = download(app, release)
@@ -407,7 +412,7 @@ object UpdateChecker {
                 NyxLog.e(NyxLog.MISES_A_JOUR, "Mise à jour vers ${release.version} en échec : $error")
                 main.post {
                     setState(State.Failed(release, error))
-                    toast(app, app.getString(R.string.update_failed, error))
+                    failNotice(screen.get(), R.string.msg_update_failed_title, R.string.msg_update_failed_text, error, app)
                 }
             }
         }
@@ -425,7 +430,7 @@ object UpdateChecker {
                     )
                 } catch (e: android.content.ActivityNotFoundException) {
                     prefs(activity).edit().remove(KEY_RESUME).apply()
-                    toast(activity, activity.getString(R.string.update_failed, e.message ?: ""))
+                    failNotice(activity, R.string.msg_update_failed_title, R.string.msg_update_failed_text, e.message ?: e.javaClass.simpleName)
                 }
             }
             .setNegativeButton(R.string.cancel, null)
@@ -619,13 +624,35 @@ object UpdateChecker {
             } else if (release != null) {
                 prefs(context).edit().remove(KEY_INSTALLING).apply()
                 setState(State.Failed(release, message))
-                toast(context, context.getString(R.string.update_failed, message))
+                failNotice(null, R.string.msg_update_failed_title, R.string.msg_update_failed_text, message, context)
             }
         }
     }
 
+    /** Petit message de Nyx (pilule sur l'écran vivant, sinon toast du système). */
     private fun toast(context: Context, text: String) {
-        Toast.makeText(context.applicationContext, text, Toast.LENGTH_LONG).show()
+        NyxToast.show(context, text, long = true)
+    }
+
+    /**
+     * Échec dit simplement : bulle de Nyx (détail technique replié) si
+     * l'écran est là, sinon petit message sans jargon ([fallback] : contexte
+     * de secours). Le détail reste dans le journal (NyxLog).
+     */
+    private fun failNotice(activity: Activity?, title: Int, text: Int, detail: String, fallback: Context? = null) {
+        val screen = activity as? AppCompatActivity
+        if (screen != null && !screen.isFinishing && !screen.isDestroyed) {
+            NyxMessage.show(
+                screen,
+                title = screen.getString(title),
+                text = screen.getString(text),
+                primary = screen.getString(R.string.msg_ok),
+                details = detail,
+            )
+            return
+        }
+        val context = activity ?: fallback ?: return
+        toast(context.applicationContext, context.getString(title) + ". " + context.getString(text))
     }
 }
 

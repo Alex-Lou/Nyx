@@ -235,16 +235,17 @@ object NyxTheme {
         return ContextThemeWrapper(context, overlay)
     }
 
-    /** Dialogue Material aux couleurs de la palette (fond `surface`, boutons `accent`). */
-    fun dialog(context: Context): MaterialAlertDialogBuilder {
-        val p = of(context)
-        return if (p.following) ThemedDialogBuilder(ui(context), p) else MaterialAlertDialogBuilder(context)
-    }
+    /**
+     * Dialogue aux couleurs de la palette, Nyx comme WuOS (fond `surface`
+     * bordé de `line`, boutons `accent`) : jamais le gris Material d'origine.
+     * Erreurs et plantages : [NyxMessage] (bulle, détails repliés).
+     */
+    fun dialog(context: Context): MaterialAlertDialogBuilder = ThemedDialogBuilder(ui(context), of(context))
 
     private class ThemedDialogBuilder(context: Context, private val p: NyxPalette) :
         MaterialAlertDialogBuilder(context) {
         init {
-            setBackground(rounded(context, p.surface, 0, 28f))
+            setBackground(rounded(context, p.surface, p.line, 28f))
         }
 
         override fun create(): AlertDialog {

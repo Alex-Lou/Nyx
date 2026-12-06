@@ -15,7 +15,6 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.IntentCompat
@@ -310,7 +309,7 @@ class PasswordImportActivity : AppCompatActivity() {
                 try {
                     startActivity(launch)
                 } catch (e: Exception) {
-                    NyxToast.show(this, e.message ?: browser.pkg)
+                    NyxToast.show(this, getString(R.string.msg_open_failed, browser.name), long = true)
                 }
             })
             content.addView(box)
@@ -496,12 +495,13 @@ class PasswordImportActivity : AppCompatActivity() {
             PasswordImportJob.deleteSource(this, uri) { ok ->
                 if (isFinishing || isDestroyed) return@deleteSource
                 if (ok) NyxFeedback.success(content) else NyxFeedback.failure(content)
-                Toast.makeText(
-                    this,
-                    if (ok) R.string.pwimport_deleted else R.string.pwimport_delete_failed,
-                    Toast.LENGTH_LONG,
-                ).show()
-                if (ok) finish()
+                if (ok) {
+                    // L'écran se ferme : message hors de l'écran (toast du système).
+                    NyxToast.show(applicationContext, R.string.pwimport_deleted, long = true)
+                    finish()
+                } else {
+                    NyxToast.show(this, R.string.pwimport_delete_failed, long = true)
+                }
             }
         }
     }

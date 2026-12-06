@@ -6,7 +6,6 @@ import android.view.View
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
-import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 
 /**
@@ -60,10 +59,19 @@ object VaultDialogs {
         }
     }
 
+    /** Création refusée : bulle de Nyx (détail replié), puis retour à la bienvenue. */
     private fun retryWelcome(activity: AppCompatActivity, err: String, onReady: () -> Unit) {
         if (activity.isFinishing) return
-        Toast.makeText(activity, err, Toast.LENGTH_LONG).show()
-        welcome(activity, onReady)
+        val shown = NyxMessage.show(
+            activity,
+            title = activity.getString(R.string.msg_vault_failed_title),
+            text = activity.getString(R.string.msg_vault_failed_text),
+            primary = activity.getString(R.string.msg_retry),
+            onPrimary = { welcome(activity, onReady) },
+            details = err,
+            onClose = { if (!activity.isFinishing && !activity.isDestroyed) welcome(activity, onReady) },
+        )
+        if (shown == null) welcome(activity, onReady)
     }
 
     /** Mot de passe principal dès la création ; annulé → [onCancel] (bienvenue par défaut). */

@@ -254,8 +254,6 @@
     <string name="update_downloading">Téléchargement de Nyx %1$s… %2$d %%</string>
     <string name="update_installing">Installation de Nyx %1$s…</string>
     <string name="update_up_to_date">Nyx est à jour (%1$s)</string>
-    <string name="update_check_failed">Vérification impossible : %1$s</string>
-    <string name="update_failed">Mise à jour impossible : %1$s</string>
     <string name="update_bad_hash">empreinte du fichier incorrecte, fichier rejeté</string>
     <string name="update_bad_signer">fichier signé par une autre clé que celle de Nyx, rejeté</string>
     <string name="update_permission_title">Autoriser l\'installation</string>
