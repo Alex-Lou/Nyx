@@ -145,6 +145,7 @@ fn install_crash_journal() {
     let Some(path) = crash::log_path(std::env::var("LOCALAPPDATA").ok().as_deref()) else { return };
     let version = NYX_VERSION;
     let previous = crash::take_unread(&path);
+    crash::set_log_path(path.clone());
     let hook_path = path.clone();
     let default = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -157,6 +158,7 @@ fn install_crash_journal() {
         let location = info.location().map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column())).unwrap_or_default();
         let thread = std::thread::current().name().unwrap_or("?").to_owned();
         let backtrace = std::backtrace::Backtrace::force_capture().to_string();
+        crash::set_last_panic(format!("{} ({location})", crash::sanitize(&message)));
         let report = crash::panic_report(version, unix_now(), &thread, &message, &location, &backtrace);
         crash::append(&hook_path, &report);
         // Journal de diagnostic : résumé (pile complète dans crash.log).

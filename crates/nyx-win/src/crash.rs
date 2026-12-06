@@ -96,6 +96,35 @@ pub fn trail() -> String {
     }
 }
 
+/// Dernière panique (message et emplacement), pour la signaler si elle
+/// est rattrapée. Écrite par le crochet de panique.
+static LAST_PANIC: Mutex<String> = Mutex::new(String::new());
+
+pub fn set_last_panic(text: String) {
+    if let Ok(mut p) = LAST_PANIC.try_lock() {
+        *p = text;
+    }
+}
+
+pub fn last_panic() -> String {
+    LAST_PANIC.try_lock().map(|p| p.clone()).unwrap_or_default()
+}
+
+/// Chemin du journal, retenu pour marquer une panique rattrapée.
+static LOG_PATH: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+pub fn set_log_path(path: PathBuf) {
+    let _ = LOG_PATH.set(path);
+}
+
+/// Panique rattrapée : Nyx ne s'est pas fermé, le rapport ne doit pas être
+/// présenté comme un plantage au prochain lancement.
+pub fn mark_recovered() {
+    if let Some(p) = LOG_PATH.get() {
+        append(p, "=== (panique ci-dessus rattrapée : Nyx a continué) ===\n\n");
+    }
+}
+
 /// Le lancement précédent s'est-il terminé par un plantage ? (posé au
 /// démarrage, avant la restauration des onglets).
 static PREVIOUS_CRASHED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -183,9 +212,50 @@ pub fn append(path: &Path, report: &str) {
 pub fn take_unread(path: &Path) -> Option<String> {
     let text = fs::read_to_string(path).ok()?;
     let _ = fs::rename(path, path.with_extension("log.lu"));
-    let last = text.rfind("=== Nyx a planté").map_or(text.as_str(), |i| &text[i..]);
-    let last = last.trim();
-    (!last.is_empty()).then(|| last.chars().take(3500).collect())
+    last_report(&text)
+}
+
+/// Dernier rapport du journal. Une exception native juste après une
+/// panique (même seconde, à 5 s près) en est la conséquence : le message
+/// et l'emplacement de la panique passent alors EN TÊTE, c'est la vraie
+/// cause.
+pub fn last_report(text: &str) -> Option<String> {
+    const MARK: &str = "=== Nyx a planté";
+    if text.trim_end().ends_with("Nyx a continué) ===") {
+        return None;
+    }
+    let starts: Vec<usize> = text.match_indices(MARK).map(|(i, _)| i).collect();
+    let last_at = starts.last().copied().unwrap_or(0);
+    let last = text[last_at..].trim();
+    if last.is_empty() {
+        return None;
+    }
+    let mut out = String::new();
+    if let [.., prev_at, _] = starts[..] {
+        let prev = &text[prev_at..last_at];
+        let close = matches!((stamp(prev), stamp(last)), (Some(a), Some(b)) if a.abs_diff(b) <= 5);
+        if last.starts_with("=== Nyx a planté (exception native)") && prev.starts_with("=== Nyx a planté (panique)") && close {
+            out.push_str("cause : panique de Nyx\n");
+            for line in prev.lines() {
+                if line.starts_with("dernières étapes") || line.starts_with("pile :") {
+                    break;
+                }
+                if line.starts_with("message") || line.starts_with("emplacement") || line.starts_with("fil") {
+                    out.push_str("  ");
+                    out.push_str(line);
+                    out.push('\n');
+                }
+            }
+            out.push('\n');
+        }
+    }
+    out.push_str(last);
+    Some(out.chars().take(3500).collect())
+}
+
+/// Horodatage (secondes Unix) d'un rapport.
+fn stamp(report: &str) -> Option<u64> {
+    report.lines().find_map(|l| l.strip_prefix("horodatage (unix) : ")).and_then(|v| v.trim().parse().ok())
 }
 
 #[cfg(test)]
@@ -213,6 +283,20 @@ mod tests {
         assert!(r.contains("[adresse masquée]") && !r.contains("bank.example"));
         assert!(r.contains("src/a.rs:1:2") && r.contains("frames"));
         assert!(native_head("v1", 5, 0xC000_0005, 0x1234).contains("violation d'accès"));
+    }
+
+    #[test]
+    fn panic_before_native_comes_first() {
+        let panic = panic_report("v1", 100, "main", "byte index 3 is not a char boundary", "src/x.rs:4:5", "frames");
+        let native = native_head("v1", 101, 0x8000_0003, 0x1234);
+        let r = last_report(&format!("{panic}{native}")).unwrap();
+        assert!(r.starts_with("cause : panique de Nyx"), "{r}");
+        assert!(r.contains("char boundary") && r.contains("src/x.rs:4:5") && r.contains("point d'arrêt"));
+        assert!(!r.contains("frames"), "pas de pile de panique dans la boîte");
+        // Panique ancienne (autre lancement) : pas mêlée.
+        let old = panic_report("v1", 10, "main", "ancienne", "a.rs:1:1", "");
+        let r = last_report(&format!("{old}{native}")).unwrap();
+        assert!(!r.contains("ancienne"));
     }
 
     #[test]

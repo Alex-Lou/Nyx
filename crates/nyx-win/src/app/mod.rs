@@ -291,7 +291,11 @@ pub fn run() -> Result<(), String> {
 
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
-        match event {
+        // Une panique dans le traitement d'UN évènement ne ferme plus Nyx :
+        // elle est consignée (crash.log, journal), signalée, et Nyx continue.
+        // Sans ça, la panique défaisait tous les onglets en pleine remontée
+        // et WebView2 s'arrêtait net (0x80000003).
+        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match event {
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
                 // La fenêtre disparaît tout de suite ; le ménage (WebView2,
                 // coffre, synchro, session) se fait ensuite, sans faire
@@ -329,6 +333,14 @@ pub fn run() -> Result<(), String> {
                 }
             }
             _ => {}
+        }));
+        if caught.is_err() {
+            let what = crate::crash::last_panic();
+            crate::journal::erreur(crate::journal::area::PLANTAGE, format!("Panique rattrapée : {what}"));
+            crate::crash::mark_recovered();
+            if let Some(a) = &app {
+                a.toast(&format!("Nyx a évité une fermeture. Envoie ceci à Cybwu : {what}"));
+            }
         }
     })
 }
