@@ -15,7 +15,10 @@
 //  4. jamais « Inspecter », « Imprimer », ni autre entrée d'Edge ;
 //  5. demandes des sites (à la place des bulles d'Edge) : autorisation
 //     (Autoriser / Refuser), identifiant demandé par un site (identifiant +
-//     mot de passe masqué, envoyés puis mot de passe effacé).
+//     mot de passe masqué, envoyés puis mot de passe effacé) ;
+//  6. recherche dans la page (Ctrl+F) : barre de Nyx sous la barre
+//     d'outils (40 px), texte envoyé, « 2 sur 7 », Entrée / Maj+Entrée,
+//     « Aucun résultat », Échap.
 // Capture chaque état et exige 0 erreur de console.
 //
 // Usage (depuis la racine du dépôt) :
@@ -203,6 +206,33 @@ check(await page.locator('#prompt-pass').inputValue() === '', 'identifiant : mot
 await page.evaluate((s) => window.nyx.update(s), { ...BASE, prompt: { id: 43, text: 'Question', yes: 'OK', no: null, input: '' } });
 check(await page.locator('#prompt-pass').isHidden() && await page.locator('#prompt-input').getAttribute('placeholder') === '', 'prompt() d\'une page : un seul champ, comme avant');
 await hide();
+
+// ── 6. Recherche dans la page : barre de Nyx (jamais celle d'Edge) ──────
+await sent();
+await page.evaluate((s) => window.nyx.update(s), { ...BASE, find: { id: 1, active: 0, count: 0, searched: false } });
+check(await page.locator('#find').isVisible(), 'recherche : barre visible');
+check(await page.evaluate(() => document.activeElement.id === 'find-input'), 'recherche : champ focalisé à l\'ouverture');
+const findBox = await page.locator('#find').boundingBox();
+const barBox = await page.locator('#bar').boundingBox();
+check(Math.abs(findBox.height - 40) < 0.5 && Math.abs(findBox.y - (barBox.y + barBox.height)) < 0.5, `recherche : 40 px sous la barre (FIND_HEIGHT) (${JSON.stringify(findBox)})`);
+await page.locator('#find-input').fill('nuit');
+await page.waitForTimeout(250);
+msgs = await sent();
+check(msgs.some((m) => m.cmd === 'find' && m.text === 'nuit'), `recherche : texte envoyé (${JSON.stringify(msgs)})`);
+await page.evaluate((s) => window.nyx.update(s), { ...BASE, find: { id: 1, active: 2, count: 7, searched: true } });
+check(await page.locator('#find-count').textContent() === '2 sur 7', 'recherche : « 2 sur 7 »');
+await shot('08-recherche.png');
+await page.locator('#find-input').press('Enter');
+await page.locator('#find-input').press('Shift+Enter');
+msgs = await sent();
+check(msgs.filter((m) => m.cmd === 'findStep').map((m) => m.forward).join() === 'true,false', 'recherche : Entrée / Maj+Entrée');
+await page.evaluate((s) => window.nyx.update(s), { ...BASE, find: { id: 1, active: -1, count: 0, searched: true } });
+check(await page.locator('#find-count').textContent() === 'Aucun résultat' && await page.locator('#find.none').count() === 1, 'recherche : « Aucun résultat »');
+await page.locator('#find-input').press('Escape');
+msgs = await sent();
+check(msgs.some((m) => m.cmd === 'findClose'), 'recherche : Échap → findClose');
+await hide();
+check(await page.locator('#find').isHidden(), 'recherche : barre fermée par Rust');
 
 check(errors.length === 0, `0 erreur de console${errors.length ? ' : ' + errors.join(' | ') : ''}`);
 await browser.close();

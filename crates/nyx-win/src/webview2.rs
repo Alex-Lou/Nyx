@@ -59,6 +59,7 @@ use webview2_com::{
     take_pwstr, AcceleratorKeyPressedEventHandler, AddScriptToExecuteOnDocumentCreatedCompletedHandler,
     BasicAuthenticationRequestedEventHandler, LaunchingExternalUriSchemeEventHandler, NotificationReceivedEventHandler,
     PermissionRequestedEventHandler, BytesReceivedChangedEventHandler, StateChangedEventHandler,
+    FindActiveMatchIndexChangedEventHandler, FindMatchCountChangedEventHandler,
     CallDevToolsProtocolMethodCompletedHandler, CapturePreviewCompletedHandler, ContainsFullScreenElementChangedEventHandler,
     ContextMenuRequestedEventHandler,
     DevToolsProtocolEventReceivedEventHandler,
@@ -1305,6 +1306,8 @@ pub fn install_content_hooks(
     // Suspendu (v0.15.3) : suspect du plantage WebView2 0x80000003 sur PC.
     // Les raccourcis de l'accueil gardent leur lettre en attendant.
     let _ = install_favicon_hook;
+    // Recherche dans la page : barre de Nyx (jamais celle d'Edge).
+    install_find_hooks(&core, tab, &proxy, hooks);
     hooks.removers.push(install_shortcuts(view, proxy)?);
     Ok(())
 }
@@ -1545,6 +1548,96 @@ pub fn go_forward(view: &WebView) {
 pub fn stop(view: &WebView) {
     crate::crash::crumb("wv:stop");
     let _ = unsafe { view.webview().Stop() };
+}
+
+// ── Recherche dans la page : barre de Nyx (`app::recherche`) ────────────
+
+/// Recherche dans la page possible (API `Find`, runtime récent) ?
+pub fn find_supported(view: &WebView) -> bool {
+    view.webview().cast::<ICoreWebView2_28>().is_ok()
+}
+
+/// Lance (ou relance) la recherche de `term`, sans la barre d'Edge
+/// (`SuppressDefaultFindDialog`), toutes les occurrences surlignées.
+/// Le nombre de résultats revient par `UserEvent::FindCount`.
+pub fn find_start(view: &WebView, term: &str) {
+    crate::crash::crumb("wv:find_start");
+    // SAFETY : WebView et environnement vivants (wry), interfaces obtenues
+    // par `cast` vérifié ; gestionnaire de fin à usage unique, sans état ;
+    // thread UI.
+    let _ = unsafe {
+        view.webview().cast::<ICoreWebView2_28>().and_then(|core| {
+            let options = view.environment().cast::<ICoreWebView2Environment15>()?.CreateFindOptions()?;
+            options.SetFindTerm(&HSTRING::from(term))?;
+            options.SetSuppressDefaultFindDialog(true)?;
+            options.SetShouldHighlightAllMatches(true)?;
+            options.SetIsCaseSensitive(false)?;
+            let done = webview2_com::FindStartCompletedHandler::create(Box::new(|_| Ok(())));
+            core.Find()?.Start(&options, &done)
+        })
+    };
+}
+
+/// Résultat suivant (`forward`) ou précédent.
+pub fn find_step(view: &WebView, forward: bool) {
+    crate::crash::crumb("wv:find_step");
+    // SAFETY : comme `find_start`.
+    let _ = unsafe {
+        view.webview().cast::<ICoreWebView2_28>().and_then(|core| {
+            let find = core.Find()?;
+            if forward { find.FindNext() } else { find.FindPrevious() }
+        })
+    };
+}
+
+/// Fin de la recherche (surlignage retiré).
+pub fn find_stop(view: &WebView) {
+    crate::crash::crumb("wv:find_stop");
+    // SAFETY : comme `find_start`.
+    let _ = unsafe { view.webview().cast::<ICoreWebView2_28>().and_then(|core| core.Find()?.Stop()) };
+}
+
+/// Nombre de résultats et résultat actif de la recherche → barre de Nyx.
+fn install_find_hooks(core: &ICoreWebView2, tab: TabId, proxy: &EventLoopProxy<UserEvent>, hooks: &mut Hooks) {
+    // SAFETY : WebView vivante (wry), `cast` vérifié ; gestionnaires sur le
+    // thread UI, retirés par `hooks` (interface gardée par la fermeture).
+    unsafe {
+        let Ok(find) = core.cast::<ICoreWebView2_28>().and_then(|c| c.Find()) else { return };
+        let read = |f: &ICoreWebView2Find| {
+            let (mut active, mut count) = (0i32, 0i32);
+            let _ = f.ActiveMatchIndex(&mut active);
+            let _ = f.MatchCount(&mut count);
+            (active, count)
+        };
+        let (count_proxy, active_proxy) = (proxy.clone(), proxy.clone());
+        let mut token = 0i64;
+        let on_count = FindMatchCountChangedEventHandler::create(Box::new(move |sender, _| {
+            if let Some(f) = sender {
+                let (active, count) = read(&f);
+                let _ = count_proxy.send_event(UserEvent::FindCount { tab, active, count });
+            }
+            Ok(())
+        }));
+        if find.add_MatchCountChanged(&on_count, &mut token).is_ok() {
+            let (obj, t) = (find.clone(), token);
+            hooks.removers.push(Box::new(move || {
+                let _ = obj.remove_MatchCountChanged(t);
+            }));
+        }
+        let on_active = FindActiveMatchIndexChangedEventHandler::create(Box::new(move |sender, _| {
+            if let Some(f) = sender {
+                let (active, count) = read(&f);
+                let _ = active_proxy.send_event(UserEvent::FindCount { tab, active, count });
+            }
+            Ok(())
+        }));
+        if find.add_ActiveMatchIndexChanged(&on_active, &mut token).is_ok() {
+            let (obj, t) = (find.clone(), token);
+            hooks.removers.push(Box::new(move || {
+                let _ = obj.remove_ActiveMatchIndexChanged(t);
+            }));
+        }
+    }
 }
 
 // ── Téléchargements de Nyx (`telechargements`) ─────────────────────────

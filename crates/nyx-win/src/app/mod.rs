@@ -28,6 +28,8 @@ mod messages;
 /// Onglets : session, privés, fermés récemment, suggestions, vue des onglets.
 mod onglets;
 mod pw_import;
+/// Recherche dans la page : barre de Nyx (Ctrl+F), jamais celle d'Edge.
+mod recherche;
 /// Paramètres en catégories : page, recherche, mots de passe, splash.
 mod reglages;
 /// Animation d'ouverture au démarrage (calque dans le chrome).
@@ -87,6 +89,8 @@ pub enum UserEvent {
     DownloadState { id: u32, state: crate::telechargements::State },
     /// Ctrl+molette dans une page (`content_ipc::ZOOM_JS`) : zoom de Nyx.
     Zoom { tab: TabId, dir: i8 },
+    /// Recherche dans la page : résultat actif et nombre de résultats.
+    FindCount { tab: TabId, active: i32, count: i32 },
     Shortcut(Shortcut),
     /// Action interne autorisée (page interne émettrice, `security::decide`).
     Action { tab: TabId, action: Action },
@@ -235,6 +239,9 @@ struct App {
     site_perms: std::collections::HashMap<(String, crate::demandes::Ask), bool>,
     /// Téléchargements de la session (page `nyx://telechargements`).
     downloads: crate::telechargements::List,
+    /// Barre de recherche dans la page (`app::recherche`).
+    find: Option<recherche::Open>,
+    next_find: u32,
     /// Console en lecture seule : tampon par onglet.
     consoles: std::collections::HashMap<TabId, crate::console::Log>,
     /// Derniers instantanés du DOM (« Voir le code source »).
@@ -329,6 +336,8 @@ pub fn run() -> Result<(), String> {
         next_ctx: 0,
         site_perms: std::collections::HashMap::new(),
         downloads: crate::telechargements::List::default(),
+        find: None,
+        next_find: 0,
         consoles: std::collections::HashMap::new(),
         snapshots: crate::source::Snapshots::default(),
         updater: crate::update::Updater::default(),
@@ -513,7 +522,8 @@ impl App {
         }
         let prompt = if self.prompt.is_some() { chrome::PROMPT_HEIGHT } else { 0.0 };
         let banner = if self.vault.is_some() && self.updater.banner().is_some() { chrome::BANNER_HEIGHT } else { 0.0 };
-        chrome::HEIGHT + prompt + banner
+        let find = if self.find.is_some() { chrome::FIND_HEIGHT } else { 0.0 };
+        chrome::HEIGHT + prompt + banner + find
     }
 
     /// Zone de contenu (sous le chrome), en pixels logiques.
@@ -578,6 +588,9 @@ impl App {
 
     fn select(&mut self, id: TabId) {
         self.ctx_close();
+        if self.tabs.active_id() != Some(id) {
+            self.close_find();
+        }
         // Onglet restauré en sommeil : sa WebView naît maintenant.
         if !self.wake(id) {
             return;
@@ -596,6 +609,7 @@ impl App {
 
     fn close(&mut self, id: TabId) {
         self.ctx_close();
+        self.close_find_for(id);
         // Question liée à cet onglet (site dangereux, dialogue) : sans objet.
         if self.prompt.as_ref().is_some_and(|p| p.kind.tab() == Some(id)) {
             self.prompt = None;
@@ -688,6 +702,7 @@ impl App {
             }
             UserEvent::DownloadStarted { id, name, path } => self.on_download_started(id, name, path),
             UserEvent::DownloadState { id, state } => self.on_download_state(id, state),
+            UserEvent::FindCount { tab, active, count } => self.on_find_count(tab, active, count),
             UserEvent::Zoom { tab, dir } => {
                 let cmd = match dir {
                     d if d > 0 => crate::menu::MenuCmd::ZoomIn,
@@ -838,6 +853,10 @@ impl App {
             // Menu du clic droit (`app::ctxmenu`).
             ChromeMsg::CtxItem { id, item } => self.on_ctx_item(id, item),
             ChromeMsg::CtxClose => self.ctx_close(),
+            // Recherche dans la page (`app::recherche`).
+            ChromeMsg::Find { text } => self.on_find_text(&text),
+            ChromeMsg::FindStep { forward } => self.on_find_step(forward),
+            ChromeMsg::FindClose => self.close_find(),
         }
         true
     }
@@ -876,6 +895,9 @@ impl App {
             Shortcut::TabGrid => self.toggle_grid(),
             Shortcut::Reader => self.open_reader(),
             Shortcut::Downloads => self.open_downloads_page(),
+            Shortcut::Find => self.open_find(),
+            Shortcut::FindNext => self.on_find_step(true),
+            Shortcut::FindPrevious => self.on_find_step(false),
             Shortcut::ZoomIn => self.zoom_active(crate::menu::MenuCmd::ZoomIn),
             Shortcut::ZoomOut => self.zoom_active(crate::menu::MenuCmd::ZoomOut),
             Shortcut::ZoomReset => self.zoom_active(crate::menu::MenuCmd::ZoomReset),
@@ -914,6 +936,7 @@ impl App {
             overlay: self.overlay.clone(),
             menu: self.menu_view(),
             ctx: self.ctx.as_ref().map(|c| c.view.clone()),
+            find: self.find_view(),
             capsule_cmd: paths::START_CAPSULE_CMD,
             update: self.vault.as_ref().and(self.updater.banner()),
             has_update: self.vault.is_some() && self.updater.manifest().is_some(),

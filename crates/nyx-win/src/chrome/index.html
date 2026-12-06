@@ -70,6 +70,15 @@
   <button id="update-later" class="pill">Plus tard</button>
   <button id="update-ok" class="pill primary"></button>
 </div>
+<!-- Recherche dans la page (Ctrl+F) : barre de Nyx, jamais celle d'Edge. -->
+<div id="find" role="search" aria-label="Rechercher dans la page" hidden>
+  <input id="find-input" type="text" autocomplete="off" spellcheck="false" maxlength="500"
+         placeholder="Rechercher dans la page" aria-label="Rechercher dans la page">
+  <span id="find-count" aria-live="polite"></span>
+  <button id="find-prev" class="btn" type="button" title="Précédent (Maj+Entrée)" aria-label="Résultat précédent">&#x2191;</button>
+  <button id="find-next" class="btn" type="button" title="Suivant (Entrée)" aria-label="Résultat suivant">&#x2193;</button>
+  <button id="find-close" class="btn" type="button" title="Fermer (Échap)" aria-label="Fermer la recherche">&#x2715;</button>
+</div>
 <div id="progress" aria-hidden="true"></div>
 
 <!-- Onglets (onglets.js) : suggestions, annonce « Onglet fermé », grille. -->

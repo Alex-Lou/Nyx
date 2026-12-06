@@ -19,6 +19,11 @@ pub enum Shortcut {
     TabGrid,
     /// Ctrl+J : page des téléchargements de Nyx (jamais le panneau d'Edge).
     Downloads,
+    /// Ctrl+F : barre de recherche de Nyx (jamais celle d'Edge).
+    Find,
+    /// F3 / Maj+F3 : résultat suivant / précédent.
+    FindNext,
+    FindPrevious,
     /// Ctrl+plus / Ctrl+moins / Ctrl+0 : zoom de la page, par Nyx (le zoom
     /// du moteur, et sa bulle « 110 % », est coupé).
     ZoomIn,
@@ -47,6 +52,8 @@ const VK_F6: u32 = 0x75;
 const VK_A: u32 = 0x41;
 const VK_F9: u32 = 0x78;
 const VK_J: u32 = 0x4A;
+const VK_F: u32 = 0x46;
+const VK_F3: u32 = 0x72;
 const VK_L: u32 = 0x4C;
 const VK_N: u32 = 0x4E;
 const VK_T: u32 = 0x54;
@@ -71,6 +78,9 @@ pub fn shortcut(vk: u32, ctrl: bool, shift: bool) -> Option<Shortcut> {
         (VK_T, true, true) => Some(Shortcut::ReopenClosed),
         (VK_A, true, true) => Some(Shortcut::TabGrid),
         (VK_J, true, false) => Some(Shortcut::Downloads),
+        (VK_F, true, false) => Some(Shortcut::Find),
+        (VK_F3, false, false) => Some(Shortcut::FindNext),
+        (VK_F3, false, true) => Some(Shortcut::FindPrevious),
         // Maj permise : « + » se tape avec Maj sur bien des claviers.
         (VK_OEM_PLUS | VK_ADD, true, _) => Some(Shortcut::ZoomIn),
         (VK_OEM_MINUS | VK_SUBTRACT, true, _) => Some(Shortcut::ZoomOut),
@@ -101,6 +111,10 @@ mod tests {
         assert_eq!(shortcut(VK_F9, false, false), Some(Shortcut::Reader));
         assert_eq!(shortcut(VK_J, true, false), Some(Shortcut::Downloads));
         assert_eq!(shortcut(VK_J, false, false), None);
+        assert_eq!(shortcut(VK_F, true, false), Some(Shortcut::Find));
+        assert_eq!(shortcut(VK_F, false, false), None, "f tapé dans la page");
+        assert_eq!(shortcut(VK_F3, false, false), Some(Shortcut::FindNext));
+        assert_eq!(shortcut(VK_F3, false, true), Some(Shortcut::FindPrevious));
         for (vk, shift) in [(VK_OEM_PLUS, false), (VK_OEM_PLUS, true), (VK_ADD, false)] {
             assert_eq!(shortcut(vk, true, shift), Some(Shortcut::ZoomIn));
         }

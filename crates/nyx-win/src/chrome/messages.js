@@ -149,7 +149,7 @@
     // Sous la barre (et la question, le bandeau de mise à jour s'ils sont là).
     function placeToast() {
         let top = 0;
-        for (const id of ['strip', 'bar', 'prompt', 'update']) {
+        for (const id of ['strip', 'bar', 'prompt', 'update', 'find']) {
             const el = $(id);
             if (el && !el.hidden) top = Math.max(top, el.getBoundingClientRect().bottom);
         }

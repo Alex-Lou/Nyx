@@ -160,6 +160,13 @@ pub enum ChromeMsg {
     CtxItem { id: u32, item: crate::ctxmenu::CtxCmd },
     /// Menu fermé sans choix (Échap, clic à côté).
     CtxClose,
+    // ── Recherche dans la page (`app::recherche`) ───────────────────────
+    /// Texte cherché (vide : surlignage retiré).
+    Find { text: String },
+    /// Résultat suivant (`forward`) ou précédent.
+    FindStep { forward: bool },
+    /// Barre de recherche fermée (Échap, ✕).
+    FindClose,
 }
 
 impl ChromeMsg {
@@ -215,6 +222,18 @@ impl PromptView {
     pub fn yes_no(id: u32, text: String) -> Self {
         Self { id, text, yes: "Oui".into(), no: Some("Non".into()), input: None, login: false }
     }
+}
+
+/// Barre de recherche dans la page (à la place de celle d'Edge) : `id`
+/// change à chaque ouverture (le champ reprend alors le focus), résultat
+/// actif et nombre de résultats tels que rendus par WebView2.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FindView {
+    pub id: u32,
+    pub active: i32,
+    pub count: i32,
+    /// Une recherche est en cours (texte non vide).
+    pub searched: bool,
 }
 
 /// État de la capsule WSL tel qu'affiché.
@@ -378,6 +397,8 @@ pub struct ChromeState {
     pub menu: Option<MenuView>,
     /// Menu du clic droit ouvert (`None` : fermé).
     pub ctx: Option<crate::ctxmenu::CtxView>,
+    /// Barre de recherche dans la page (`None` : fermée).
+    pub find: Option<FindView>,
     /// Commande à lancer si la capsule est injoignable.
     pub capsule_cmd: &'static str,
     /// Bandeau « Nyx vX est disponible » (`None` : masqué).
