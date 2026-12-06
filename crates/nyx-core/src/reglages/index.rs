@@ -152,6 +152,14 @@ pub const ENTRIES: &[Entry] = &[
     },
     // ── Navigation ───────────────────────────────────────────────────────
     Entry {
+        id: "navigation.defaut",
+        category: "navigation",
+        title: "Navigateur par défaut",
+        desc: "Nyx ouvre tous les liens du téléphone.",
+        keywords: &["defaut", "par defaut", "liens", "ouvrir avec", "navigateur", "chrome"],
+        on: ANDROID,
+    },
+    Entry {
         id: "navigation.moteur",
         category: "navigation",
         title: "Moteur de recherche",

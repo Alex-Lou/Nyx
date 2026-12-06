@@ -14,6 +14,7 @@ import android.widget.RadioButton
 import android.widget.RadioGroup
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.SwitchCompat
 import com.google.android.material.button.MaterialButton
@@ -40,6 +41,12 @@ import java.util.Locale
  * Rust).
  */
 class SettingsActivity : AppCompatActivity() {
+
+    /** Dialogue système « navigateur par défaut » : statut relu au retour. */
+    private val defaultBrowserLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { refreshDefaultBrowser() }
+    private var defaultBrowserNote: TextView? = null
+    private var defaultBrowserButton: TextView? = null
 
     private lateinit var content: LinearLayout
     private lateinit var scroll: ScrollView
@@ -257,6 +264,14 @@ class SettingsActivity : AppCompatActivity() {
     /** Moteur, accueil, onglets, version ordinateur, vidéo, barre, gestes, données, applis web. */
     private fun buildNavigation(body: LinearLayout) {
         val pad = NyxUi.dp(this, 16)
+        val defaultBox = block(body, "navigation.defaut")
+        defaultBox.addView(NyxUi.section(this, getString(R.string.settings_default_browser)))
+        defaultBrowserNote = noteView("").also { defaultBox.addView(it) }
+        defaultBrowserButton = NyxUi.textButton(this, getString(R.string.settings_default_browser_set)) {
+            runCatching { defaultBrowserLauncher.launch(DefaultBrowser.requestIntent(this)) }
+                .onFailure { runCatching { startActivity(android.content.Intent(android.provider.Settings.ACTION_SETTINGS)) } }
+        }.also { defaultBox.addView(it) }
+        refreshDefaultBrowser()
         val engineBox = block(body, "navigation.moteur")
         engineBox.addView(NyxUi.section(this, getString(R.string.settings_search)))
         engines = RadioGroup(this).apply {
@@ -417,6 +432,20 @@ class SettingsActivity : AppCompatActivity() {
         setPadding(pad, pad / 2, pad, pad / 2)
         NyxTheme.tint(this, NyxTheme.of(this@SettingsActivity))
         setOnCheckedChangeListener { _, checked -> if (!applying) onChange(checked) }
+    }
+
+    /** Statut « navigateur par défaut » (relu au retour des Réglages Android). */
+    private fun refreshDefaultBrowser() {
+        val isDefault = DefaultBrowser.isDefault(this)
+        defaultBrowserNote?.text = getString(
+            if (isDefault) R.string.settings_default_browser_yes else R.string.settings_default_browser_no,
+        )
+        defaultBrowserButton?.visibility = if (isDefault) View.GONE else View.VISIBLE
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshDefaultBrowser()
     }
 
     /** Explication atténuée sous un réglage. */

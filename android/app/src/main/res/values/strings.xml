@@ -92,6 +92,10 @@
     <!-- Réglages -->
     <string name="settings_title">Réglages</string>
     <string name="settings_search">Moteur de recherche</string>
+    <string name="settings_default_browser">Navigateur par défaut</string>
+    <string name="settings_default_browser_yes">Nyx ouvre tous les liens du téléphone.</string>
+    <string name="settings_default_browser_no">Les liens des autres applis s\'ouvrent encore ailleurs.</string>
+    <string name="settings_default_browser_set">Faire de Nyx le navigateur par défaut</string>
     <string name="settings_home">Page d\'accueil</string>
     <string name="settings_home_hint">Vide = Nouvel onglet</string>
     <string name="settings_privacy">Confidentialité</string>
