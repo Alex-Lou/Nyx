@@ -510,6 +510,10 @@ class MainActivity : AppCompatActivity() {
         menu.add(MENU_FIND, R.string.find_in_page, GROUP_PAGE)
         // Envoyer à un appareil lié (cf. SendTab).
         menu.add(MENU_SEND_TAB, R.string.send_tab_menu, GROUP_PAGE).enabled(canStar && tab?.isPrivate != true)
+        // Famille WuOS : seulement si le vrai WuCiné est installé, jamais en privé.
+        if (tab != null && !tab.isPrivate && canStar && WuCine.available(this)) {
+            menu.add(MENU_WUCINE, R.string.wucine_menu, GROUP_PAGE)
+        }
         menu.add(MENU_DESKTOP, R.string.menu_desktop, GROUP_PAGE)
             .checkable(tab?.desktop == true)
             .enabled(tab != null)
@@ -544,6 +548,7 @@ class MainActivity : AppCompatActivity() {
                 MENU_PRIVATE_TAB -> openTab(null, isPrivate = true)
                 MENU_FIND -> openFindBar()
                 MENU_SEND_TAB -> tab?.let { SendTab.show(this, it.pageUrl, it.title) }
+                MENU_WUCINE -> tab?.let { t -> t.webViewOrNull?.let { WuCine.send(this, t, it) } }
                 MENU_DESKTOP -> toggleDesktop()
                 MENU_READER -> tab?.let { ReaderMode.open(this, it) }
                 MENU_NO_DARKEN -> tab?.let { SiteDarkening.toggleSite(this, it.webView, it.pageUrl, it.isPrivate) }
@@ -1455,6 +1460,7 @@ class MainActivity : AppCompatActivity() {
         const val MENU_ADD_HOME = 50
         const val MENU_REOPEN_CLOSED = 51
         const val MENU_SEND_TAB = 41
+        const val MENU_WUCINE = 52
 
         // Groupes du menu principal (séparateur entre deux groupes).
         const val GROUP_UPDATE = 0

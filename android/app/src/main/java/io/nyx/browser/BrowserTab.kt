@@ -49,6 +49,9 @@ class BrowserTab(webView: WebView? = null, val isPrivate: Boolean = false) {
      * modifiable) jusqu'à la prochaine navigation.
      */
     var addressOverride: String? = null
+
+    /** Flux vidéo vu par la page (manifeste HLS/DASH ou .mp4), cf. [WuCine]. */
+    @Volatile var seenStream: String? = null
     var title: String = ""
     var progress: Int = 100
 

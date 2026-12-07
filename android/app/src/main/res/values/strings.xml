@@ -124,6 +124,8 @@
     <string name="wuos_pw_empty">aucun mot de passe dans le coffre de Nyx</string>
     <string name="wuos_pw_too_big">trop de mots de passe pour un seul envoi (plus de 512 Ko)</string>
     <string name="wuos_pw_unreachable">WuOS n\'a pas répondu</string>
+    <string name="wucine_menu">Regarder ensemble dans WuCiné</string>
+    <string name="wucine_unavailable">WuCiné n\'a pas pu s\'ouvrir</string>
     <string name="settings_default_browser">Navigateur par défaut</string>
     <string name="settings_default_browser_yes">Nyx ouvre tous les liens du téléphone.</string>
     <string name="settings_default_browser_no">Les liens des autres applis s\'ouvrent encore ailleurs.</string>

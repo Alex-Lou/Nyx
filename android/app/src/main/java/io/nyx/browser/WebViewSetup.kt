@@ -1164,6 +1164,7 @@ class WebViewSetup(
             DataSaver.intercept(tab, request)?.let { return it }
             if (request.isForMainFrame) {
                 NyxGuardAndroid.resetPage(tab)
+                tab.seenStream = null
                 // Pays bloqué / dark web : jamais, même par l'historique ou
                 // une session restaurée (aucune entrée, aucune sortie).
                 if (NyxCore.loaded && NyxCore.guardHardBlock(uri.toString()).orEmpty().isNotEmpty()) {
@@ -1179,7 +1180,11 @@ class WebViewSetup(
             val dest = headers["Sec-Fetch-Dest"] ?: headers["sec-fetch-dest"] ?: ""
             // Source = page de premier niveau de l'onglet (tiers / premier,
             // « Autoriser ce site ») : la WebView ne donne pas le cadre.
-            val decision = NyxCore.safeBlockResponse(uri.toString(), tab.pageUrl, accept, dest) ?: return null
+            val decision = NyxCore.safeBlockResponse(uri.toString(), tab.pageUrl, accept, dest) ?: run {
+                // Requête gardée : peut-être le flux vidéo de la page (WuCiné).
+                WuCine.observe(tab, uri)
+                return null
+            }
             NyxGuardAndroid.count(tab)
             return if (decision.isEmpty()) blockedResponse() else NyxGuardAndroid.redirectResponse(decision) ?: blockedResponse()
         }

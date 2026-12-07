@@ -17,6 +17,8 @@
          Android 11+ cache le lanceur WuOS (thème + mise à jour de secours). -->
     <queries>
         <package android:name="app.wuos" />
+        <!-- Famille WuOS : « Regarder ensemble dans WuCiné ». -->
+        <package android:name="app.wucine" />
         <!-- Importer depuis un autre navigateur : boutons « Ouvrir Chrome, Opera… »
              affichés seulement si le navigateur est installé. -->
         <package android:name="com.android.chrome" />
