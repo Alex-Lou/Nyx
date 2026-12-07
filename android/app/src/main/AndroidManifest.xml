@@ -19,6 +19,8 @@
         <package android:name="app.wuos" />
         <!-- Famille WuOS : « Regarder ensemble dans WuCiné ». -->
         <package android:name="app.wucine" />
+        <!-- Famille WuOS : fichiers téléchargés ouverts dans Fold-Up. -->
+        <package android:name="app.foldup" />
         <!-- Importer depuis un autre navigateur : boutons « Ouvrir Chrome, Opera… »
              affichés seulement si le navigateur est installé. -->
         <package android:name="com.android.chrome" />

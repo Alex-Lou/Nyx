@@ -142,9 +142,8 @@ class DownloadsActivity : AppCompatActivity() {
                 reload()
                 return@resolve
             }
-            val intent = Intent(Intent.ACTION_VIEW)
-                .setDataAndType(uri, mime)
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            // Famille WuOS : Fold-Up s'il est là, sinon le choix d'Android.
+            val intent = FoldUp.viewIntent(this, uri, mime)
             try {
                 startActivity(intent)
             } catch (x: ActivityNotFoundException) {
