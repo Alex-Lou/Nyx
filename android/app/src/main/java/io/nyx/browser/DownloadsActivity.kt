@@ -143,7 +143,7 @@ class DownloadsActivity : AppCompatActivity() {
                 return@resolve
             }
             // Famille WuOS : Fold-Up s'il est là, sinon le choix d'Android.
-            val intent = FoldUp.viewIntent(this, uri, mime)
+            val intent = FoldUp.viewIntent(this, uri, mime, e.name)
             try {
                 startActivity(intent)
             } catch (x: ActivityNotFoundException) {

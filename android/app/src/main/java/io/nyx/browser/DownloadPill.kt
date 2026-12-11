@@ -169,7 +169,7 @@ object DownloadPill {
                 val mime = runCatching { dm.getMimeTypeForDownloadedFile(id) }.getOrNull() ?: "*/*"
                 if (uri != null) {
                     // Famille WuOS : Fold-Up s'il est là, sinon le choix d'Android.
-                    val view = FoldUp.viewIntent(activity, uri, mime)
+                    val view = FoldUp.viewIntent(activity, uri, mime, name)
                     try {
                         activity.startActivity(view)
                         removeCallbacks(hide)

@@ -14,6 +14,7 @@ import android.os.Build
  */
 object FoldUp {
     private const val PACKAGE = "app.foldup"
+    private const val TORRENT_MIME = "application/x-bittorrent"
     /** Certificat de signature de Fold-Up (transmis par la session WuOS). */
     private const val CERT_SHA256 = "b19579a814360e69dc82b749149e11d1dab0ee647ed1ec8a8a9fa99f3d63aa66"
 
@@ -38,11 +39,16 @@ object FoldUp {
      * Intention « ouvrir ce fichier » : vers Fold-Up s'il est là et le
      * prend en charge, sinon l'intention habituelle (choix d'Android).
      */
-    fun viewIntent(context: Context, uri: Uri, mime: String): Intent {
+    fun viewIntent(context: Context, uri: Uri, mime: String, name: String = ""): Intent {
+        // .torrent servi en « octet-stream » : type réel, pour que WuTorrent
+        // (ou le client torrent choisi) le reconnaisse.
+        val torrent = name.endsWith(".torrent", ignoreCase = true) || mime == TORRENT_MIME
+        val type = if (torrent) TORRENT_MIME else mime
         val view = Intent(Intent.ACTION_VIEW)
-            .setDataAndType(uri, mime)
+            .setDataAndType(uri, type)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        if (genuine(context)) {
+        // Un torrent va au client torrent (choix d'Android), pas à Fold-Up.
+        if (!torrent && genuine(context)) {
             val toFoldUp = Intent(view).setPackage(PACKAGE)
             if (toFoldUp.resolveActivity(context.packageManager) != null) return toFoldUp
         }
