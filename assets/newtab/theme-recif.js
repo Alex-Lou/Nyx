@@ -57,7 +57,7 @@ void main(){
   float kind = aD.y, u = aD.z, v = aD.w, ex = E.x, ph = D.w, s = 0.;
   vec3 hue = mix(uA, uB, E.z), q = vec3(0.), col = hue; float sz = 1., a = .3, roll = E.y * .25, qv = .014;
 `;
-    const CLOSE = boost => `
+    const CLOSE = (boost, thick) => `
   q += vec3(sin(uT * 47. + aR * 40.), sin(uT * 53. + aR * 70.), sin(uT * 59. + aR * 20.)) * qv * ex;   // frémissement
   vec3 p = F.xyz + orient(q * F.w, D.xyz, roll);
   float rp = wave(p, uRip, 2.6), pu = pulses(p);
@@ -70,7 +70,7 @@ void main(){
     p = uBar.xyz + vec3(c * rel.x - sn * rel.z, rel.y * (1. - k * .5), sn * rel.x + c * rel.z) * (1. - k);
     col = mix(col, uHi, k * .8); a *= (1. + k) * (1. - smoothstep(.82, 1., k)); sz *= 1. - k * .4; }
   if (uLight > .5) { col = mix(col, uHi, .35); a = min(1., a * 2.2); } else a *= ${boost};
-  emit(p, sz, col, a); }`;
+  emit(p, sz * ${thick.toFixed(2)}, col, a); }`;
 
     // ── Espèces ──────────────────────────────────────────────────────────
     // tpl(rnd) → [[genre, u, v], …] (pour le banc : éléments clés d'abord).
@@ -589,15 +589,31 @@ vec2 tri(vec2 A, vec2 T, vec2 C, float u){ float e = u * 3.; return e < 1. ? mix
     for (const id in SP) SP[id].per = SP[id].tpl(Math.random).length;
 
     // Population → nombre d'individus par espèce ; le banc prend le reste du budget.
+    // Téléphone : au plus 3 espèces en plus des sardines et des raies, et au
+    // moins 16 sardines (on retire alors d'abord une raie, puis des individus).
+    const PHONE_SPECIES = 3, PHONE_SCHOOL_MIN = 16;
     function plan(pop) {
-        const n = {}; let used = SNOW;
+        const n = {}; let kinds = 0;
         for (const id in SP) {
             const sp = SP[id];
             if (sp.school) continue;
             n[id] = clamp(pop[id] | 0, 0, sp.max);
-            used += n[id] * sp.per;
+            if (phone && n[id] && !sp.path && ++kinds > PHONE_SPECIES) n[id] = 0;
         }
-        n.sardine = pop.sardine === false ? 0 : clamp(Math.floor((BUDGET - used) / (SP.sardine.per * B)) * B, 0, SCHOOL_MAX);
+        const school = () => {
+            let used = SNOW;
+            for (const id in n) if (id !== 'sardine') used += n[id] * SP[id].per;
+            return pop.sardine === false ? 0 : clamp(Math.floor((BUDGET - used) / (SP.sardine.per * B)) * B, 0, SCHOOL_MAX);
+        };
+        if (phone && pop.sardine !== false) {
+            while (school() < PHONE_SCHOOL_MIN) {
+                let worst = null;                          // l'espèce la plus coûteuse perd un individu
+                for (const id in n) if (id !== 'sardine' && n[id] && (!worst || SP[id].per > SP[worst].per)) worst = id;
+                if (!worst) break;
+                n[worst]--;
+            }
+        }
+        n.sardine = school();
         return n;
     }
     // Populations prêtes (le banc complète toujours le budget).
@@ -607,30 +623,49 @@ vec2 tri(vec2 A, vec2 T, vec2 C, float u){ float e = u * 3.; return e < 1. ? mix
         abysses: { label: 'Abysses', sardine: true, lanterne: 3, ruban: 2, manta: 1, deep: true },
         large: { label: 'Grand large', sardine: true, requin: 3, tortue: 2, lune: 1, manta: 2 },
     };
-    const POP_KEY = 'nyx.recif.pop';
-    // Population enregistrée : nom d'une population prête, ou espèces cochées (JSON).
-    function savedPop() {
-        let v = null;
-        try { v = localStorage.getItem(POP_KEY); } catch (_) { /* stockage indisponible */ }
-        if (v && POPS[v]) return POPS[v];
-        try { const o = v && JSON.parse(v); if (o && typeof o === 'object') return o; } catch (_) { /* valeur illisible */ }
-        return POPS.banc;
+    const POP_KEY = 'nyx.recif.pop', LAST_KEY = 'nyx.recif.last', DEFAULT_POP = 'recif';
+    const store = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (_) { /* stockage indisponible */ } return null; };
+    // « Surprise » : une population prête tirée au hasard, différente de la dernière montrée.
+    function surprise() {
+        const last = store(LAST_KEY), names = Object.keys(POPS).filter(k => k !== last);
+        const k = names[Math.floor(Math.random() * names.length)];
+        store(LAST_KEY, k);
+        return k;
     }
+    // Choix enregistré : nom d'une population prête, « surprise », ou espèces cochées (JSON).
+    function savedChoice() { return store(POP_KEY) || DEFAULT_POP; }
+    function resolvePop(v) {
+        if (v === 'surprise') return POPS[surprise()];
+        if (POPS[v]) return POPS[v];
+        if (v && typeof v === 'object') return v;
+        try { const o = JSON.parse(v); if (o && typeof o === 'object') return o; } catch (_) { /* valeur illisible */ }
+        return POPS[DEFAULT_POP];
+    }
+    const savedPop = () => resolvePop(savedChoice());
     NT.recif = {
         POPS,
         species: () => Object.keys(SP).map(id => ({ id, label: SP[id].label, def: SP[id].school ? 1 : SP[id].def, per: SP[id].per, school: !!SP[id].school })),
-        plan: pop => plan(typeof pop === 'string' ? POPS[pop] || POPS.banc : pop),
+        plan: pop => plan(typeof pop === 'string' ? POPS[pop] || POPS[DEFAULT_POP] : pop),
         budget: BUDGET,
-        // Nom d'une population prête, ou { sardine: bool, <espèce>: nombre, deep?: bool }.
+        choice: savedChoice,
+        // Nom d'une population prête, « surprise », ou { sardine: bool, <espèce>: nombre, deep?: bool }.
+        // Enregistré, et appliqué tout de suite si le Récif est affiché.
         set(pop) {
-            try { localStorage.setItem(POP_KEY, typeof pop === 'string' ? pop : JSON.stringify(pop)); } catch (_) { /* stockage indisponible */ }
-            const sc = NT.current() === 'recif' && NT.stage3d.scene;
-            return sc && sc.setPopulation ? sc.setPopulation(typeof pop === 'string' ? POPS[pop] || POPS.banc : pop) : plan(savedPop());
+            store(POP_KEY, typeof pop === 'string' ? pop : JSON.stringify(pop));
+            const p = resolvePop(pop), sc = NT.current() === 'recif' && NT.stage3d.scene;
+            return sc && sc.setPopulation ? sc.setPopulation(p) : plan(p);
         },
+    };
+    // Pastilles du sélecteur d'ambiance (picker.js) sous la vignette du Récif.
+    const OPTIONS = {
+        label: 'Population',
+        items: [...Object.keys(POPS).map(id => ({ id, label: POPS[id].label })), { id: 'surprise', label: 'Surprise' }],
+        get: () => { const c = savedChoice(); return POPS[c] || c === 'surprise' ? c : null; },
+        set: id => { NT.recif.set(id); },
     };
 
     NT.scene3d({
-        id: 'recif', name: 'Récif lumineux', seed: 23,
+        id: 'recif', name: 'Récif lumineux', seed: 23, options: OPTIONS,
         hint: 'Touche l\'eau : le banc tourbillonne autour du doigt · écris une recherche, les poissons accourent',
         thumb(g, s, p) {
             // Raie vue de dessous au fond, banc en arc devant.
@@ -696,7 +731,7 @@ vec2 tri(vec2 A, vec2 T, vec2 C, float u){ float e = u * 3.; return e < 1. ? mix
                         vx[i] = .6 + rnd() * .2; vy[i] = (rnd() - .5) * .1; vz[i] = (rnd() - .5) * .2;
                         hx[i] = 1; hy[i] = 0; hz[i] = 0; ph[i] = rnd() * TAU;
                         vari[i] = rnd() < .2 ? .55 + rnd() * .45 : rnd() * .35;
-                        sc[i] = .3 + rnd() * .1;
+                        sc[i] = (.3 + rnd() * .1) * (phone ? 1.1 : 1);
                         const a = i / NF * TAU * 7.3;
                         ring[i * 3] = .8 + rnd() * .45; ring[i * 3 + 1] = (rnd() - .5) * .8; ring[i * 3 + 2] = a;
                     }
@@ -733,7 +768,7 @@ void main(){
                     const data = new Float32Array(D), b = K.buffer(data);
                     st = this.sp[id] = {
                         mesh: K.mesh([['aD', b, 4, 20, 0], ['aR', b, 1, 20, 16]], data.length / 5),
-                        prog: K.program(G.COMMON + RINGS + sp.pre + OPEN + sp.body + CLOSE(sp.boost || 1.7), G.FRAG_PT),
+                        prog: K.program(G.COMMON + RINGS + sp.pre + OPEN + sp.body + CLOSE(sp.boost || 1.7, phone ? 1.3 : 1), G.FRAG_PT),
                         uF: f32(B * 4), uD: f32(B * 4), uE: f32(B * 4), uX: f32(B * 4), ag: [],
                     };
                     return st;
@@ -748,7 +783,7 @@ void main(){
                         st.ag.length = 0;
                         for (let i = 0; i < n[id]; i++) {
                             const sp = SP[id], g = { i, ph: rnd() * TAU, ex: 0, fl: 0, lk: 0, bend: 0, vari: rnd(),
-                                sc: sp.scale ? sp.scale[0] + rnd() * (sp.scale[1] - sp.scale[0]) : 1,
+                                sc: (sp.scale ? sp.scale[0] + rnd() * (sp.scale[1] - sp.scale[0]) : 1) * (phone ? 1.15 : 1),
                                 x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, hx: rnd() < .5 ? 1 : -1, hy: 0, hz: 0, tx: 0, ty: 0, tz: 0, tt: 0 };
                             if (!sp.path) { this.wander(g, sp); g.x = g.tx; g.y = g.ty; g.z = g.tz; g.tt = 0; this.wander(g, sp); }
                             st.ag.push(g);
@@ -877,7 +912,10 @@ void main(){
                         // Recherche : carrousel lent autour de la barre (anneau incliné).
                         if (fk > .001) {
                             const a = ring[i * 3 + 2] + this.orbitA, r = ring[i * 3];
-                            const tx = b[0] + Math.cos(a) * rx * r, ty = b[1] - .25 + ring[i * 3 + 1] * .6 - Math.sin(a) * .3, tz = b[2] + Math.sin(a) * rz * r;
+                            // Portrait : anneau à plat sous la barre, jamais derrière le titre.
+                            const ty = S.portrait ? b[1] - .75 + ring[i * 3 + 1] * .35 + Math.sin(a) * .15
+                                : b[1] - .25 + ring[i * 3 + 1] * .6 - Math.sin(a) * .3;
+                            const tx = b[0] + Math.cos(a) * rx * r, tz = b[2] + Math.sin(a) * rz * r;
                             fx += ((tx - x) * 1.6 - Math.sin(a) * .9) * fk;
                             fy += (ty - y) * 1.8 * fk;
                             fz += ((tz - z) * 1.6 + Math.cos(a) * .9) * fk;
