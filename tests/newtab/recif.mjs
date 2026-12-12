@@ -10,7 +10,11 @@
 //     si les animations sont réduites ;
 //  3. populations (Banc, Récif varié, Abysses, Grand large, toutes les
 //     espèces) : budget de particules tenu, chaque espèce dessinée sans
-//     erreur, réactions propres (leurre, hippocampe), choix conservé.
+//     erreur, réactions propres (leurre, hippocampe), choix conservé ;
+//     téléphone : au plus 3 espèces en plus, au moins 16 sardines ;
+//  4. sélecteur d'ambiance : pastilles de population sous la vignette du
+//     Récif (survol, doigt), choix appliqué en direct et mémorisé, Surprise ;
+//  5. téléphone : carrousel sous le titre, clavier qui réduit la fenêtre.
 // Exige 0 erreur de console. Captures dans le dossier donné.
 //
 // Usage (depuis la racine du dépôt) :
@@ -237,19 +241,21 @@ for (const [label, opts] of [
       return { n, total: s.budget().total, max: NyxNT.recif.budget, ns: s.ns };
     }, pop);
     await page.waitForTimeout(500);
+    const extra = Object.entries(r.n).filter(([k, v]) => v && k !== 'sardine' && k !== 'manta').length;
+    if (label === 'téléphone') check(extra <= 3 && r.ns >= 16, `téléphone : « ${name} » : ${extra} espèce(s) en plus des sardines et des raies, ${r.ns} sardines (≥ 16)`);
     const ok = r.total <= r.max && (await glError(page)) === 0;
     check(ok, `${label} : population « ${name} » : ${r.total} particules ≤ ${r.max}, banc de ${r.ns} (${Object.entries(r.n).filter(([, v]) => v).map(([k, v]) => k + ' ' + v).join(', ')})`);
   }
   // Réactions propres : le leurre s'allume à chaque lettre, l'hippocampe se retourne vers la barre.
-  await page.evaluate((p) => NyxNT.recif.set(p), all);
+  await page.evaluate(() => NyxNT.recif.set({ sardine: true, lanterne: 2, hippo: 2, ange: 2 }));
   if (label === 'pc') await page.click('.search input[name="q"]'); else await page.tap('.search input[name="q"]');
   await page.waitForTimeout(1500);
   await page.keyboard.type('abc', { delay: 150 });
-  await page.waitForTimeout(400);
+  await page.waitForTimeout(1100);                 // le front de l'impulsion (3,4 unités/s) atteint tout le monde
   const re = await page.evaluate(() => {
     const s = NyxNT.stage3d.scene;
     return { lure: Math.max(...s.sp.lanterne.ag.map((g) => g.fl)), look: Math.max(...s.sp.hippo.ag.map((g) => g.lk)),
-      lit: Math.max(...Object.keys(s.sp).filter((k) => k !== 'sardine').flatMap((k) => s.sp[k].ag.map((g) => g.ex))) };
+      lit: Math.max(...Object.keys(s.sp).filter((k) => k !== 'sardine' && s.n[k]).flatMap((k) => s.sp[k].ag.map((g) => g.ex))) };
   });
   check(re.lure > .3, `${label} : les leurres s'allument à la frappe (${re.lure.toFixed(2)})`);
   check(re.look > 0, `${label} : l'hippocampe se retourne vers la barre (${re.look.toFixed(2)} s)`);
@@ -264,7 +270,77 @@ for (const [label, opts] of [
   await ctx.close();
 }
 
-// ── 5. Mouvement réduit : image fixe ──────────────────────────────────────
+// ── 5. Sélecteur d'ambiance : pastilles de population sous la vignette ──
+for (const [label, opts] of [
+  ['pc', { viewport: { width: 1400, height: 860 } }],
+  ['téléphone', { viewport: { width: 400, height: 860 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true }],
+]) {
+  const { ctx, page, errors } = await open(opts);
+  const tap = (sel) => (label === 'pc' ? page.click(sel) : page.tap(sel));
+  check(await page.evaluate(() => NyxNT.current() === 'meduses' && NyxNT.recif.choice() === 'recif'),
+    `${label} : thème par défaut Méduses, population par défaut « Récif varié »`);
+  await tap('#picker-bubble'); await page.waitForTimeout(500);
+  const row = '.picker-opts[data-for="recif"]';
+  check(!(await page.isVisible(row)), `${label} : pastilles cachées tant que le Récif n'est ni choisi ni survolé`);
+  if (label === 'pc') {
+    await page.hover('.picker-tile[data-id="recif"]'); await page.waitForTimeout(150);
+    check(await page.isVisible(row), 'pc : pastilles visibles au survol de la vignette Récif');
+    await page.hover(`${row} .picker-chip[data-opt="banc"]`); await page.waitForTimeout(400);
+    check(await page.isVisible(row), 'pc : pastilles toujours là en passant de la vignette aux pastilles');
+  } else {
+    await tap('.picker-tile[data-id="recif"]'); await page.waitForTimeout(300);
+    check(await page.isVisible(row), 'téléphone : pastilles visibles une fois le Récif choisi');
+  }
+  const labels = await page.$$eval(`${row} .picker-chip`, (b) => b.map((x) => x.textContent));
+  check(labels.join(' · ') === 'Banc · Récif varié · Abysses · Grand large · Surprise', `${label} : pastilles ${labels.join(' · ')}`);
+  await page.locator(`${row} .picker-chip[data-opt="abysses"]`).click();
+  await page.waitForTimeout(400);
+  let st = await page.evaluate(() => ({ cur: NyxNT.current(), lant: NyxNT.stage3d.scene.n.lanterne, deep: NyxNT.stage3d.scene.deep,
+    saved: localStorage.getItem('nyx.recif.pop'), pressed: document.querySelector('.picker-chip[aria-pressed="true"]')?.dataset.opt }));
+  check(st.cur === 'recif' && st.lant === 3 && st.deep && st.saved === 'abysses' && st.pressed === 'abysses',
+    `${label} : « Abysses » appliqué en direct et mémorisé (${JSON.stringify(st)})`);
+  await page.locator(`${row} .picker-chip[data-opt="surprise"]`).click();
+  await page.waitForTimeout(300);
+  const seen = new Set();
+  for (let k = 0; k < 4; k++) {
+    await page.reload(); await page.waitForFunction(() => window.NyxNT && NyxNT.current());
+    await page.evaluate(() => NyxNT.use('recif'));
+    seen.add(await page.evaluate(() => localStorage.getItem('nyx.recif.last')));
+  }
+  check(seen.size >= 2 && (await page.evaluate(() => localStorage.getItem('nyx.recif.pop'))) === 'surprise',
+    `${label} : « Surprise » tire une population différente à chaque onglet (${[...seen].join(', ')})`);
+  check(errors.length === 0, `${label} : sélecteur sans erreur de console ${errors.slice(0, 3).join(' | ')}`);
+  await ctx.close();
+}
+
+// ── 6. Téléphone : carrousel sous le titre, clavier qui réduit la fenêtre ──
+{
+  const { ctx, page, errors } = await open({ viewport: { width: 400, height: 860 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true });
+  await page.evaluate(() => { NyxNT.recif.set('banc'); NyxNT.use('recif'); });
+  await page.tap('.search input[name="q"]'); await page.waitForTimeout(3500);
+  const above = await page.evaluate(() => {
+    const s = NyxNT.stage3d.scene, r = document.querySelector('.tagline').getBoundingClientRect(), w = new Float32Array(3);
+    let n = 0;
+    for (let i = 0; i < s.ns; i++) { s.toWorld(0, r.bottom, s.uF[i * 4 + 2], w); if (s.uF[i * 4 + 1] > w[1]) n++; }
+    return { n, total: s.ns };
+  });
+  check(above.n <= 2, `téléphone : carrousel sous le titre (${above.n} / ${above.total} poissons à hauteur du titre)`);
+  await page.screenshot({ path: join(out, 'recif-tel-carrousel.png') });
+  // Clavier ouvert : la fenêtre rétrécit, la barre est relue.
+  await page.setViewportSize({ width: 400, height: 470 }); await page.waitForTimeout(600);
+  const kb = await page.evaluate(() => {
+    const s = NyxNT.stage3d.scene, r = document.querySelector('.search').getBoundingClientRect();
+    return { by: s.by, cy: r.top + r.height / 2, H: innerHeight, focusK: s.focusK };
+  });
+  check(Math.abs(kb.by - kb.cy) < 2 && kb.focusK > .5, `téléphone : clavier ouvert (hauteur ${kb.H}) : barre relue (${kb.by.toFixed(0)} ≈ ${kb.cy.toFixed(0)})`);
+  await page.keyboard.type('ab', { delay: 100 }); await page.waitForTimeout(300);
+  await page.screenshot({ path: join(out, 'recif-tel-clavier.png') });
+  await page.setViewportSize({ width: 400, height: 860 }); await page.waitForTimeout(400);
+  check((await glError(page)) === 0 && errors.length === 0, `téléphone : clavier fermé sans erreur ${errors.slice(0, 3).join(' | ')}`);
+  await ctx.close();
+}
+
+// ── 7. Mouvement réduit : image fixe ──────────────────────────────────────
 {
   const { ctx, page, errors } = await open({ viewport: { width: 1400, height: 860 }, reducedMotion: 'reduce' });
   await page.evaluate(() => NyxNT.use('recif'));
