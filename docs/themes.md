@@ -60,39 +60,56 @@ avec des cœurs plus grands et plus foncés (`uInk`).
 
 ## Récif lumineux (`theme-recif.js`)
 
-Un banc de poissons bioluminescents en particules et deux raies manta en
-filaments, vues de dessous, dans la neige marine.
+Un récif de créatures bioluminescentes en particules et filaments
+lumineux, dans la neige marine.
 
-- **Banc** : 64 poissons (48 sur téléphone), comportement calculé en JS
-  (séparation, alignement, cohésion, but errant, tourbillon périodique) ;
-  chaque poisson = 252 particules (coque en méridiens, photophores, caudale
-  fourchue, dorsale, anale, pectorales, sillage, yeux), queue en onde
-  retardée, corps courbé et gîte dans les virages. Uniformes par lots de 16
-  poissons (position + taille, cap + phase de nage, éclat + courbure +
-  teinte + vitesse : 48 `vec4`). Maillage rangé « rang d'abord » : le
-  préfixe tracé par le gouverneur garde chaque poisson entier, en moins dense.
-- **Toucher** : à l'appui, onde de lumière et dispersion ; tant que le doigt
-  reste posé, le banc tourne en anneau autour de lui ; il se reforme au
-  relâcher.
+- **Espèces** : chacune a son poisson type (liste de particules), son
+  programme GLSL (silhouette + nage) et ses uniformes, par lots de 8
+  individus (4 `vec4` : position + taille, cap + phase de nage, éclat +
+  courbure + teinte + vitesse, réaction propre) ; maillages et programmes
+  créés à la première apparition de l'espèce.
+
+  | espèce | particules | nage | réaction à la frappe |
+  |---|---|---|---|
+  | sardine (banc) | 252 | banc (séparation, alignement, cohésion, tourbillon) | s'illumine, frémit, se tourne vers la barre |
+  | raie manta | 2 762 | grandes traversées vues de dessous, battement en onde du corps vers la pointe | bord d'attaque et taches s'allument |
+  | poisson-ange / chirurgien | 604 | lente, corps haut | rayures et voiles (dorsale, anale) qui s'ouvrent |
+  | poisson-clown | 430 | frétillante, pectorales vibrantes | bandes qui s'allument, file vers la barre |
+  | poisson-lune (môle) | 708 | très lente, dorsale et anale qui godillent | taches marbrées qui s'allument |
+  | hippocampe | 446 | droit, dérive et balancement, dorsale vibrante | se retourne vers la barre, queue qui s'enroule |
+  | poisson-lanterne | 518 | lente, en profondeur | leurre allumé à chaque lettre |
+  | requin | 564 | continue, larges boucles | accélère vers la barre |
+  | tortue de mer | 704 | battement en vol des nageoires avant | lève la tête, bat plus fort |
+  | régalec (ruban) | 594 | ruban ondulant, crête sur la tête | vague de lumière de la tête à la queue |
+
+  Au focus de la recherche, chaque espèce gagne un poste en demi-anneau
+  sous la barre (le banc garde son carrousel) ; au doigt, toutes fuient.
+- **Populations** (`NyxNT.recif.set(nom | { sardine, <espèce>: n, deep })`,
+  enregistrée sous `nyx.recif.pop`) : Banc (2 raies), Récif varié (3 anges,
+  4 clowns, 2 hippocampes, 1 tortue, 1 raie), Abysses (3 lanternes, 2
+  régalecs, 1 raie, sans rayons de surface), Grand large (3 requins, 2
+  tortues, 1 poisson-lune, 2 raies), ou espèces cochées une à une.
+- **Budget fixe** : 23 000 particules sur ordinateur, 18 000 sur téléphone,
+  neige comprise (2 400 / 1 500) ; le banc prend ce que les autres espèces
+  laissent, par multiples de 8 (Banc : 56 sardines sur ordinateur, 40 sur
+  téléphone ; toutes les espèces : 16 / 0).
+- **Toucher** : à l'appui, onde de lumière et dispersion ; doigt posé, le
+  banc tourne en anneau autour de lui, les autres espèces s'écartent.
 - **Recherche** (`.search input[name="q"]`, écouteurs posés au démarrage
   du thème et retirés à l'arrêt) : au focus (geste de l'utilisateur ; un
   autofocus de la page est ignoré jusqu'au premier toucher ou à la
-  première lettre), le banc remonte et tourne lentement en carrousel
-  incliné autour de la barre, le halo du fond glisse vers elle ; chaque
-  lettre lance de la barre une impulsion lumineuse (4 au plus à la fois),
-  les poissons qu'atteint le front s'illuminent, frémissent et se
-  tournent un instant vers elle ; à l'envoi (`submit`), les particules sont
-  aspirées en spirale par la barre (0,95 s), un éclair, puis le banc
-  renaît de la barre (1,7 s) — aussi au retour par « Précédent »
-  (`pageshow` depuis le cache). La recherche n'est jamais retenue ni
-  retardée.
-- **Budget** : ≈ 23 000 particules sur ordinateur (16 128 poissons, 4 436
-  raies, 2 400 neige), ≈ 18 000 sur téléphone (12 096 + 4 436 + 1 500),
-  Méduses ≈ 23 700.
+  première lettre), le banc tourne en carrousel autour de la barre, le
+  halo du fond glisse vers elle ; chaque lettre lance de la barre une
+  impulsion lumineuse (4 au plus à la fois) et chaque espèce y réagit à sa
+  façon ; à l'envoi (`submit`), les particules sont aspirées en spirale
+  par la barre (0,95 s), un éclair, puis tout renaît de la barre (1,7 s) —
+  aussi au retour par « Précédent » (`pageshow`). Les raies restent. La
+  recherche n'est jamais retenue ni retardée.
 
 Banc d'essai : `tests/newtab/recif.mjs` (tous les thèmes démarrent sans
 erreur, puis Récif : toucher, focus, frappe, envoi, palettes WuOS sombre et
-claire à chaud, arrêt sans fuite, mouvement réduit).
+claire à chaud, arrêt sans fuite, populations et budget, réactions propres,
+mouvement réduit).
 
 ## Ajouter un thème
 
