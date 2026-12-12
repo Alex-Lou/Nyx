@@ -248,7 +248,9 @@
 
     // ── Registre et cycle de vie ─────────────────────────────────────────────
     // theme = { id, name, canvas, engine: { start(id), stop(), kick() },
-    //           hint?, isNew?, needsGL?, thumb?(g, size, pal) }
+    //           hint?, isNew?, needsGL?, thumb?(g, size, pal),
+    //           options?: { label, items: [{ id, label }], get(), set(id) } }
+    //           (options : pastilles sous la vignette, cf. picker.js)
     // Deux thèmes peuvent partager un moteur (Nébuleuse / Ciel) : passer de
     // l'un à l'autre rappelle start(id) sans arrêt.
     const themes = [], byId = Object.create(null);

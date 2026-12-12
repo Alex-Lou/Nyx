@@ -12,6 +12,12 @@
  * Échap, retour du focus sur la bulle à la fermeture.
  * Vignettes : petits croquis Canvas-2D dessinés UNE fois par palette, et
  * seulement à la première ouverture (rien au chargement de la page).
+ *
+ * Options d'un thème (`options` : { label, items: [{ id, label }], get(),
+ * set(id) }, ex. la population du Récif) : rangée de pastilles sous sa
+ * vignette, visible quand le thème est choisi ou survolé (souris, clavier) ;
+ * une pastille applique et enregistre son choix tout de suite (et choisit
+ * le thème s'il ne l'était pas), indépendamment de « Valider ».
  */
 (function () {
     'use strict';
@@ -19,8 +25,43 @@
     const $ = id => document.getElementById(id);
     let bubble, panel, grid, scrim, curEl, okBtn, cancelBtn;
     let saved = NT.defaultTheme || 'nebula', open = false, painted = false, built = false;
+    let hoverId = null, hoverTimer = 0;
 
     function tiles() { return Array.from(grid.querySelectorAll('.picker-tile')); }
+    function optRows() { return Array.from(grid.querySelectorAll('.picker-opts')); }
+
+    // Rangée de pastilles d'un thème qui a des options.
+    function optionsRow(t) {
+        const row = document.createElement('div');
+        row.className = 'picker-opts'; row.dataset.for = t.id;
+        row.setAttribute('role', 'group'); row.setAttribute('aria-label', t.options.label + ' · ' + t.name);
+        const h = document.createElement('span'); h.className = 'picker-opts-h'; h.textContent = t.options.label; row.appendChild(h);
+        for (const it of t.options.items) {
+            const c = document.createElement('button');
+            c.type = 'button'; c.className = 'picker-chip'; c.dataset.opt = it.id; c.textContent = it.label;
+            row.appendChild(c);
+        }
+        row.addEventListener('mouseenter', () => hover(t.id));
+        row.addEventListener('mouseleave', () => hover(null));
+        return row;
+    }
+    // Survol (souris) ou focus clavier d'une vignette ou de sa rangée ; la
+    // sortie attend un peu, pour passer de la vignette aux pastilles.
+    function hover(id) {
+        clearTimeout(hoverTimer);
+        if (id) { hoverId = id; syncOpts(); } else hoverTimer = setTimeout(() => { hoverId = null; syncOpts(); }, 280);
+    }
+    function syncOpts() {
+        const list = NT.themes();
+        for (const row of optRows()) {
+            const t = list.find(x => x.id === row.dataset.for);
+            const on = !!t && (NT.current() === t.id || hoverId === t.id || row.contains(document.activeElement));
+            row.classList.toggle('on', on);
+            if (!t) continue;
+            const v = t.options.get();
+            for (const c of row.querySelectorAll('.picker-chip')) c.setAttribute('aria-pressed', c.dataset.opt === v ? 'true' : 'false');
+        }
+    }
 
     function build() {
         const list = NT.themes();
@@ -34,6 +75,13 @@
             const name = document.createElement('span'); name.className = 'picker-name'; name.textContent = t.name; b.appendChild(name);
             if (t.isNew) { const n = document.createElement('span'); n.className = 'picker-new'; n.textContent = 'nouveau'; b.appendChild(n); }
             grid.appendChild(b);
+            if (t.options) {
+                b.addEventListener('mouseenter', () => hover(t.id));
+                b.addEventListener('mouseleave', () => hover(null));
+                b.addEventListener('focus', () => hover(t.id));
+                b.addEventListener('blur', () => hover(null));
+                grid.appendChild(optionsRow(t));
+            }
         });
         built = true; painted = false;
     }
@@ -65,6 +113,7 @@
             b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false');
         }
         panel.classList.toggle('dirty', id !== saved);
+        syncOpts();
     }
 
     function setOpen(on) {
@@ -97,6 +146,7 @@
     // seulement quand ils sont visibles).
     function focusables() {
         const f = tiles();
+        for (const row of optRows()) if (row.classList.contains('on')) f.splice(f.indexOf(grid.querySelector('.picker-tile[data-id="' + row.dataset.for + '"]')) + 1, 0, ...row.querySelectorAll('.picker-chip'));
         if (panel.classList.contains('dirty')) f.push(cancelBtn, okBtn);
         return f;
     }
@@ -111,6 +161,15 @@
 
         bubble.addEventListener('click', () => { if (open) cancel(); else setOpen(true); });
         grid.addEventListener('click', e => {
+            const c = e.target.closest('.picker-chip');
+            if (c) {
+                const id = c.closest('.picker-opts').dataset.for, t = NT.themes().find(x => x.id === id);
+                if (!t) return;
+                t.options.set(c.dataset.opt);
+                if (NT.current() !== id) NT.use(id);
+                sync(NT.current());
+                return;
+            }
             const b = e.target.closest('.picker-tile');
             if (!b) return;
             NT.use(b.dataset.id);

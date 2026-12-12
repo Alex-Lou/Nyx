@@ -4,6 +4,8 @@
  * Une scène est un petit objet construit à chaque démarrage par
  * `create(S)` : build() (tampons, programmes via S.K), update(hold),
  * draw(), et facultativement drag(dx, dy), tap(x, y), enter(), leave().
+ * Une scène peut aussi déclarer des `options` (pastilles du sélecteur,
+ * cf. picker.js), transmises telles quelles au registre.
  * Le décor (fond dégradé bg→bg2, halo, rayons, horizon, étoiles) est
  * partagé. À l'arrêt, le kit GL rend TOUT (programmes, tampons) et la scène
  * est abandonnée (tableaux typés compris).
@@ -226,6 +228,6 @@ void main(){
             // Retour d'onglet caché : pas de « longue image » comptée par le gouverneur.
             kick() { if (!reduce && running && !raf) { last = 0; gov.reset(); schedule(); } },
         };
-        NT.register({ id: d.id, name: d.name, canvas: 'fx', needsGL: true, isNew: true, hint: d.hint, thumb: d.thumb, engine });
+        NT.register({ id: d.id, name: d.name, canvas: 'fx', needsGL: true, isNew: true, hint: d.hint, thumb: d.thumb, options: d.options, engine });
     };
 })();
