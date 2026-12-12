@@ -7,7 +7,10 @@
 //     (aspiration puis renaissance) ; la recherche part bien vers
 //     DuckDuckGo avec la requête ; palette WuOS sombre puis claire relue à
 //     chaud ; arrêt sans objet GL restant ni écouteur oublié ; image fixe
-//     si les animations sont réduites.
+//     si les animations sont réduites ;
+//  3. populations (Banc, Récif varié, Abysses, Grand large, toutes les
+//     espèces) : budget de particules tenu, chaque espèce dessinée sans
+//     erreur, réactions propres (leurre, hippocampe), choix conservé.
 // Exige 0 erreur de console. Captures dans le dossier donné.
 //
 // Usage (depuis la racine du dépôt) :
@@ -215,7 +218,53 @@ for (const [label, opts] of [
   await ctx.close();
 }
 
-// ── 4. Mouvement réduit : image fixe ──────────────────────────────────────
+// ── 4. Populations : budget tenu, chaque espèce dessinée, réactions ──────
+for (const [label, opts] of [
+  ['pc', { viewport: { width: 1400, height: 860 } }],
+  ['téléphone', { viewport: { width: 400, height: 860 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true }],
+]) {
+  const { ctx, page, errors } = await open(opts);
+  await page.evaluate(() => NyxNT.use('recif'));
+  const all = await page.evaluate(() => {
+    const p = { sardine: true };
+    for (const s of NyxNT.recif.species()) if (!s.school) p[s.id] = s.def;
+    return p;
+  });
+  for (const pop of ['banc', 'recif', 'abysses', 'large', all]) {
+    const name = typeof pop === 'string' ? pop : 'toutes les espèces';
+    const r = await page.evaluate((p) => {
+      const n = NyxNT.recif.set(p), s = NyxNT.stage3d.scene;
+      return { n, total: s.budget().total, max: NyxNT.recif.budget, ns: s.ns };
+    }, pop);
+    await page.waitForTimeout(500);
+    const ok = r.total <= r.max && (await glError(page)) === 0;
+    check(ok, `${label} : population « ${name} » : ${r.total} particules ≤ ${r.max}, banc de ${r.ns} (${Object.entries(r.n).filter(([, v]) => v).map(([k, v]) => k + ' ' + v).join(', ')})`);
+  }
+  // Réactions propres : le leurre s'allume à chaque lettre, l'hippocampe se retourne vers la barre.
+  await page.evaluate((p) => NyxNT.recif.set(p), all);
+  if (label === 'pc') await page.click('.search input[name="q"]'); else await page.tap('.search input[name="q"]');
+  await page.waitForTimeout(1500);
+  await page.keyboard.type('abc', { delay: 150 });
+  await page.waitForTimeout(400);
+  const re = await page.evaluate(() => {
+    const s = NyxNT.stage3d.scene;
+    return { lure: Math.max(...s.sp.lanterne.ag.map((g) => g.fl)), look: Math.max(...s.sp.hippo.ag.map((g) => g.lk)),
+      lit: Math.max(...Object.keys(s.sp).filter((k) => k !== 'sardine').flatMap((k) => s.sp[k].ag.map((g) => g.ex))) };
+  });
+  check(re.lure > .3, `${label} : les leurres s'allument à la frappe (${re.lure.toFixed(2)})`);
+  check(re.look > 0, `${label} : l'hippocampe se retourne vers la barre (${re.look.toFixed(2)} s)`);
+  check(re.lit > .1, `${label} : les espèces s'illuminent au passage de l'impulsion (${re.lit.toFixed(2)})`);
+  // Choix conservé d'une ouverture à l'autre.
+  await page.evaluate(() => NyxNT.recif.set('abysses'));
+  await page.reload(); await page.waitForFunction(() => window.NyxNT && NyxNT.current());
+  await page.evaluate(() => NyxNT.use('recif'));
+  const kept = await page.evaluate(() => ({ lanterne: NyxNT.stage3d.scene.n.lanterne, deep: NyxNT.stage3d.scene.deep }));
+  check(kept.lanterne === 3 && kept.deep, `${label} : population « abysses » retrouvée au rechargement`);
+  check(errors.length === 0, `${label} : populations sans erreur de console ${errors.slice(0, 3).join(' | ')}`);
+  await ctx.close();
+}
+
+// ── 5. Mouvement réduit : image fixe ──────────────────────────────────────
 {
   const { ctx, page, errors } = await open({ viewport: { width: 1400, height: 860 }, reducedMotion: 'reduce' });
   await page.evaluate(() => NyxNT.use('recif'));
