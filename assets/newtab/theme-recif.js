@@ -408,6 +408,11 @@ void main(){
                             if (hl < 1e-3) { nx = ox; nz = oz; hl = Math.hypot(nx, nz) || 1; }
                             const kk = .9165 / hl; nx *= kk; nz *= kk; ny = ny > 0 ? .4 : -.4;
                         }
+                        // … ni de face : |cap.z| ≤ 0,78, le poisson garde toujours un peu de profil.
+                        if (nz > .78 || nz < -.78) {
+                            nz = nz > 0 ? .78 : -.78;
+                            nx = (nx || ox) < 0 ? -Math.sqrt(.3916 - ny * ny) : Math.sqrt(.3916 - ny * ny);
+                        }
                         hx[i] = nx; hy[i] = ny; hz[i] = nz;
                         // Virage (vitesse de lacet) → courbure du corps et gîte.
                         const yaw = (oz * nx - ox * nz) / dt;
