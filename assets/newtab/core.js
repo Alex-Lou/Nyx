@@ -257,7 +257,7 @@
     NT.register = t => { if (!byId[t.id]) { themes.push(t); byId[t.id] = t; } };
     NT.available = t => !t.needsGL || (!!NT.gl() && !NT.glLost);
     // Ordre du sélecteur : thèmes historiques d'abord, puis les nouveaux.
-    const ORDER = ['nebula', 'aurora', 'sky', 'loom', 'rose', 'vortex', 'flux', 'sphere', 'tess', 'geode', 'topo', 'meduses', 'solaire'];
+    const ORDER = ['nebula', 'aurora', 'sky', 'loom', 'rose', 'vortex', 'flux', 'sphere', 'tess', 'geode', 'topo', 'meduses', 'solaire', 'recif'];
     const rank = id => { const i = ORDER.indexOf(id); return i < 0 ? ORDER.length : i; };
     NT.themes = () => themes.filter(NT.available).sort((a, b) => rank(a.id) - rank(b.id));
     NT.current = () => (cur ? cur.id : null);

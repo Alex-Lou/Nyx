@@ -39,6 +39,7 @@ scripts!(
     "theme-topo.js",
     "theme-meduses.js",
     "theme-solaire.js",
+    "theme-recif.js",
     "picker.js",
     "shortcuts.js",
 );
