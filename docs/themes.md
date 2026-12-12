@@ -84,15 +84,23 @@ lumineux, dans la neige marine.
 
   Au focus de la recherche, chaque espèce gagne un poste en demi-anneau
   sous la barre (le banc garde son carrousel) ; au doigt, toutes fuient.
-- **Populations** (`NyxNT.recif.set(nom | { sardine, <espèce>: n, deep })`,
-  enregistrée sous `nyx.recif.pop`) : Banc (2 raies), Récif varié (3 anges,
+- **Populations**, choisies dans le sélecteur d'ambiance (pastilles sous la
+  vignette du Récif quand il est choisi ou survolé, appliquées en direct)
+  ou par `NyxNT.recif.set(nom | 'surprise' | { sardine, <espèce>: n, deep })`,
+  enregistrées sous `nyx.recif.pop` (défaut : Récif varié ; « Surprise »
+  tire à chaque onglet une population différente de la précédente,
+  `nyx.recif.last`) : Banc (2 raies), Récif varié (3 anges,
   4 clowns, 2 hippocampes, 1 tortue, 1 raie), Abysses (3 lanternes, 2
   régalecs, 1 raie, sans rayons de surface), Grand large (3 requins, 2
   tortues, 1 poisson-lune, 2 raies), ou espèces cochées une à une.
 - **Budget fixe** : 23 000 particules sur ordinateur, 18 000 sur téléphone,
   neige comprise (2 400 / 1 500) ; le banc prend ce que les autres espèces
   laissent, par multiples de 8 (Banc : 56 sardines sur ordinateur, 40 sur
-  téléphone ; toutes les espèces : 16 / 0).
+  téléphone). Téléphone : au plus 3 espèces en plus des sardines et des
+  raies, au moins 16 sardines, points plus épais (× 1,3) et créatures un peu
+  plus grandes ; en portrait, le carrousel de la recherche reste à plat sous
+  la barre, jamais derrière le titre ; la barre est relue quand le clavier
+  change la hauteur de la fenêtre.
 - **Toucher** : à l'appui, onde de lumière et dispersion ; doigt posé, le
   banc tourne en anneau autour de lui, les autres espèces s'écartent.
 - **Recherche** (`.search input[name="q"]`, écouteurs posés au démarrage
