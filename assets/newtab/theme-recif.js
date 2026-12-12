@@ -9,6 +9,10 @@
  * · Banc : comportement calculé en JS (séparation, alignement, cohésion,
  *   but errant, tourbillon spontané) ; maillage rangé « rang d'abord » : le
  *   préfixe tracé par le gouverneur garde chaque poisson entier.
+ * · Espèces : sardines (banc), raie manta, poisson-ange, poisson-clown,
+ *   poisson-lune, hippocampe, poisson-lanterne, requin, tortue, régalec ;
+ *   populations prêtes (Banc, Récif varié, Abysses, Grand large) ou espèces
+ *   cochées une à une (NyxNT.recif.set, enregistré sous `nyx.recif.pop`).
  * · Budget de particules fixe : le banc prend ce que les autres espèces
  *   laissent.
  * · Toucher : le banc s'écarte puis tourne en anneau autour du doigt et se
@@ -155,8 +159,8 @@ void main(){
         pre: `
 // Losange arrondi : bord d'attaque presque droit près du corps puis rabattu vers des pointes
 // recourbées, bord de fuite concave jusqu'aux pelviennes.
-float mle(float a){ return .42 - .7 * pow(a, 1.5) - .05 * pow(a, 10.); }
-float mte(float a){ return -.52 + .26 * a + .18 * pow(sin(3.1416 * a), .8) - .07 * pow(a, 10.); }
+float mle(float a){ return .42 - .55 * pow(a, 1.7) - .04 * pow(a, 10.); }
+float mte(float a){ return -.52 + .4 * a + .14 * pow(sin(3.1416 * a), .8) - .05 * pow(a, 10.); }
 // w : envergure signée [-1, 1] ; c : corde, 0 = attaque, 1 = fuite ; sd : dessus (+1) / dessous (-1).
 vec3 mwing(float w, float c, float ph, float sd){
   float a = min(abs(w), 1.), k = max(a - .12, 0.) / .88;
@@ -173,10 +177,10 @@ vec3 mwing(float w, float c, float ph, float sd){
     q = mwing(u * 2. - 1., .04 * abs(o), ph, o) - vec3(.01 * abs(o), 0., 0.);
     a = .6 - .15 * abs(o); sz = 1.3; col = mix(hue, uHi, .5); }
   else if (kind < 1.5) {                            // bord de fuite : un filament fin
-    q = mwing(u * 2. - 1., 1., ph, 0.); a = .3; sz = .85; col = mix(hue, uHi, .2); }
+    q = mwing(u * 2. - 1., 1., ph, 0.); a = .42; sz = .9; col = mix(hue, uHi, .25); }
   else if (kind < 2.5) {                            // membrane diffuse, dessus et dessous
     q = mwing(v, u, ph, aR > .5 ? 1. : -1.);
-    a = .08 + .08 * fract(aR * 7.1); sz = 1.2 + 1.8 * fract(aR * 3.7); col = mix(hue, uHi, .12); }
+    a = (.1 + .1 * fract(aR * 7.1)) * (1. - .5 * abs(v)); sz = 1.2 + 1.8 * fract(aR * 3.7); col = mix(hue, uHi, .12); }
   else if (kind < 3.5) {                            // nervures radiales
     q = mwing(v, u, ph, 1.); a = .13 + .14 * (1. - u); sz = .8; }
   else if (kind < 4.5) {                            // dôme du corps
@@ -201,6 +205,387 @@ vec3 mwing(float w, float c, float ph, float sd){
 `,
     };
 
+    // ── Espèces du récif : chacune « individu » (cible errante, poste près de
+    // la barre au focus, fuite au doigt), sa silhouette et sa nage.
+    // X.x = éclat propre à l'espèce (leurre, rayures, nageoires…), X.y = regard.
+
+    // Poisson-ange / chirurgien : corps haut et discoïde, rayures, dorsale et
+    // anale en voiles qui filent vers l'arrière, nageoires qui s'ouvrent à la frappe.
+    SP.ange = {
+        label: 'Poisson-ange', max: 4, def: 3, scale: [.55, .7], speed: .32, depth: [-3, .5], freq: 4.5, ymax: .25,
+        ring: 1.35, below: .7,
+        tpl() {
+            const T = [];
+            for (const v of [-1, 1]) for (let i = 0; i < 60; i++) T.push([0, i / 59, v]);
+            for (let k = 0; k < 6; k++) for (let i = 0; i < 22; i++) T.push([1, i / 21, k]);
+            for (let i = 0; i < 120; i++) T.push([2, (i + .5) / 120, ((i * .618) % 1) * 2 - 1]);
+            for (const kd of [3, 4]) for (let k = 0; k < 8; k++) for (let i = 0; i < 10; i++) T.push([kd, (i + 1) / 10, k / 7]);
+            for (let r = 0; r < 7; r++) for (let i = 0; i < 6; i++) T.push([5, (i + 1) / 6, r / 6]);
+            for (const sd of [-1, 1]) for (let r = 0; r < 3; r++) for (let i = 0; i < 4; i++) T.push([6, (i + 1) / 4, sd * (1 + r)]);
+            T.push([7, 0, -1], [7, 0, 1]);
+            for (let i = 0; i < 4; i++) T.push([7, i / 3, 0]);
+            return T;
+        },
+        pre: `float angH(float s){ return .42 * pow(sin(3.1416 * pow(clamp(s, 0., 1.), .8)), .75); }`,
+        body: `
+  float fl = X.x, flare = 1. + .45 * fl + .2 * ex, amp = .03 + .02 * E.w;
+  if (kind < .5) { s = u; q = vec3(.5 - s, v * angH(s), 0.); a = .42; sz = 1.05; col = mix(hue, uHi, .35); }     // contour
+  else if (kind < 1.5) {                            // rayures verticales
+    s = .2 + v * .11; float h = angH(s) * .94;
+    q = vec3(.5 - s + (u - .5) * .04, (u * 2. - 1.) * h, (aR - .5) * .04);
+    a = .26 + .35 * fl; sz = .95; col = mix(mod(v, 2.) < .5 ? hue : uB, uHi, .2 + .5 * fl); }
+  else if (kind < 2.5) {                            // membrane du corps, deux faces
+    s = u; q = vec3(.5 - s, v * angH(s), (aR > .5 ? 1. : -1.) * .05 * (1. - abs(v)) * sin(3.1416 * s)); a = .07; sz = 1.3; }
+  else if (kind < 4.5) {                            // dorsale (3) et anale (4) en voiles
+    float up = kind < 3.5 ? 1. : -1., sb = .25 + v * .45 * (up > 0. ? 1. : .8);
+    vec2 b0 = vec2(.5 - sb, up * angH(sb)), tip = vec2(-.58, up * .52 * flare);
+    vec2 pt = mix(b0, tip, u * (.4 + .6 * v));
+    s = sb + u * .4; q = vec3(pt.x, pt.y + sin(uT * 2. + u * 3. + v) * .02 * u, 0.);
+    a = .3 * (1. - .3 * u) * (1. + fl); sz = .8; col = mix(hue, uHi, .2 + .3 * u); }
+  else if (kind < 5.5) {                            // caudale en éventail
+    float an = (v - .5) * 1.; s = 1. + u * .2;
+    q = vec3(-.5 - cos(an) * .17 * u, sin(an) * .17 * u, 0.); a = .3; sz = .8; }
+  else if (kind < 6.5) {                            // pectorales
+    float sd = sign(v), r = abs(v) - 1., fl2 = sin(uT * 5. + sd + E.z * 7.) * .3;
+    s = .3; q = vec3(.22 - u * .08, -.05 - u * .03 * r, sd * (.03 + u * .08 * (1. + fl2))); a = .25; sz = .75; }
+  else if (abs(v) > .5) { s = .1; q = vec3(.36, .08, v * .04); a = .9; sz = 1.6 + ex; col = uHi; }   // yeux
+  else { s = 0.; q = vec3(.5 + u * .03, -.02, 0.); a = .5; sz = .9; }                                   // museau
+  q.z += amp * s * s * sin(ph - s * 4.) + E.y * .08 * s * s;
+`,
+    };
+
+    // Poisson-clown stylisé : corps rond, trois bandes lumineuses, nageoires
+    // arrondies, pectorales qui battent vite ; à la frappe, il file vers la barre.
+    SP.clown = {
+        label: 'Poisson-clown', max: 6, def: 4, scale: [.32, .4], speed: .5, depth: [-2, 1], freq: 9, ymax: .3,
+        dart: .9, ring: 1.15, below: .55, agil: 2.2,
+        tpl(rnd) {
+            const T = [];
+            for (let m = 0; m < 8; m++) for (let i = 0; i < 18; i++) T.push([0, .03 + i / 17 * .9, (m + .5) / 8]);
+            for (let b = 0; b < 3; b++) for (let i = 0; i < 36; i++) T.push([1, i / 36, b]);
+            for (let i = 0; i < 50; i++) T.push([2, i / 49, 0]);
+            for (let i = 0; i < 20; i++) T.push([2, rnd(), 1]);
+            for (let i = 0; i < 30; i++) T.push([3, i / 29, 0]);
+            for (let r = 0; r < 6; r++) for (let i = 0; i < 6; i++) T.push([4, (i + 1) / 6, r / 5]);
+            for (const sd of [-1, 1]) for (let i = 0; i < 20; i++) T.push([5, i / 19, sd]);
+            T.push([6, 0, -1], [6, 0, 1]);
+            return T;
+        },
+        pre: `float clH(float s){ return .3 * pow(sin(3.1416 * pow(clamp(s, 0., 1.), .85)), .7); }`,
+        body: `
+  float fl = X.x, amp = .06 + .03 * E.w;
+  if (kind < .5) {                                  // coque
+    s = u; float th = v * 6.2832, top = .5 + .5 * cos(th);
+    q = vec3(.5 - s, cos(th) * clH(s), sin(th) * clH(s) * .45); a = .16 + .14 * top; sz = .9; col = mix(hue, uHi, .1 * top); }
+  else if (kind < 1.5) {                            // trois bandes lumineuses
+    s = (v < .5 ? .2 : v < 1.5 ? .5 : .8) + (aR - .5) * .05; float th = u * 6.2832;
+    q = vec3(.5 - s, cos(th) * clH(s) * 1.03, sin(th) * clH(s) * .47);
+    a = .45 + .45 * fl; sz = 1.1 + .5 * fl; col = mix(uHi, hue, .15); }
+  else if (kind < 2.5) {                            // dorsale arrondie en deux bosses
+    s = .2 + u * .55; float h = .1 * sin(3.1416 * (s - .2) / .55) * (s < .45 ? .75 : 1.15);
+    q = vec3(.5 - s, clH(s) + h * (v < .5 ? 1. : aR), 0.); a = v < .5 ? .38 : .12; sz = .85; }
+  else if (kind < 3.5) {                            // anale arrondie
+    s = .58 + u * .2; q = vec3(.5 - s, -clH(s) - .08 * sin(3.1416 * u), 0.); a = .35; sz = .85; }
+  else if (kind < 4.5) {                            // caudale ronde
+    float an = (v - .5) * 1.6; s = 1. + u * .2;
+    q = vec3(-.47 - cos(an) * .17 * u, sin(an) * .19 * u, 0.); a = .2 + .25 * u; sz = .85; }
+  else if (kind < 5.5) {                            // pectorales vibrantes
+    float sd = sign(v); s = .25;
+    q = vec3(.25 - u * .08, -.04 + (fract(aR * 5.) - .5) * .06, sd * (.1 + u * .09 * (.6 + .4 * sin(uT * 14. + sd)))); a = .25; sz = .8; }
+  else { s = .05; q = vec3(.4, .07, v * .07); a = .9; sz = 1.5 + ex; col = uHi; }               // yeux
+  q.z += amp * (.1 + s * s) * sin(ph - s * 4.5) + E.y * .1 * s * s;
+`,
+    };
+
+    // Poisson-lune (môle) : grand disque, dorsale et anale hautes qui godillent,
+    // clavus festonné ; des taches s'allument à la frappe.
+    SP.lune = {
+        label: 'Poisson-lune', max: 2, def: 1, scale: [1.1, 1.3], speed: .17, depth: [-4.5, -2], freq: 1.7, ymax: .2,
+        ring: 2.1, below: 1.3, back: 2.2,
+        tpl(rnd) {
+            const T = [];
+            for (let i = 0; i < 160; i++) T.push([0, i / 160, 0]);
+            for (const k of [.3, .55, .8]) for (let i = 0; i < 70; i++) T.push([1, i / 70, k]);
+            for (const kd of [2, 3]) for (let r = 0; r < 7; r++) for (let i = 0; i < 12; i++) T.push([kd, (i + 1) / 12, r / 6]);
+            for (let i = 0; i < 60; i++) T.push([4, i / 59, 0]);
+            T.push([5, 0, -1], [5, 0, 1]);
+            for (let i = 0; i < 8; i++) T.push([5, i / 8, 0]);
+            for (const sd of [-1, 1]) for (let i = 0; i < 10; i++) T.push([5, i / 9, sd * 2]);
+            for (let i = 0; i < 80; i++) T.push([6, rnd(), rnd()]);
+            return T;
+        },
+        pre: `vec2 mol(float th){ vec2 p = vec2(.48 * cos(th), .42 * sin(th)); p.x = max(p.x, -.44); return p; }`,
+        body: `
+  float fl = X.x, sw = sin(ph);
+  if (kind < .5) { vec2 c = mol(u * 6.2832); q = vec3(c, 0.); a = .42; sz = 1.1; col = mix(hue, uHi, .3); }        // contour
+  else if (kind < 1.5) {                            // courbes du corps bombé (deux faces)
+    vec2 c = mol(u * 6.2832) * v; q = vec3(c, (aR > .5 ? 1. : -1.) * .12 * sqrt(max(0., 1. - v * v))); a = .16 + .12 * v; sz = .9; }
+  else if (kind < 3.5) {                            // dorsale (2) et anale (3) hautes qui godillent
+    float up = kind < 2.5 ? 1. : -1.;
+    vec2 b0 = vec2(-.38 + v * .2, up * (.36 - v * .04)), tip = vec2(-.42 + v * .1, up * (.98 - abs(v - .5) * .12));
+    vec2 pt = mix(b0, tip, u);
+    q = vec3(pt.x, pt.y * (1. - .12 * abs(sw) * u), up * sw * .32 * u); a = .3 + .15 * (1. - abs(v - .5)); sz = .9; col = mix(hue, uHi, .25); }
+  else if (kind < 4.5) {                            // clavus festonné
+    float y = (u * 2. - 1.) * .36;
+    q = vec3(-.45 - .07 * abs(sin(u * 3.1416 * 7.)), y, sin(uT * 2. + u * 8.) * .02); a = .35; sz = .95; }
+  else if (kind < 5.5) {
+    if (abs(v) < .5) { float th = u * 6.2832; q = vec3(.47, cos(th) * .025, sin(th) * .025); a = .4; sz = .8; }      // bouche
+    else if (abs(v) < 1.5) { q = vec3(.3, .1, v * .06); a = .9; sz = 1.6 + ex; col = uHi; }                      // yeux
+    else { float sd = sign(v); q = vec3(.12 - u * .05, -.02, sd * (.07 + u * .08) * (1. + .3 * sin(uT * 3.))); a = .3; sz = .8; } } // pectorales
+  else {                                            // taches marbrées
+    q = vec3(mol(u * 6.2832) * sqrt(v) * .88, (aR > .5 ? 1. : -1.) * .1);
+    float tw = .5 + .5 * sin(uT * .8 + aR * 30.); a = .1 + .15 * tw + .6 * fl * aR; sz = 1.3 + fl; col = mix(hue, uHi, .3 + .5 * fl); }
+`,
+    };
+
+    // Hippocampe : corps droit en anneaux, tête en museau tubulaire, couronne,
+    // queue enroulée en spirale, dorsale qui vibre ; il se retourne vers la barre.
+    SP.hippo = {
+        label: 'Hippocampe', max: 4, def: 2, scale: [.55, .65], speed: .12, depth: [-1.5, 1.2], freq: 3, ymax: 0,
+        look: 1.8, bob: .12, ring: 1.25, below: .45, back: .2, agil: .8,
+        tpl() {
+            const T = [];
+            for (let k = 0; k < 14; k++) for (let i = 0; i < 14; i++) T.push([0, i / 14, k / 13]);
+            for (let i = 0; i < 110; i++) T.push([1, i / 109, 0]);
+            for (let i = 0; i < 30; i++) T.push([2, i / 29, 0]);
+            for (let i = 0; i < 30; i++) T.push([2, i / 30, 1]);
+            for (let i = 0; i < 14; i++) T.push([3, i / 13, 0]);
+            for (let r = 0; r < 8; r++) for (let i = 0; i < 6; i++) T.push([4, (i + 1) / 6, r / 7]);
+            for (const sd of [-1, 1]) for (let i = 0; i < 8; i++) T.push([5, i / 7, sd]);
+            T.push([6, 0, -1], [6, 0, 1]);
+            return T;
+        },
+        pre: `
+vec3 hipSpine(float t){ return vec3(.04 * sin(t * 3.) + .06 * sin(3.1416 * t) - .03, .3 - t * .62, 0.); }
+float hipR(float t){ return .04 + .055 * sin(3.1416 * (t * .85 + .1)); }`,
+        body: `
+  roll = 0.; qv = .008;
+  float cu = 1. + .3 * ex, sway = sin(ph) * .04;
+  if (kind < .5) {                                  // anneaux du tronc
+    float t = v, th = u * 6.2832, r = hipR(t); vec3 c = hipSpine(t);
+    q = c + vec3(cos(th) * r + .02 * sin(3.1416 * t), 0., sin(th) * r * .8);
+    a = .22 + .14 * cos(th); sz = .9; col = mix(hue, uHi, .15 + .2 * cos(th)); }
+  else if (kind < 1.5) {                            // queue : descend puis s'enroule vers l'avant
+    float w = u; vec3 b = hipSpine(1.);
+    vec2 c;
+    if (w < .3) c = vec2(b.x - .02 * w, b.y - w / .3 * .16);
+    else { float f = (w - .3) / .7, an = 3.1416 + f * 4.6 * cu, R = .085 * (1. - .78 * f);
+           c = vec2(b.x - .006 + .085 + cos(an) * R, b.y - .16 + sin(an) * R + .0); }
+    float r = .016 * (1. - .7 * w); float th = aR * 6.2832;
+    q = vec3(c.x + sway * w, c.y, 0.) + vec3(cos(th) * r, 0., sin(th) * r);
+    a = .35; sz = .85; col = mix(hue, uHi, .2); }
+  else if (kind < 2.5) {
+    if (v < .5) {                                   // museau tubulaire
+      float th = aR * 6.2832; q = mix(vec3(.08, .37, 0.), vec3(.27, .32, 0.), u) + vec3(0., cos(th), sin(th)) * .017; a = .35; sz = .85; }
+    else { float th = u * 6.2832; q = vec3(.04 + cos(th) * .075, .38 + sin(th) * .06, 0.); a = .3; sz = .85; } }  // tête
+  else if (kind < 3.5) { q = vec3(.0 + (u - .5) * .06, .44 + .05 * fract(aR * 3.), 0.); a = .4; sz = .9; col = mix(hue, uHi, .4); } // couronne
+  else if (kind < 4.5) {                            // dorsale vibrante sur le dos
+    float t = .35 + v * .2; vec3 c = hipSpine(t) - vec3(hipR(t), 0., 0.);
+    q = c + vec3(-u * .08, (v - .5) * .02 * u, sin(uT * 18. + v * 4.) * .03 * u); a = .3; sz = .75; col = mix(hue, uHi, .35); }
+  else if (kind < 5.5) { float sd = sign(v); q = vec3(.0 - u * .04, .3 + u * .02, sd * (.05 + u * .03 * (1. + sin(uT * 16. + sd)))); a = .3; sz = .75; } // pectorales
+  else { q = vec3(.08, .39, v * .035); a = .9; sz = 1.5 + ex; col = uHi; }                                      // yeux
+  q.x += sway * (.3 - q.y);
+`,
+    };
+
+    // Poisson-lanterne (baudroie des abysses) : grosse tête, gueule hérissée de
+    // dents, corps sombre, leurre lumineux au bout de l'illicium qui s'allume à chaque lettre.
+    SP.lanterne = {
+        label: 'Poisson-lanterne', max: 4, def: 3, scale: [.6, .75], speed: .2, depth: [-4, -1], freq: 3, ymax: .25,
+        lure: true, ring: 1.6, below: 1.1, back: 1.6,
+        tpl(rnd) {
+            const T = [];
+            for (let m = 0; m < 8; m++) for (let i = 0; i < 20; i++) T.push([0, .02 + i / 19 * .94, (m + .5) / 8]);
+            for (let i = 0; i < 30; i++) T.push([1, i / 29, 1]);
+            for (let i = 0; i < 34; i++) T.push([1, i / 33, -1]);
+            for (const sd of [-1, 1]) for (let k = 0; k < 10; k++) for (let i = 0; i < 4; i++) T.push([1, k / 9 + i * .001, sd * 2 + (i / 4) * sd * .9]);
+            for (const sd of [-1, 1]) for (let i = 0; i < 12; i++) T.push([1, i / 11, sd * 4]);
+            for (let i = 0; i < 40; i++) T.push([2, i / 39, 0]);
+            for (let i = 0; i < 40; i++) T.push([3, rnd(), 0]);
+            for (let i = 0; i < 8; i++) T.push([3, rnd(), 1]);
+            for (let i = 0; i < 20; i++) T.push([4, i / 19, 0]);
+            for (let r = 0; r < 5; r++) for (let i = 0; i < 6; i++) T.push([4, (i + 1) / 6, 1 + r / 4]);
+            for (const sd of [-1, 1]) for (let i = 0; i < 10; i++) T.push([4, i / 9, sd * 3]);
+            for (let i = 0; i < 30; i++) T.push([5, rnd(), rnd()]);
+            T.push([6, 0, -1], [6, 0, 1]);
+            return T;
+        },
+        pre: `
+float lanH(float s){ return .3 * pow(sin(3.1416 * pow(clamp(s, 0., 1.), .55)), 1.1); }
+vec3 lureEnd(float t){ return vec3(.66 + .02 * sin(t * .7), .38 + .03 * sin(t * .9), .01 * sin(t * .6)); }`,
+        body: `
+  float fl = X.x, glow = .5 + .5 * sin(uT * 1.3 + E.z * 6.), amp = .04 + .03 * E.w;
+  hue = mix(uB, uA, .4); col = hue;
+  if (kind < .5) {                                  // corps sombre
+    s = u; float th = v * 6.2832, r = lanH(s);
+    q = vec3(.5 - s, cos(th) * r + .03 * (1. - s), sin(th) * r * .8); a = .07 + .07 * (.5 + .5 * cos(th)); sz = .9; }
+  else if (kind < 1.5) {                            // gueule : lèvres, dents, commissures
+    float th = u * 3.1416, av = abs(v); s = 0.;
+    if (av < 1.5 && v > 0.) { q = vec3(.5 + .02 * sin(th), .07, cos(th) * .2); a = .32; sz = .85; }
+    else if (av < 1.5) { q = vec3(.55, -.16 + .03 * sin(th), cos(th) * .22); a = .32; sz = .85; }
+    else if (av < 3.5) {                            // dents (haut v ≈ +2…, bas v ≈ -2…)
+      float up = v > 0. ? 1. : -1., l = (av - 2.) / .9, ang = u * 3.1416;
+      q = up > 0. ? vec3(.5, .07 - l * .05, cos(ang) * .19) : vec3(.55, -.15 + l * .07, cos(ang) * .21);
+      a = .45; sz = .7; col = mix(hue, uHi, .5); }
+    else { float sd = sign(v); q = mix(vec3(.28, -.04, sd * .18), vec3(.52, -.04, sd * .21), u); a = .25; sz = .8; } }
+  else if (kind < 2.5) {                            // illicium
+    vec3 p0 = vec3(.32, .28, 0.), c = vec3(.45, .62, 0.), p1 = lureEnd(uT);
+    q = mix(mix(p0, c, u), mix(c, p1, u), u); a = .3; sz = .7; }
+  else if (kind < 3.5) {                            // leurre (esca)
+    vec3 d = normalize(vec3(sin(aR * 40.), cos(aR * 23.), sin(aR * 61.)) + 1e-3);
+    float lit = .35 + .25 * glow + 1.3 * fl;
+    if (v < .5) { q = lureEnd(uT) + d * .03 * u; a = .55 * lit; sz = 1.4 + 1.6 * fl + u; col = mix(uHi, uB, .2); }
+    else { q = lureEnd(uT) + d * .01; a = (.05 + .2 * fl) * lit; sz = 7. + 9. * fl; col = mix(uHi, uB, .4); } }
+  else if (kind < 4.5) {
+    if (v < .5) { s = .55 + u * .15; q = vec3(.5 - s, lanH(s) + .05 * sin(3.1416 * u), 0.); }                 // dorsale
+    else if (v < 2.5) { float an = (v - 1.5) * 1.2; s = 1. + u * .2; q = vec3(-.5 - cos(an) * .14 * u, sin(an) * .14 * u, 0.); } // caudale
+    else { float sd = sign(v); s = .4; q = vec3(.12 - u * .07, -.08, sd * (.2 + u * .07)); }                    // pectorales
+    a = .2; sz = .75; }
+  else if (kind < 5.5) {                            // photophores
+    s = .2 + u * .6; float th = v * 6.2832;
+    q = vec3(.5 - s, cos(th) * lanH(s), sin(th) * lanH(s) * .8) * 1.01;
+    a = .15 + .25 * (.5 + .5 * sin(uT * 2. + aR * 20.)); sz = 1.; col = mix(uHi, hue, .3); }
+  else { s = .2; q = vec3(.36, .12, v * .12); a = .5; sz = 1.2; col = uHi; }                                   // yeux
+  q.z += amp * s * s * sin(ph - s * 4.) + E.y * .08 * s * s;
+`,
+    };
+
+    // Requin (petit requin de récif) : fuselé, première dorsale triangulaire,
+    // longues pectorales, caudale hétérocerque, fentes branchiales ; nage continue.
+    SP.requin = {
+        label: 'Requin', max: 3, def: 2, scale: [1.3, 1.5], speed: .85, depth: [-4.5, -1.5], freq: 3.4, ymax: .2,
+        cruise: true, dart: .5, ring: 2.3, below: .9, back: 2.4, agil: .7,
+        tpl() {
+            const T = [];
+            for (let m = 0; m < 8; m++) for (let i = 0; i < 30; i++) T.push([0, .01 + i / 29 * .98, (m + .5) / 8]);
+            for (let i = 0; i < 60; i++) T.push([1, i / 60, 0]);
+            for (const sd of [-1, 1]) for (let i = 0; i < 45; i++) T.push([2, i / 45, sd]);
+            for (let e = 0; e < 4; e++) for (let i = 0; i < 18; i++) T.push([3, i / 17, e]);
+            for (let e = 0; e < 4; e++) for (let i = 0; i < 15; i++) T.push([4, i / 15, e]);
+            for (const sd of [-1, 1]) for (let g = 0; g < 5; g++) for (let i = 0; i < 4; i++) T.push([5, i / 3, sd * (1 + g)]);
+            T.push([6, 0, -1], [6, 0, 1]);
+            return T;
+        },
+        pre: `
+float shH(float s){ return .085 * pow(sin(3.1416 * pow(clamp(s, 0., 1.), .62)), .9) * (1. - .55 * smoothstep(.7, 1., s)); }
+vec2 tri(vec2 A, vec2 T, vec2 C, float u){ float e = u * 3.; return e < 1. ? mix(A, T, e) : e < 2. ? mix(T, C, e - 1.) : mix(C, A, e - 2.); }`,
+        body: `
+  float amp = .04 + .03 * E.w;
+  if (kind < .5) {                                  // corps fuselé
+    s = u; float th = v * 6.2832, r = shH(s), top = .5 + .5 * cos(th);
+    q = vec3(.5 - s, cos(th) * r - .01, sin(th) * r * .95); a = .13 + .17 * top; sz = .9; col = mix(hue, uHi, .1 + .2 * top); }
+  else if (kind < 1.5) {                            // première dorsale
+    s = .4; q = vec3(tri(vec2(.2, shH(.3)), vec2(.03, shH(.38) + .17), vec2(.04, shH(.46)), u), 0.); a = .38; sz = .9; col = mix(hue, uHi, .3); }
+  else if (kind < 2.5) {                            // pectorales longues
+    float sd = sign(v), e = u * 3.; s = .3;
+    vec3 A = vec3(.22, -.05, .06), Tp = vec3(.02, -.17, .26), C = vec3(.12, -.06, .07);
+    vec3 pt = e < 1. ? mix(A, Tp, e) : e < 2. ? mix(Tp, C, e - 1.) : mix(C, A, e - 2.);
+    q = vec3(pt.x, pt.y, pt.z * sd); a = .3; sz = .85; }
+  else if (kind < 3.5) {                            // caudale hétérocerque
+    vec2 P0 = vec2(-.47, .03), Pu = vec2(-.74, .21), Pn = vec2(-.6, 0.), Pl = vec2(-.64, -.13), P1 = vec2(-.47, -.03);
+    vec2 pt = v < .5 ? mix(P0, Pu, u) : v < 1.5 ? mix(Pu, Pn, u) : v < 2.5 ? mix(Pn, Pl, u) : mix(Pl, P1, u);
+    s = 1. + (-.47 - pt.x) * 1.2; q = vec3(pt, 0.); a = .36; sz = .85; }
+  else if (kind < 4.5) {                            // 2e dorsale, anale, pelviennes
+    vec2 pt; float z = 0.;
+    if (v < .5) { pt = tri(vec2(-.2, shH(.7)), vec2(-.27, shH(.74) + .05), vec2(-.25, shH(.76)), u); s = .74; }
+    else if (v < 1.5) { pt = tri(vec2(-.22, -shH(.72)), vec2(-.29, -shH(.76) - .045), vec2(-.27, -shH(.78)), u); s = .76; }
+    else { pt = tri(vec2(-.08, -shH(.6)), vec2(-.15, -shH(.62) - .05), vec2(-.13, -shH(.64)), u); z = (v < 2.5 ? -1. : 1.) * .04; s = .62; }
+    q = vec3(pt, z); a = .3; sz = .8; }
+  else if (kind < 5.5) {                            // fentes branchiales
+    float sd = sign(v), g = abs(v) - 1.; s = .2;
+    q = vec3(.3 - g * .022, -.035 + u * .06, sd * .062); a = .28; sz = .75; }
+  else { s = .06; q = vec3(.42, .02, v * .045); a = .9; sz = 1.4 + ex; col = uHi; }                            // yeux
+  q.z += amp * (.05 + s * s) * sin(ph - s * 4.) + E.y * .1 * s * s;
+`,
+    };
+
+    // Tortue de mer : carapace bombée à écailles, longues nageoires avant qui
+    // battent comme des ailes, petites palettes arrière ; lève la tête à la frappe.
+    SP.tortue = {
+        label: 'Tortue de mer', max: 2, def: 1, scale: [.9, 1], speed: .3, depth: [-3.5, -.5], freq: 1.6, ymax: .25,
+        ring: 1.9, below: 1.2, back: 1.4,
+        tpl(rnd) {
+            const T = [];
+            for (let i = 0; i < 90; i++) T.push([0, i / 90, 0]);
+            for (let i = 0; i < 30; i++) T.push([1, i / 29, 0]);
+            for (let k = 1; k <= 4; k++) for (let i = 0; i < 20; i++) T.push([1, i / 19, k]);
+            for (const k of [5, 6]) for (let i = 0; i < 25; i++) T.push([1, i / 24, k]);
+            for (let i = 0; i < 120; i++) T.push([2, rnd(), rnd()]);
+            for (let m = 0; m < 12; m++) for (let i = 0; i < 6; i++) T.push([3, m / 12, (i + .5) / 6]);
+            T.push([3, 0, 2], [3, 0, 3]);
+            for (const sd of [-1, 1]) {
+                for (let i = 0; i < 35; i++) T.push([4, i / 34, sd * 1]);
+                for (let i = 0; i < 35; i++) T.push([4, i / 34, sd * 1.5]);
+                for (let e = 2; e <= 4; e++) for (let i = 0; i < 12; i++) T.push([4, i / 11, sd * e]);
+            }
+            for (const sd of [-1, 1]) for (let i = 0; i < 20; i++) T.push([5, i / 19, sd]);
+            for (let i = 0; i < 8; i++) T.push([6, i / 7, 0]);
+            return T;
+        },
+        pre: `float dome(vec2 p){ vec2 k = p / vec2(.3, .23); return .13 * sqrt(max(1. - dot(k, k), 0.)); }`,
+        body: `
+  roll = .55 * (D.x < 0. ? -1. : 1.) + E.y * .2; qv = .008;
+  float lift = X.x, flap = sin(ph) * .85 + .15;
+  if (kind < .5) { float th = u * 6.2832; q = vec3(.3 * cos(th), 0., .23 * sin(th)); a = .42; sz = 1.05; col = mix(hue, uHi, .3); }  // bord
+  else if (kind < 1.5) {                            // écailles : crête, arcs, lignes latérales
+    vec2 p;
+    if (v < .5) p = vec2(.27 - u * .54, 0.);
+    else if (v < 4.5) { float xk = .2 - (v - 1.) * .13; p = vec2(xk + .02 * sin(u * 3.1416), (u * 2. - 1.) * .23 * sqrt(max(0., 1. - xk * xk / .09))); }
+    else { float sd = v < 5.5 ? -1. : 1., x = .24 - u * .48; p = vec2(x, sd * .12 * sqrt(max(0., 1. - x * x / .09))); }
+    q = vec3(p.x, dome(p) + .004, p.y); a = .3; sz = .85; col = mix(hue, uHi, .2); }
+  else if (kind < 2.5) {                            // dôme diffus
+    vec2 p = vec2(.3 * cos(u * 6.2832), .23 * sin(u * 6.2832)) * sqrt(v); q = vec3(p.x, dome(p), p.y); a = .07; sz = 1.2; }
+  else if (kind < 3.5) {                            // tête (se lève à la frappe), yeux
+    vec3 c = vec3(.37 + .02 * lift, .02 + .06 * lift, 0.);
+    if (v > 1.5) { q = c + vec3(.04, .025, (v > 2.5 ? 1. : -1.) * .035); a = .9; sz = 1.4; col = uHi; }
+    else { float th = u * 6.2832, l = v * 3.1416; q = c + vec3(-cos(l) * .075, sin(th) * sin(l) * .045, cos(th) * sin(l) * .05); a = .3; sz = .85; } }
+  else if (kind < 4.5) {                            // nageoires avant : pales qui battent
+    float sd = sign(v), e = abs(v), t = u;
+    vec3 lead = vec3(.14 - t * .24 + .06 * sin(3.1416 * t), 0., .2 + t * .46);
+    float ch = .1 * sin(3.1416 * pow(t, .7));
+    vec3 pt = e < 1.25 ? lead : e < 1.75 ? lead - vec3(ch, 0., 0.) : lead - vec3(ch * (e - 1.) / 4., 0., 0.);
+    float zz = pt.z - .2, f2 = flap * (1. + .3 * lift);
+    pt.y += zz * sin(f2); pt.z = .2 + zz * cos(f2);
+    q = vec3(pt.x, pt.y, pt.z * sd); a = e < 1.75 ? .4 : .16; sz = .9; col = mix(hue, uHi, .25); }
+  else if (kind < 5.5) { float sd = sign(v); q = vec3(-.26 - u * .1, -.01, sd * (.14 + u * .08 + .03 * sin(uT * 2. + u))); a = .3; sz = .85; } // palettes arrière
+  else { q = vec3(-.31 - u * .08, 0., 0.); a = .25; sz = .8; }                                              // queue
+`,
+    };
+
+    // Régalec (poisson-ruban) : long ruban ondulant, crête de filaments sur la
+    // tête, dorsale continue ; à la frappe, une vague de lumière court de la tête à la queue.
+    SP.ruban = {
+        label: 'Régalec (ruban)', max: 3, def: 2, scale: [2.2, 2.6], speed: .3, depth: [-4, -1.5], freq: 2.2, ymax: .2,
+        ring: 2.2, below: 1.5, back: 2,
+        tpl(rnd) {
+            const T = [];
+            for (const v of [-1, 1]) for (let i = 0; i < 120; i++) T.push([0, i / 119, v]);
+            for (let i = 0; i < 120; i++) T.push([1, rnd(), rnd()]);
+            for (let i = 0; i < 80; i++) for (const v of [0, 1]) T.push([2, i / 79, v]);
+            for (let k = 0; k < 6; k++) for (let i = 0; i < 12; i++) T.push([3, (i + 1) / 12, k]);
+            T.push([4, 0, -1], [4, 0, 1]);
+            return T;
+        },
+        pre: '',
+        body: `
+  roll = .9 * (D.x < 0. ? -1. : 1.); qv = .005;
+  float fl = X.x; s = u;
+  float h = .028 * (1. - .6 * s) + .005, w = .07 * (.3 + s) * sin(ph - s * 9.);
+  float run = fl * exp(-pow((s - (1. - fl)) * 7., 2.));
+  if (kind < .5) { q = vec3(.5 - s, v * h, w); a = .32; sz = .9; col = mix(hue, uHi, .3); }                     // bords
+  else if (kind < 1.5) { q = vec3(.5 - s, (v * 2. - 1.) * h, w); a = .08; sz = 1.2; }                            // membrane
+  else if (kind < 2.5) {                            // dorsale continue
+    float rl = .035 * (1. - .5 * s) * (1. + .5 * sin(uT * 3. + s * 40.));
+    q = vec3(.5 - s - v * .01, h + v * rl, w); a = .24 * (1. - .5 * v); sz = .75; col = mix(hue, uHi, .4); }
+  else if (kind < 3.5) {                            // crête de la tête
+    s = .02 + v * .015; float k = v;
+    q = vec3(.48 - k * .015 - u * .22, .03 + u * (.1 + .03 * k) + .02 * sin(uT * 1.5 + u * 4. + k), .07 * .3 * sin(ph) + .02 * sin(uT + k + u * 3.));
+    a = .4 * (1. - .5 * u); sz = .85; col = mix(uHi, hue, .3); }
+  else { s = 0.; q = vec3(.49, .008, v * .012); a = .8; sz = 1.2; col = uHi; }                                     // yeux
+  col = mix(col, uHi, min(1., run)); a += run * .5; sz += run;
+`,
+    };
+
     for (const id in SP) SP[id].per = SP[id].tpl(Math.random).length;
 
     // Population → nombre d'individus par espèce ; le banc prend le reste du budget.
@@ -215,7 +600,34 @@ vec3 mwing(float w, float c, float ph, float sd){
         n.sardine = pop.sardine === false ? 0 : clamp(Math.floor((BUDGET - used) / (SP.sardine.per * B)) * B, 0, SCHOOL_MAX);
         return n;
     }
-    const DEFAULT_POP = { sardine: true, manta: 2 };
+    // Populations prêtes (le banc complète toujours le budget).
+    const POPS = {
+        banc: { label: 'Banc', sardine: true, manta: 2 },
+        recif: { label: 'Récif varié', sardine: true, ange: 3, clown: 4, hippo: 2, tortue: 1, manta: 1 },
+        abysses: { label: 'Abysses', sardine: true, lanterne: 3, ruban: 2, manta: 1, deep: true },
+        large: { label: 'Grand large', sardine: true, requin: 3, tortue: 2, lune: 1, manta: 2 },
+    };
+    const POP_KEY = 'nyx.recif.pop';
+    // Population enregistrée : nom d'une population prête, ou espèces cochées (JSON).
+    function savedPop() {
+        let v = null;
+        try { v = localStorage.getItem(POP_KEY); } catch (_) { /* stockage indisponible */ }
+        if (v && POPS[v]) return POPS[v];
+        try { const o = v && JSON.parse(v); if (o && typeof o === 'object') return o; } catch (_) { /* valeur illisible */ }
+        return POPS.banc;
+    }
+    NT.recif = {
+        POPS,
+        species: () => Object.keys(SP).map(id => ({ id, label: SP[id].label, def: SP[id].school ? 1 : SP[id].def, per: SP[id].per, school: !!SP[id].school })),
+        plan: pop => plan(typeof pop === 'string' ? POPS[pop] || POPS.banc : pop),
+        budget: BUDGET,
+        // Nom d'une population prête, ou { sardine: bool, <espèce>: nombre, deep?: bool }.
+        set(pop) {
+            try { localStorage.setItem(POP_KEY, typeof pop === 'string' ? pop : JSON.stringify(pop)); } catch (_) { /* stockage indisponible */ }
+            const sc = NT.current() === 'recif' && NT.stage3d.scene;
+            return sc && sc.setPopulation ? sc.setPopulation(typeof pop === 'string' ? POPS[pop] || POPS.banc : pop) : plan(savedPop());
+        },
+    };
 
     NT.scene3d({
         id: 'recif', name: 'Récif lumineux', seed: 23,
@@ -262,7 +674,10 @@ vec3 mwing(float w, float c, float ph, float sd){
                 bg: S.bgParams({ glow: new Float32Array([.15, 1.05, .9, .2]), glowRole: 'b', fx: new Float32Array([.15, 0, 0, 0]), grad: new Float32Array([-1, 1.1]) }),
                 CAMZ: 8, fov: .8, time: 0,
                 uF: f32(NF * 4), uD: f32(NF * 4), uE: f32(NF * 4), uX: f32(NF * 4), vF: [], vD: [], vE: [], vX: [],
-                sp: {}, n: {}, ns: 0, pin: null,
+                sp: {}, n: {}, ns: 0, deep: false,
+                // Captures en gros plan : pin = position de la raie 0 (pinRoll = gîte) ;
+                // pose = { id, x, y, z, dx, dz } : le premier individu d'une espèce posé là.
+                pin: null, pinRoll: 0, pose: null,
                 rip: new Float32Array([0, 0, 0, 99]), uPul: new Float32Array([0, 0, 0, 99, 0, 0, 0, 99, 0, 0, 0, 99, 0, 0, 0, 99]), pulseN: 0,
                 bar: new Float32Array([0, 1.5, BARZ, 0]), bx: 0, by: 0, barOk: false, rectDirty: true, rectAge: 0,
                 focused: false, focusK: 0, orbitA: 0, wasDown: false,
@@ -285,9 +700,9 @@ vec3 mwing(float w, float c, float ph, float sd){
                         const a = i / NF * TAU * 7.3;
                         ring[i * 3] = .8 + rnd() * .45; ring[i * 3 + 1] = (rnd() - .5) * .8; ring[i * 3 + 2] = a;
                     }
-                    this.setPopulation(DEFAULT_POP);
+                    this.setPopulation(savedPop());
                     this.fov = S.portrait ? 1 : .8;
-                    for (let k = 0; k < 180; k++) { this.time += 1 / 30; this.step(1 / 30, null); }
+                    for (let k = 0; k < 180; k++) { this.time += 1 / 30; this.step(1 / 30, null); this.stepAll(1 / 30); }
 
                     // ── Neige marine + bokeh proches.
                     this.sprog = K.program(G.COMMON + `
@@ -318,7 +733,7 @@ void main(){
                     const data = new Float32Array(D), b = K.buffer(data);
                     st = this.sp[id] = {
                         mesh: K.mesh([['aD', b, 4, 20, 0], ['aR', b, 1, 20, 16]], data.length / 5),
-                        prog: K.program(G.COMMON + RINGS + sp.pre + OPEN + sp.body + CLOSE(sp.boost || 1.2), G.FRAG_PT),
+                        prog: K.program(G.COMMON + RINGS + sp.pre + OPEN + sp.body + CLOSE(sp.boost || 1.7), G.FRAG_PT),
                         uF: f32(B * 4), uD: f32(B * 4), uE: f32(B * 4), uX: f32(B * 4), ag: [],
                     };
                     return st;
@@ -331,8 +746,16 @@ void main(){
                         if (SP[id].school || !n[id]) continue;
                         const st = this.ensure(id);
                         st.ag.length = 0;
-                        for (let i = 0; i < n[id]; i++) st.ag.push({ i, ph: rnd() * TAU, ex: 0, vari: rnd() });
+                        for (let i = 0; i < n[id]; i++) {
+                            const sp = SP[id], g = { i, ph: rnd() * TAU, ex: 0, fl: 0, lk: 0, bend: 0, vari: rnd(),
+                                sc: sp.scale ? sp.scale[0] + rnd() * (sp.scale[1] - sp.scale[0]) : 1,
+                                x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, hx: rnd() < .5 ? 1 : -1, hy: 0, hz: 0, tx: 0, ty: 0, tz: 0, tt: 0 };
+                            if (!sp.path) { this.wander(g, sp); g.x = g.tx; g.y = g.ty; g.z = g.tz; g.tt = 0; this.wander(g, sp); }
+                            st.ag.push(g);
+                        }
+                        for (let i = n[id]; i < B; i++) st.uF[i * 4 + 3] = 0;
                     }
+                    this.deep = !!pop.deep;
                     if (this.ns) this.ensure('sardine');
                     // Les lots vides du banc restent invisibles (taille 0).
                     for (let i = this.ns; i < NF; i++) this.uF[i * 4 + 3] = 0;
@@ -397,6 +820,8 @@ void main(){
                     const k = this.pulseN++ % 4, o = k * 4;
                     this.uPul[o] = this.bar[0]; this.uPul[o + 1] = this.bar[1]; this.uPul[o + 2] = this.bar[2]; this.uPul[o + 3] = 0;
                     this.keys++;
+                    // Les poissons-lanternes allument leur leurre à chaque lettre.
+                    for (const id in this.sp) if (SP[id].lure && this.n[id]) for (const g of this.sp[id].ag) g.fl = 1;
                 },
                 startSuck() { if (this.suckPhase !== 'in' && this.suckPhase !== 'hold') { this.suckPhase = 'in'; this.suckT = 0; } },
                 endSuck() { if (this.suckPhase === 'in' || this.suckPhase === 'hold') { this.bloom(); this.suckPhase = 'out'; this.suckT = 0; } },
@@ -522,6 +947,73 @@ void main(){
                 },
                 ringRX: 2, ringRZ: 1.3,
 
+                // ── Individus des autres espèces : cible errante dans leur couche
+                // d'eau, poste autour de la barre au focus, fuite au doigt.
+                wander(g, sp) {
+                    const f = Math.tan(this.fov / 2), asp = S.W / S.H;
+                    const z = sp.depth[0] + rnd() * (sp.depth[1] - sp.depth[0]), hh = f * (this.CAMZ - z), hw = hh * asp;
+                    g.tx = M.eye[0] + (rnd() * 2 - 1) * hw * .7;
+                    g.ty = M.eye[1] + M.lens * hh + (rnd() * 1.2 - .85) * hh * .8;
+                    g.tz = z; g.tt = 6 + rnd() * 8;
+                },
+                stepAll(dt) {
+                    for (const id in this.sp) {
+                        if (!this.n[id] || SP[id].school) continue;
+                        if (SP[id].path) this.stepMantas(dt, this.sp[id]); else this.stepAgents(dt, null, id, this.sp[id]);
+                    }
+                },
+                stepAgents(dt, P, id, st) {
+                    if (dt <= 0) return;
+                    const sp = SP[id], t = this.time, f = Math.tan(this.fov / 2), asp = S.W / S.H, lens = M.lens;
+                    const b = this.bar, fk = this.focusK, n = st.ag.length, kh = ez(dt, sp.turn || 2.5), ka = ez(dt, sp.agil || 1.2);
+                    for (const g of st.ag) {
+                        if ((g.tt -= dt) < 0 || Math.hypot(g.tx - g.x, g.ty - g.y, g.tz - g.z) < .5) this.wander(g, sp);
+                        let tx = g.tx, ty = g.ty, tz = g.tz;
+                        if (fk > .01) {                             // poste autour de la barre, en demi-anneau dessous
+                            const a = Math.PI * (.15 + .7 * (g.i + .5) / n) + Math.sin(this.orbitA * .5 + g.i) * .25;
+                            const R = this.ringRX * (sp.ring || 1.5);
+                            const sx = b[0] + Math.cos(a) * R, sy = b[1] - (sp.below || .9) * (.6 + .4 * Math.sin(a)) - (g.i % 2) * .3;
+                            const sz = b[2] - (sp.back || 1) + Math.sin(a * 2 + this.orbitA * .3) * .6;
+                            tx += (sx - tx) * fk; ty += (sy - ty) * fk; tz += (sz - tz) * fk;
+                        }
+                        const dx = tx - g.x, dy = ty - g.y, dz = tz - g.z, d = Math.hypot(dx, dy, dz) + 1e-4;
+                        const spd = sp.speed * (sp.cruise ? 1 : Math.min(1, d / .8)) * (1 + g.ex * .8);
+                        g.vx += (dx / d * spd - g.vx) * ka; g.vy += (dy / d * spd - g.vy) * ka; g.vz += (dz / d * spd - g.vz) * ka;
+                        if (sp.bob) g.vy += Math.sin(t * 1.3 + g.i * 2) * sp.bob * dt;
+                        for (const o of st.ag) {                    // chacun son espace
+                            if (o === g) continue;
+                            const ox = g.x - o.x, oy = g.y - o.y, oz = g.z - o.z, r = (g.sc + o.sc) * .6, d2 = ox * ox + oy * oy + oz * oz;
+                            if (d2 < r * r) { const k = (r - Math.sqrt(d2)) / r * 3 * dt; g.vx += ox * k; g.vy += oy * k; g.vz += oz * k; }
+                        }
+                        if (P && P.down) {                          // doigt : fuite
+                            this.toWorld(P.x, P.y, g.z, W3);
+                            const fx = g.x - W3[0], fy = g.y - W3[1], fd = Math.hypot(fx, fy) + 1e-3;
+                            if (fd < 2.4) { const w = 1 - fd / 2.4; g.vx += fx / fd * w * 4 * dt; g.vy += fy / fd * w * 4 * dt; g.ex = Math.min(1.2, g.ex + w * dt); }
+                        }
+                        const hh = f * (this.CAMZ - g.z), hw = hh * asp, lx = g.x - M.eye[0], ly = g.y - M.eye[1] - lens * hh;
+                        if (lx > hw * .85) g.vx -= (lx - hw * .85) * 2 * dt; else if (lx < -hw * .85) g.vx -= (lx + hw * .85) * 2 * dt;
+                        if (ly > hh * .85) g.vy -= (ly - hh * .85) * 2 * dt; else if (ly < -hh * .85) g.vy -= (ly + hh * .85) * 2 * dt;
+                        g.x += g.vx * dt; g.y += g.vy * dt; g.z += g.vz * dt;
+                        const ps = this.pose;
+                        if (ps && ps.id === id && g.i === 0) { g.x = ps.x; g.y = ps.y; g.z = ps.z; g.vx = ps.dx * .05; g.vy = 0; g.vz = ps.dz * .05; }
+                        // Cap : la vitesse, ou la barre pendant le regard ; immobile, il garde le sien.
+                        const s = Math.hypot(g.vx, g.vy, g.vz) + 1e-5;
+                        let cx = g.vx / s, cy = g.vy / s, cz = g.vz / s;
+                        if (g.lk > 0) { const bx = b[0] - g.x, bz = b[2] - g.z, bl = Math.hypot(bx, bz) + 1e-4; cx = bx / bl; cy = 0; cz = bz / bl; }
+                        else if (s < .03) { cx = g.hx; cy = g.hy; cz = g.hz; }
+                        const H = this.heading(g.hx, g.hy, g.hz, cx, cy, cz, g.lk > 0 ? ez(dt, 4) : kh, sp.ymax);
+                        g.hx = H[0]; g.hy = H[1]; g.hz = H[2];
+                        g.bend += (clamp(-H[3] / dt * .5, -1.5, 1.5) - g.bend) * ez(dt, 4);
+                        const sn = clamp(s / (sp.speed * 1.5), 0, 1);
+                        g.ph = (g.ph + dt * sp.freq * (.6 + sn + g.ex)) % (TAU * 2);
+                        g.ex *= Math.exp(-dt * 1.3); g.fl *= Math.exp(-dt * 1.6); g.lk -= dt;
+                        const o = g.i * 4;
+                        st.uF[o] = g.x; st.uF[o + 1] = g.y; st.uF[o + 2] = g.z; st.uF[o + 3] = g.sc;
+                        st.uD[o] = g.hx; st.uD[o + 1] = g.hy; st.uD[o + 2] = g.hz; st.uD[o + 3] = g.ph;
+                        st.uE[o] = g.ex; st.uE[o + 1] = g.bend; st.uE[o + 2] = g.vari; st.uE[o + 3] = sn;
+                        st.uX[o] = g.fl; st.uX[o + 1] = g.lk > 0 ? 1 : 0;
+                    }
+                },
                 // Raies : grandes boucles lentes au fond, demi-tours hors champ :
                 // à l'écran, une raie traverse en largeur, vue de dessous.
                 stepMantas(dt, st) {
@@ -535,13 +1027,13 @@ void main(){
                         let dx = -Math.sin(th) * R * dir, dy = Math.cos(th * 2) * .9 * dir, dz = Math.cos(th) * rz * dir;
                         if (this.pin && m === 0) { x = this.pin[0]; y = this.pin[1]; z = this.pin[2]; dx = 1; dy = 0; dz = .15; }
                         const l = Math.hypot(dx, dy, dz) || 1; dx /= l; dy /= l; dz /= l;
-                        g.ph = (g.ph + dt * (1.05 + m * .15)) % TAU;
+                        g.ph = (g.ph + dt * (1.05 + m * .15)) % (TAU * 2);
                         g.ex *= Math.exp(-dt * 1.2);
                         const o = m * 4, sg = dx < 0 ? -1 : 1;
                         st.uF[o] = x; st.uF[o + 1] = y; st.uF[o + 2] = z; st.uF[o + 3] = [1.6, 1.8, 1.4][m];
                         st.uD[o] = dx; st.uD[o + 1] = dy; st.uD[o + 2] = dz; st.uD[o + 3] = g.ph;
                         st.uE[o] = g.ex; st.uE[o + 1] = 0; st.uE[o + 2] = g.vari; st.uE[o + 3] = 0;
-                        st.uX[o + 1] = (this.pin && m === 0 ? 1.4 : 1.25) * sg + Math.sin(t * .2 + m) * .12;
+                        st.uX[o + 1] = (this.pin && m === 0 ? this.pinRoll || 1.4 : 1.25) * sg + Math.sin(t * .2 + m) * .12;
                     }
                 },
 
@@ -598,8 +1090,20 @@ void main(){
                             const k2 = w * .7 / (Math.hypot(dx, dy, dz) + 1e-3);
                             vx[i] -= dx * k2 + (rnd() - .5) * w * .4; vy[i] -= dy * k2 + (rnd() - .5) * w * .4; vz[i] -= dz * k2;
                         }
-                        const st = this.sp.manta;
-                        if (st) for (const g of st.ag) g.ex = Math.min(1, g.ex + this.pulseHit(st.uF[g.i * 4], st.uF[g.i * 4 + 1], st.uF[g.i * 4 + 2], a0, a1, o) * 2);
+                        for (const id in this.sp) {
+                            if (!this.n[id] || SP[id].school) continue;
+                            const sp = SP[id], st = this.sp[id];
+                            for (const g of st.ag) {
+                                const j = g.i * 4, w = this.pulseHit(st.uF[j], st.uF[j + 1], st.uF[j + 2], a0, a1, o);
+                                if (!w) continue;
+                                g.ex = Math.min(1.2, g.ex + w * 1.5); g.fl = Math.max(g.fl, Math.min(1, .6 + w));
+                                if (sp.look) g.lk = sp.look;               // l'hippocampe se retourne vers la barre
+                                if (sp.dart) {                             // le clown, le requin filent vers elle
+                                    const dx = this.bar[0] - st.uF[j], dy = this.bar[1] - st.uF[j + 1], dz = this.bar[2] - st.uF[j + 2], d = Math.hypot(dx, dy, dz) + 1e-3;
+                                    g.vx += dx / d * sp.dart; g.vy += dy / d * sp.dart; g.vz += dz / d * sp.dart;
+                                }
+                            }
+                        }
                     }
 
                     // Toucher : onde de lumière à l'appui + petite dispersion.
@@ -614,12 +1118,16 @@ void main(){
                     this.rip[3] += dt;
 
                     this.step(dt, P);
-                    if (this.n.manta) this.stepMantas(dt, this.sp.manta);
+                    for (const id in this.sp) {
+                        if (!this.n[id] || SP[id].school) continue;
+                        if (SP[id].path) this.stepMantas(dt, this.sp[id]); else this.stepAgents(dt, P, id, this.sp[id]);
+                    }
 
                     // Halo du fond : glisse vers la barre quand elle a le focus.
                     const g = this.bg.glow, k = this.focusK;
                     const bnx = this.barOk ? this.bx / S.W * 2 - 1 : 0, bny = this.barOk ? 1 - this.by / S.H * 2 : .6;
-                    g[0] = .15 + (bnx - .15) * k; g[1] = 1.05 + (bny - 1.05) * k; g[2] = .9 - .25 * k; g[3] = .2 + .1 * k + this.suck * .22;
+                    g[0] = .15 + (bnx - .15) * k; g[1] = 1.05 + (bny - 1.05) * k; g[2] = .9 - .25 * k; g[3] = (.2 + .1 * k) * (this.deep ? .55 : 1) + this.suck * .22;
+                    this.bg.fx[0] = this.deep ? 0 : .15;          // abysses : plus de rayons de surface
                 },
                 // Uniformes communs d'une espèce.
                 use(id) {
