@@ -374,7 +374,10 @@ class MainActivity : AppCompatActivity() {
     // ── Barre d'outils ─────────────────────────────────────────────────────
 
     private fun bindChrome() {
-        btnBack.setOnClickListener { current?.webView?.takeIf { it.canGoBack() }?.goBack() }
+        btnBack.setOnClickListener {
+            val tab = current ?: return@setOnClickListener
+            if (tab.webView.canGoBack()) tab.webView.goBack() else if (tab.fromApp) returnToApp(tab)
+        }
         btnForward.setOnClickListener { current?.webView?.takeIf { it.canGoForward() }?.goForward() }
         btnReload.setOnClickListener { current?.webView?.reload() }
         // Un seul onglet : le carré montre « + » et en ouvre un nouveau ;
@@ -746,7 +749,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun refreshNav() {
         val wv = current?.webView ?: return
-        btnBack.isEnabled = wv.canGoBack()
+        btnBack.isEnabled = wv.canGoBack() || current?.fromApp == true
         btnBack.alpha = if (btnBack.isEnabled) 1f else 0.35f
         btnForward.isEnabled = wv.canGoForward()
         btnForward.alpha = if (btnForward.isEnabled) 1f else 0.35f
@@ -874,11 +877,11 @@ class MainActivity : AppCompatActivity() {
         if (!TabSession.enabled(this)) {
             TabSession.discard(this)
             session.skipRestore()
-            openTab(incoming)
+            openTab(incoming, fromApp = incoming != null && sentByAnotherApp())
             runPendingSearch()
             return
         }
-        if (incoming != null) openTab(incoming)
+        if (incoming != null) openTab(incoming, fromApp = sentByAnotherApp())
         restoring = true
         splash.setKeepOnScreenCondition { restoring }
         session.restore { onRestored(it) }
@@ -930,10 +933,17 @@ class MainActivity : AppCompatActivity() {
     /**
      * `foreground = false` : popup autorisé par NyxGuard, ouvert sans quitter
      * la page. [isPrivate] : onglet de navigation privée (page Nouvel onglet
-     * par défaut, jamais la page d'accueil réglée).
+     * par défaut, jamais la page d'accueil réglée). [fromApp] : lien d'une
+     * autre appli (cf. [BrowserTab.fromApp]).
      */
-    private fun openTab(url: String?, foreground: Boolean = true, isPrivate: Boolean = false) {
+    private fun openTab(
+        url: String?,
+        foreground: Boolean = true,
+        isPrivate: Boolean = false,
+        fromApp: Boolean = false,
+    ) {
         val tab = BrowserTab(isPrivate = isPrivate)
+        tab.fromApp = fromApp
         val target = url ?: if (isPrivate) NewTabPage.URL else VaultRepo.homeUrl().ifEmpty { NewTabPage.URL }
         val webView = createWebView(tab, target)
         if (webView == null) {
@@ -1239,9 +1249,16 @@ class MainActivity : AppCompatActivity() {
         val tab = current ?: return finish()
         when {
             tab.webView.canGoBack() -> tab.webView.goBack()
+            tab.fromApp -> returnToApp(tab)
             tabs.size > 1 -> closeTab(tab)
             else -> finish()
         }
+    }
+
+    /** Retour à l'appli d'où venait le lien : Nyx s'efface d'abord, puis ferme l'onglet. */
+    private fun returnToApp(tab: BrowserTab) {
+        moveTaskToBack(true)
+        closeTab(tab)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -1251,8 +1268,14 @@ class MainActivity : AppCompatActivity() {
             return
         }
         val url = viewIntentUrl(intent) ?: return
-        openTab(url)
+        openTab(url, fromApp = sentByAnotherApp())
     }
+
+    /**
+     * Lien reçu à l'instant (`onCreate` / `onNewIntent`) d'une autre appli,
+     * et non de Nyx lui-même (lecture, onglet reçu, appli web).
+     */
+    private fun sentByAnotherApp(): Boolean = referrer?.host != packageName
 
     /** URL http(s) d'un intent VIEW (lien ouvert depuis une autre app). */
     private fun viewIntentUrl(intent: Intent?): String? {
