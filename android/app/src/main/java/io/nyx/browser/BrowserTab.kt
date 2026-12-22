@@ -55,6 +55,9 @@ class BrowserTab(webView: WebView? = null, val isPrivate: Boolean = false) {
     var title: String = ""
     var progress: Int = 100
 
+    /** Ouvert par un lien d'une autre appli : le retour, à sa première page, y ramène. */
+    var fromApp: Boolean = false
+
     /** Dernière URL inscrite à l'historique par cet onglet (pas de doublon consécutif). */
     var lastRecorded: String = ""
 
