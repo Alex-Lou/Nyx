@@ -1,0 +1,85 @@
+# Extension NyxGuard (Chrome / Edge / Brave / Firefox) : télécharge les
+# listes officielles, construit les deux zips, lance les tests (convertisseur,
+# bout en bout dans Chromium, contrôle du paquet Firefox) et les met en
+# artefacts. Chaque semaine aussi : les listes figées dans l'extension sont
+# régénérées (MV3 interdit de remplacer les règles statiques à distance ;
+# cf. extension/README.md, « Mises à jour »).
+name: Extension
+
+on:
+  push:
+    branches: [develop]
+    paths:
+      - "extension/**"
+      - "assets/filterlists/**"
+      - "crates/nyx-core/src/adfilter.rs"
+      - "crates/nyx-core/src/adfilter/**"
+      - "VERSION"
+      - ".github/workflows/extension.yml"
+  pull_request:
+    paths:
+      - "extension/**"
+      - ".github/workflows/extension.yml"
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+  workflow_call:
+
+concurrency:
+  group: ${{ github.workflow }}-extension-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  extension:
+    name: NyxGuard (extension)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # Listes officielles (HTTPS, mêmes bornes que Nyx). Une source
+      # injoignable n'arrête rien : la liste figée du dépôt, ou rien, et le
+      # rapport le dit.
+      - name: Construction (listes officielles)
+        run: node extension/build.mjs --fetch
+
+      - name: Tests du convertisseur
+        run: node --test extension/tests/*.test.mjs
+
+      - name: Playwright (Chromium)
+        run: |
+          npm install --no-save --no-audit --no-fund --prefix "$RUNNER_TEMP/pw" playwright@1.57
+          "$RUNNER_TEMP/pw/node_modules/.bin/playwright" install --with-deps chromium
+
+      - name: Test de bout en bout
+        run: NODE_PATH="$RUNNER_TEMP/pw/node_modules" node extension/tests/e2e/run.mjs extension/dist/shots
+
+      # Contrôle du paquet Firefox par l'outil d'addons.mozilla.org : une
+      # erreur fait échouer ; les avertissements connus (fonctions eval
+      # neutralisées par les scriptlets, domaines de minage BLOQUÉS par
+      # EasyPrivacy) sont expliqués dans extension/README.md.
+      - name: Paquet Firefox (addons-linter)
+        run: npx --yes addons-linter@10 extension/dist/nyxguard-firefox.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nyx-extension
+          path: |
+            extension/dist/nyxguard-chromium.zip
+            extension/dist/nyxguard-firefox.zip
+            extension/dist/report/
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nyx-extension-captures
+          path: extension/dist/shots/
+          if-no-files-found: ignore

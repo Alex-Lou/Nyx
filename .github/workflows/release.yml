@@ -24,10 +24,12 @@ jobs:
   android:
     uses: ./.github/workflows/android.yml
     secrets: inherit
+  extension:
+    uses: ./.github/workflows/extension.yml
 
   publish:
     name: Publier sur nyx-releases
-    needs: [windows, android]
+    needs: [windows, android, extension]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -48,6 +50,8 @@ jobs:
           cp dist/nyx-windows/Nyx.exe out/Nyx.exe
           cp dist/nyx-windows/Nyx-Setup.exe out/Nyx-Setup.exe
           cp dist/nyx-android/Nyx.apk out/Nyx.apk
+          cp dist/nyx-extension/nyxguard-chromium.zip out/nyxguard-chromium.zip
+          cp dist/nyx-extension/nyxguard-firefox.zip out/nyxguard-firefox.zip
           (cd out && sha256sum Nyx-Setup.exe Nyx.exe Nyx.apk > SHA256SUMS.txt)
           ls -l out
 
@@ -148,6 +152,8 @@ jobs:
             out/SHA256SUMS.txt
             out/latest.json
             out/latest.json.sig
+            out/nyxguard-chromium.zip
+            out/nyxguard-firefox.zip
           fail_on_unmatched_files: false
           make_latest: true
 
