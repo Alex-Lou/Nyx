@@ -44,19 +44,20 @@ jobs:
         with:
           node-version: 22
 
+      - name: Playwright (Chromium)
+        run: |
+          npm install --no-save --no-audit --no-fund --prefix "$RUNNER_TEMP/pw" playwright@1.63
+          "$RUNNER_TEMP/pw/node_modules/.bin/playwright" install --with-deps chromium
+
       # Listes officielles (HTTPS, mêmes bornes que Nyx). Une source
       # injoignable n'arrête rien : la liste figée du dépôt, ou rien, et le
-      # rapport le dit.
+      # rapport le dit. Chromium vérifie chaque expression régulière (isRegexSupported) : une
+      # seule refusée empêcherait Chrome de charger l'extension.
       - name: Construction (listes officielles)
-        run: node extension/build.mjs --fetch
+        run: NODE_PATH="$RUNNER_TEMP/pw/node_modules" node extension/build.mjs --fetch --regex-check
 
       - name: Tests du convertisseur
         run: node --test extension/tests/*.test.mjs
-
-      - name: Playwright (Chromium)
-        run: |
-          npm install --no-save --no-audit --no-fund --prefix "$RUNNER_TEMP/pw" playwright@1.57
-          "$RUNNER_TEMP/pw/node_modules/.bin/playwright" install --with-deps chromium
 
       - name: Test de bout en bout
         run: NODE_PATH="$RUNNER_TEMP/pw/node_modules" node extension/tests/e2e/run.mjs extension/dist/shots

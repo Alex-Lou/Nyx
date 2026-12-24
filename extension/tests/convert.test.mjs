@@ -156,7 +156,10 @@ test('cosmétique : générique indexé, complexe, par site, exceptions', () => 
   assert.deepEqual(c.ge, ['.general']);
   assert.deepEqual(c.g.c.y, ['.y']);
   assert.deepEqual(c.e['skip.example'], ['.y']);
-  assert.ok(c.s['google.fr'] && c.s['google.com'], 'entité développée');
+  // Côté page, l'entité reste compacte ; hostChain() la retrouve pour tout pays.
+  assert.ok(c.s['google.*'] && !c.s['google.fr'], 'entité gardée compacte');
+  assert.ok(A.hostChain('www.google.fr').includes('google.*'), 'hostChain : forme entité');
+  assert.ok(A.hostChain('news.google.co.uk').includes('google.*'), 'hostChain : entité, pays en deux parties');
   const proc = c.p['site.example'].map((j) => JSON.parse(j));
   const ht = proc.find((x) => x.raw === '.sponsor:has-text(Sponsorisé)');
   assert.deepEqual(ht.selector, [{ type: 'css-selector', arg: '.sponsor' }, { type: 'has-text', arg: 'Sponsorisé' }]);

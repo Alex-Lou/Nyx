@@ -19,6 +19,7 @@ import { fileURLToPath } from 'node:url';
 import { makeZip } from './tools/zip.mjs';
 import { iconFiles } from './tools/icons.mjs';
 import { nyxRules, redirectResources, scriptletLibrary } from './tools/sources.mjs';
+import { checkRegexes } from './tools/regex-check.mjs';
 
 const require = createRequire(import.meta.url);
 const abp = require('./src/shared/abp.js');
@@ -39,9 +40,11 @@ for (const a of process.argv.slice(2)) {
   else if (k === 'extra') args.extra.push(v);
   else if (k === 'no-zip') args.zip = false;
   else if (k === 'quiet') args.quiet = true;
+  else if (k === 'regex-check') args.regexCheck = true;
   else { console.error('Option inconnue : ' + a); process.exit(2); }
 }
 const log = (...m) => { if (!args.quiet) console.log(...m); };
+const REGEX = { seen: new Map(), refused: new Map() };
 
 const config = JSON.parse(fs.readFileSync(path.join(EXT, 'lists.json'), 'utf8'));
 const VERSION = fs.readFileSync(path.join(ROOT, 'VERSION'), 'utf8').trim().replace(/^v/, '');
@@ -162,7 +165,7 @@ const ENV = {
 function convert(target, lists, redirects, library) {
   const env = ENV[target];
   const knownScriptlet = (n) => library.names.has(n);
-  const ctx = { redirects: redirects.aliases, badfilters: new Set() };
+  const ctx = { redirects: redirects.aliases, badfilters: new Set(), regex: REGEX };
   const parsed = [];
   for (const { def, text } of lists) {
     if (text === null) continue;
@@ -272,14 +275,14 @@ function scriptletBundle(category, data, exceptions, library) {
   var M = ${JSON.stringify(js)};
   var X = ${JSON.stringify(exceptions)};
   var todo = [], off = Object.create(null);
-  for (var h = H; h;) {
-    var x = X[h], i;
+  // Hôte et ses suffixes, puis ses formes « entité » (site.* = tout pays).
+  var keys = [], h, i, j;
+  for (h = H.toLowerCase(); h;) { keys.push(h); j = h.indexOf('.'); if (j < 0) break; h = h.slice(j + 1); }
+  for (i = keys.length - 2; i >= 0; i--) for (j = keys[i].indexOf('.'); j > 0; j = keys[i].indexOf('.', j + 1)) keys.push(keys[i].slice(0, j) + '.*');
+  for (var q = 0; q < keys.length; q++) {
+    var x = X[keys[q]], m = M[keys[q]];
     if (x) for (i = 0; i < x.length; i++) off[x[i]] = 1;
-    var m = M[h];
     if (m) for (i = 0; i < m.length; i++) todo.push(m[i]);
-    var dot = h.indexOf('.');
-    if (dot < 0) break;
-    h = h.slice(dot + 1);
   }
   if (off[''] || !todo.length) return;
 ${library.code}
@@ -456,8 +459,12 @@ const redirects = redirectResources(path.join(ROOT, 'crates/nyx-core/src/adfilte
 const library = scriptletLibrary(path.join(ROOT, 'crates/nyx-core/src/adfilter/scriptlets.js'));
 fs.mkdirSync(args.out, { recursive: true });
 const targets = args.target === 'all' ? ['chromium', 'firefox'] : [args.target];
-for (const t of targets) {
-  if (!ENV[t]) throw new Error('cible inconnue : ' + t);
-  buildTarget(t, lists, redirects, library);
-}
+for (const t of targets) if (!ENV[t]) throw new Error('cible inconnue : ' + t);
+// Expressions régulières : un premier passage les recense, Chromium dit
+// lesquelles il accepte, puis la vraie construction écarte les autres.
+for (const t of targets) convert(t, lists, redirects, library);
+const verdict = await checkRegexes(REGEX.seen, { require: args.regexCheck, log });
+for (const [re, why] of verdict) REGEX.refused.set(re, why);
+if (verdict.size) log(`Expressions régulières refusées par le navigateur : ${verdict.size} sur ${REGEX.seen.size}`);
+for (const t of targets) buildTarget(t, lists, redirects, library);
 if (args.zip) log('\nArchives : ' + targets.map((t) => path.relative(ROOT, path.join(args.out, `nyxguard-${t}.zip`))).join(', '));

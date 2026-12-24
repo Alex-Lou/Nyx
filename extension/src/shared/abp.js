@@ -92,8 +92,11 @@
     return HOST_RE.test(h) ? h : null;
   }
 
-  // `a.com|~b.com|google.*` → { inc, exc, bad } (entités développées).
-  function domainList(text, sep) {
+  // `a.com|~b.com|google.*` → { inc, exc, bad }. Les entités sont
+  // développées pour DNR (qui ne connaît pas les jokers) ; côté page
+  // (`keep`), elles restent `google.*` et hostChain() les retrouve, au lieu
+  // de recopier chaque règle pour 90 extensions de pays.
+  function domainList(text, sep, keep) {
     const inc = [], exc = [];
     let bad = '';
     for (let d of String(text).split(sep)) {
@@ -108,7 +111,7 @@
       if (d.endsWith('.*')) {
         const base = asciiHost(d.slice(0, -2));
         if (!base) { bad = 'domaine invalide'; continue; }
-        hosts = ENTITY_TLDS.map((t) => base + '.' + t);
+        hosts = keep ? [base + '.*'] : ENTITY_TLDS.map((t) => base + '.' + t);
       } else {
         const h = asciiHost(d.replace(/^\*\./, ''));
         if (!h) { bad = 'domaine invalide'; continue; }
@@ -372,6 +375,12 @@
     if (f.regex !== null) {
       const problem = regexProblem(f.regex);
       if (problem) return { skip: problem };
+      // Verdict du vrai moteur (isRegexSupported, à la construction) : une
+      // seule expression refusée empêcherait Chrome de charger l'extension.
+      if (ctx && ctx.regex) {
+        if (ctx.regex.refused.has(f.regex)) return { skip: 'expression régulière refusée par Chrome (' + ctx.regex.refused.get(f.regex) + ')' };
+        ctx.regex.seen.set(f.regex, !!f.matchCase);
+      }
       cond.regexFilter = f.regex;
     } else {
       const h = hostOnly(f.pattern);
@@ -652,7 +661,7 @@
       if (sep === '#%#' || sep === '#@%#') { skip(line, 'script AdGuard (jamais de code des listes)'); continue; }
       if (sep === '#$#' || sep === '#@$#') { skip(line, 'injection CSS AdGuard'); continue; }
       const exception = sep === '#@#' || sep === '#@?#';
-      const dl = c.domains ? domainList(c.domains, ',') : { inc: [], exc: [], bad: '' };
+      const dl = c.domains ? domainList(c.domains, ',', true) : { inc: [], exc: [], bad: '' };
       if (dl.bad && !dl.inc.length && !dl.exc.length) { skip(line, dl.bad); continue; }
       if (body.startsWith('+js(')) {
         const s = parseScriptlet(body);
@@ -901,16 +910,21 @@
   }
 
   // ── Consultation cosmétique (extension) ─────────────────────────────────
-  // Suffixes d'un hôte (a.b.c → a.b.c, b.c, c), plus formes « entité »
-  // déjà développées dans les données (rien à faire ici).
+  // Suffixes d'un hôte (a.b.c → a.b.c, b.c, c), puis ses formes « entité »
+  // (a.b.c → a.b.*, a.*, b.*) : `site.*` vaut pour toute extension de pays.
   function hostChain(host) {
     const out = [];
     host = String(host || '').toLowerCase();
-    while (host) {
-      out.push(host);
-      const i = host.indexOf('.');
+    for (let h = host; h;) {
+      out.push(h);
+      const i = h.indexOf('.');
       if (i < 0) break;
-      host = host.slice(i + 1);
+      h = h.slice(i + 1);
+    }
+    const n = out.length;
+    for (let k = 0; k < n - 1; k++) {
+      const h = out[k];
+      for (let i = h.indexOf('.'); i > 0; i = h.indexOf('.', i + 1)) out.push(h.slice(0, i) + '.*');
     }
     return out;
   }

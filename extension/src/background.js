@@ -84,10 +84,12 @@ function applyAll() {
     await syncRulesets(s).catch((e) => note('jeux', e));
     await syncDynamic(s).catch((e) => note('règles dynamiques', e));
     await syncStaticDisables(s).catch((e) => note('règles désactivées', e));
-    await syncScripts(s).catch((e) => note('scripts', e));
     cosmeticP = null;
     hostCache.clear();
     await refreshBadges().catch(() => { });
+    // Scripts de page ensuite, sans faire attendre la fenêtre ni les
+    // Réglages : les règles réseau sont déjà en place.
+    serial(async () => syncScripts(await getSettings()).catch((e) => note('scripts', e)));
   });
 }
 
@@ -123,6 +125,21 @@ async function userRules(s) {
   return parsed.rules.slice(0, MAX_USER_RULES).map((r, i) => Object.assign({ id: ID_USER + i }, r.rule));
 }
 
+// Une expression refusée par le moteur ferait échouer TOUTE la mise à jour
+// des règles dynamiques : on la vérifie d'abord (verdicts gardés en mémoire).
+const regexVerdicts = new Map();
+async function regexOk(cond) {
+  const dnr = chrome.declarativeNetRequest;
+  if (!dnr.isRegexSupported) return true;
+  const key = (cond.isUrlFilterCaseSensitive ? '1' : '0') + cond.regexFilter;
+  if (!regexVerdicts.has(key)) {
+    let ok = false;
+    try { ok = !!(await dnr.isRegexSupported({ regex: cond.regexFilter, isCaseSensitive: !!cond.isUrlFilterCaseSensitive })).isSupported; } catch (e) { }
+    regexVerdicts.set(key, ok);
+  }
+  return regexVerdicts.get(key);
+}
+
 async function updateRules(s) {
   const out = [];
   const m = await meta();
@@ -135,7 +152,10 @@ async function updateRules(s) {
     for (const r of u.rules) {
       if (out.length >= MAX_UPDATE_RULES) break;
       if (!catOn(s, r.c)) continue;
-      if (r.rule.condition.regexFilter && ++regex > MAX_UPDATE_REGEX) continue;
+      if (r.rule.condition.regexFilter) {
+        if (regex >= MAX_UPDATE_REGEX || !(await regexOk(r.rule.condition))) continue;
+        regex++;
+      }
       const rank = C.CATEGORIES.indexOf(r.c) + 1; // 0 = exceptions (base)
       counters[rank] = (counters[rank] || 0) + 1;
       out.push(Object.assign({ id: ID_UPDATE * (rank + 1) + counters[rank] }, r.rule));
@@ -184,11 +204,17 @@ async function syncStaticDisables(s) {
 }
 
 // ── Scripts de page ────────────────────────────────────────────────────────
+const MATCH_TLDS = ['com', 'net', 'org', 'fr', 'de', 'it', 'es', 'nl', 'be', 'ch', 'co.uk', 'pl', 'ru', 'com.br', 'io', 'tv', 'to', 'cc', 'me', 'xyz', 'top', 'site', 'online', 'click', 'lol'];
 function hostPatterns(hosts) {
   const out = [];
   for (const h of hosts) {
     if (/^\d+\.\d+\.\d+\.\d+$/.test(h)) out.push(`*://${h}/*`);
     else if (/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(h)) out.push(`*://*.${h}/*`);
+    // Entité `site.*` : les motifs d'adresse ne connaissent pas les jokers
+    // de domaine, on la décline ici sur les extensions de pays les plus
+    // courantes (le script, lui, reste compact et vaut pour toutes).
+    // Enregistrer chaque variante coûtait des dizaines de secondes.
+    else if (/^[a-z0-9-]+(\.[a-z0-9-]+)*\.\*$/.test(h)) for (const t of MATCH_TLDS) out.push(`*://*.${h.slice(0, -1)}${t}/*`);
   }
   return out;
 }
@@ -212,15 +238,29 @@ async function syncScripts(s) {
     scripts.push(Object.assign({ id: 'ng-sl-' + cat, js: [`content/scriptlets-${cat}.js`], matches: hostPatterns(hosts), world: 'MAIN' }, base));
   }
   if (exclude.length) for (const sc of scripts) sc.excludeMatches = exclude;
+  // Seuls les scripts qui ont changé sont réenregistrés : un jeu de
+  // scriptlets porte des dizaines de milliers d'adresses, l'enregistrer
+  // coûte plusieurs secondes au navigateur.
+  const sigs = {};
+  for (const sc of scripts) sigs[sc.id] = A.hash(JSON.stringify(sc));
+  const { scriptSigs: old = {} } = await chrome.storage.local.get('scriptSigs');
   const cur = await chrome.scripting.getRegisteredContentScripts();
-  if (cur.length) await chrome.scripting.unregisterContentScripts({ ids: cur.map((c) => c.id) });
-  try {
-    await chrome.scripting.registerContentScripts(scripts);
-  } catch (e) {
-    // Firefox sans `persistAcrossSessions` : réenregistré à chaque démarrage.
-    await note('enregistrement des scripts', e);
-    await chrome.scripting.registerContentScripts(scripts.map((sc) => { const c = Object.assign({}, sc); delete c.persistAcrossSessions; return c; }));
+  const have = new Set(cur.map((c) => c.id));
+  const drop = cur.filter((c) => sigs[c.id] !== old[c.id]).map((c) => c.id);
+  const add = scripts.filter((sc) => !have.has(sc.id) || sigs[sc.id] !== old[sc.id]);
+  if (!drop.length && !add.length) return;
+  if (drop.length) await chrome.scripting.unregisterContentScripts({ ids: drop });
+  await chrome.storage.local.set({ scriptSigs: {} });
+  if (add.length) {
+    try {
+      await chrome.scripting.registerContentScripts(add);
+    } catch (e) {
+      // Firefox sans `persistAcrossSessions` : réenregistré à chaque démarrage.
+      await note('enregistrement des scripts', e);
+      await chrome.scripting.registerContentScripts(add.map((sc) => { const c = Object.assign({}, sc); delete c.persistAcrossSessions; return c; }));
+    }
   }
+  await chrome.storage.local.set({ scriptSigs: sigs });
 }
 
 // ── Cosmétique ─────────────────────────────────────────────────────────────
