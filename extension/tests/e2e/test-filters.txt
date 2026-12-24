@@ -1,0 +1,9 @@
+! Title: NyxGuard — règles du test de bout en bout (jamais livrées)
+! Ajoutées à la construction de test par --extra=…:ads, en plus des
+! vraies listes (EasyList, EasyPrivacy, Nyx).
+||nyxtest-ads.example^$script,image,xhr
+||nyxtest-ads.example^*/gpt.js$script,redirect=googletagservices_gpt.js,important
+news.nyxtest.example##.site-ad
+news.nyxtest.example##.box:has-text(Sponsorisé)
+news.nyxtest.example##.wrap:has(.label:has-text(Partenaire))
+news.nyxtest.example##+js(set, nyxScriptletProbe, true)

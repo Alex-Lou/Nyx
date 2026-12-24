@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Le Journal de test — NyxGuard</title>
+<style>
+  body { margin: 0; font: 16px/1.5 system-ui, sans-serif; background: #f4f1ea; color: #222; overflow: hidden; }
+  header { background: #1f2a44; color: #fff; padding: 14px 24px; font-weight: 700; font-size: 22px; }
+  main { max-width: 760px; margin: 0 auto; padding: 18px 24px 160px; }
+  .ad { background: repeating-linear-gradient(45deg, #ffd5d5 0 10px, #fff0f0 10px 20px); border: 2px solid #e05555; color: #a00;
+        font-weight: 700; display: grid; place-items: center; height: 90px; margin: 14px 0; border-radius: 8px; }
+  .box { background: #fff3c4; border: 1px solid #d9b500; padding: 12px; margin: 14px 0; border-radius: 8px; }
+  .wrap { background: #e8f0ff; padding: 12px; margin: 14px 0; border-radius: 8px; }
+  p.lead { font-size: 18px; }
+  .sticker { position: fixed; right: 16px; bottom: 16px; width: 300px; height: 250px; background: #fff; border: 2px solid #e05555; }
+  .sticker iframe { width: 300px; height: 250px; border: 0; }
+  .cookie { position: fixed; left: 0; right: 0; bottom: 0; background: #1f2a44; color: #fff; padding: 18px 24px; display: flex; gap: 12px; align-items: center; z-index: 5; }
+  .cookie button { font: inherit; padding: 8px 14px; }
+</style>
+</head>
+<body>
+<header>Le Journal de test</header>
+<main>
+  <h1>Tarte aux pommes : la recette</h1>
+  <p class="lead">Une page de test servie en local. Les blocs rouges sont des publicités.</p>
+  <div class="ad-slot ad" id="easylist-generic">PUB (EasyList ##.ad-slot)</div>
+  <p>Épluchez les pommes, coupez-les en lamelles et disposez-les sur la pâte.</p>
+  <div class="site-ad ad" id="site-specific">PUB (règle du site)</div>
+  <div class="box" id="sponsored">Contenu Sponsorisé : achetez nos casseroles.</div>
+  <div class="box" id="normal-box">Astuce : un peu de cannelle relève le goût.</div>
+  <div class="wrap" id="partner"><span class="label">Partenaire</span> — offre exclusive</div>
+  <p>Enfournez 35 minutes à 180 °C. Servez tiède.</p>
+  <img id="adimg" alt="" src="http://ad.adnxs.com:__PORT__/x.gif" width="1" height="1">
+  <p id="status">…</p>
+</main>
+<div class="sticker" id="sticker"><iframe src="http://widgets.nyxtest-other.example:__PORT__/frame.html" title="pub"></iframe></div>
+<div class="cookie" id="cookie">Nous utilisons des cookies pour mesurer l'audience. <button>Tout accepter</button><button>Refuser</button></div>
+<script>
+  window.results = { adImg: 'pending', adScript: 'pending', tracker: 'pending', gpt: 'pending' };
+  document.getElementById('adimg').onload = () => { results.adImg = 'loaded'; };
+  document.getElementById('adimg').onerror = () => { results.adImg = 'blocked'; };
+  function load(src, key) {
+    const s = document.createElement('script');
+    s.src = src;
+    s.onload = () => { results[key] = 'loaded'; };
+    s.onerror = () => { results[key] = 'blocked'; };
+    document.head.appendChild(s);
+  }
+  load('http://nyxtest-ads.example:__PORT__/ads.js', 'adScript');
+  load('http://static.hotjar.com:__PORT__/c/hotjar.js', 'tracker');
+  load('http://nyxtest-ads.example:__PORT__/gpt.js', 'gpt');
+  window.results.scriptlet = String(window.nyxScriptletProbe);
+  setTimeout(() => {
+    results.googletag = !!(window.googletag && window.googletag.apiReady);
+    document.getElementById('status').textContent = JSON.stringify(results);
+  }, 800);
+</script>
+</body>
+</html>

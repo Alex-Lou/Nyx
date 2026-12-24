@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head><meta charset="utf-8"><title>Fenêtres — NyxGuard</title>
+<style>body{font:16px system-ui;margin:0}#zone{height:300px;background:#eee}button{margin:10px;padding:10px}</style></head>
+<body>
+<div id="zone">Zone de lecture (un clic ici ne doit rien ouvrir)</div>
+<button id="share" onclick="window.r.share = window.open('http://share.nyxtest-other.example:__PORT__/share.html', '_blank') ? 'opened' : 'blocked'">Partager</button>
+<button id="synth">Lien simulé</button>
+<a id="samelink" href="/page.html">Article du même site</a>
+<script>
+  window.r = { zone: 'none', share: 'none', synth: 'none', link: 'none' };
+  // Popunder classique : n'importe quel clic de la page ouvre une régie.
+  document.getElementById('zone').addEventListener('click', () => {
+    r.zone = window.open('http://popads.nyxtest-other.example:__PORT__/landing.html') ? 'opened' : 'blocked';
+  });
+  document.getElementById('samelink').addEventListener('click', (e) => {
+    e.preventDefault();
+    r.link = window.open('http://popads.nyxtest-other.example:__PORT__/landing.html') ? 'opened' : 'blocked';
+  });
+  // Clic synthétique sur un lien détaché vers un autre site.
+  document.getElementById('synth').addEventListener('click', (e) => {
+    e.stopPropagation();
+    const a = document.createElement('a');
+    a.href = 'http://popads.nyxtest-other.example:__PORT__/synth.html';
+    a.target = '_blank';
+    a.click();
+    r.synth = 'tried';
+  });
+</script>
+</body>
+</html>
