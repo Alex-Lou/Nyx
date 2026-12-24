@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title data-i18n="optTitle">Réglages — NyxGuard</title>
+<link rel="stylesheet" href="../ui/theme.css">
+<link rel="stylesheet" href="options.css">
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <svg class="logo" width="44" height="44" viewBox="20 20 70 70" aria-hidden="true"><path class="m" d="M52.62,26.04 A24,24 0 1,0 75.12,61.4 A21,21 0 0,1 52.62,26.04 Z"/><path class="w" d="M34,80 Q39,75 44,80 T54,80 T64,80 T74,80"/></svg>
+    <div>
+      <h1 class="title">NyxGuard</h1>
+      <p class="subtitle" data-i18n="optSubtitle">Réglages — gratuit, sans compte, rien ne sort de ton PC.</p>
+    </div>
+  </header>
+
+  <section class="section" aria-labelledby="h-prot">
+    <h2 class="section-head" id="h-prot" data-i18n="secProtection">Protection</h2>
+    <div class="divider"></div>
+    <div id="rulesets"></div>
+    <div class="row">
+      <div class="row-text"><div class="row-label" data-i18n="optPopups">Bloquer les fenêtres surgissantes</div><div class="row-desc" data-i18n="descPopups">Fenêtres et onglets ouverts par la page sans que tu le demandes, onglets-pièges, clics simulés.</div></div>
+      <button class="sw" id="popups" role="switch" aria-checked="true" data-i18n-aria="optPopups"></button>
+    </div>
+  </section>
+
+  <section class="section" aria-labelledby="h-pause">
+    <h2 class="section-head" id="h-pause" data-i18n="secPaused">Sites en pause</h2>
+    <div class="divider"></div>
+    <p class="hint" data-i18n="descPaused">Sur ces sites, rien n'est bloqué ni masqué. Le site et ses sous-domaines sont concernés.</p>
+    <ul class="list" id="paused"></ul>
+    <form class="inline" id="pauseForm">
+      <label class="sr" for="pauseInput" data-i18n="pausePlaceholder">exemple.fr</label>
+      <input id="pauseInput" type="text" autocomplete="off" spellcheck="false" data-i18n-ph="pausePlaceholder" placeholder="exemple.fr">
+      <button class="btn" type="submit" data-i18n="add">Ajouter</button>
+    </form>
+    <p class="msg" id="pauseMsg" role="status"></p>
+  </section>
+
+  <section class="section" aria-labelledby="h-custom">
+    <h2 class="section-head" id="h-custom" data-i18n="secCustom">Règles perso</h2>
+    <div class="divider"></div>
+    <p class="hint" data-i18n="descCustom">Quelques lignes au format Adblock (une par ligne). Elles passent avant les listes.</p>
+    <textarea id="custom" rows="7" spellcheck="false" data-i18n-ph="customPlaceholder" aria-labelledby="h-custom"></textarea>
+    <div class="actions">
+      <button class="btn" id="check" data-i18n="check">Vérifier</button>
+      <button class="btn primary" id="saveCustom" data-i18n="save">Enregistrer</button>
+    </div>
+    <div class="msg" id="customMsg" role="status"></div>
+  </section>
+
+  <section class="section" aria-labelledby="h-reports">
+    <h2 class="section-head" id="h-reports" data-i18n="secReports">Signalements</h2>
+    <div class="divider"></div>
+    <p class="hint" data-i18n="descReports">Sites notés avec « Un souci sur cette page ? ». Gardés sur ton PC ; rien n'est envoyé. Copie-les pour les partager si tu veux.</p>
+    <ul class="list" id="reports"></ul>
+    <div class="actions">
+      <button class="btn" id="copyReports" data-i18n="copy">Copier</button>
+      <button class="btn" id="clearReports" data-i18n="clear">Effacer</button>
+    </div>
+    <p class="msg" id="reportsMsg" role="status"></p>
+  </section>
+
+  <section class="section" aria-labelledby="h-stats">
+    <h2 class="section-head" id="h-stats" data-i18n="secStats">Compteurs</h2>
+    <div class="divider"></div>
+    <div class="stats" id="stats"></div>
+    <div class="actions"><button class="btn" id="resetStats" data-i18n="resetStats">Remettre à zéro</button></div>
+    <p class="msg" id="statsMsg" role="status"></p>
+  </section>
+
+  <section class="section" aria-labelledby="h-backup">
+    <h2 class="section-head" id="h-backup" data-i18n="secBackup">Sauvegarde</h2>
+    <div class="divider"></div>
+    <p class="hint" data-i18n="descBackup">Réglages, sites en pause et règles perso, dans un fichier JSON.</p>
+    <div class="actions">
+      <button class="btn" id="export" data-i18n="export">Exporter</button>
+      <label class="btn" for="importFile" data-i18n="import">Importer</label>
+      <input class="sr" id="importFile" type="file" accept="application/json,.json">
+    </div>
+    <p class="msg" id="backupMsg" role="status"></p>
+  </section>
+
+  <section class="section" aria-labelledby="h-about">
+    <h2 class="section-head" id="h-about" data-i18n="secAbout">Listes et à propos</h2>
+    <div class="divider"></div>
+    <p class="about" id="about"></p>
+    <div class="row">
+      <div class="row-text"><div class="row-label" data-i18n="autoUpdate">Mettre à jour les listes toutes seules</div><div class="row-desc" data-i18n="descAutoUpdate">Une fois par semaine, depuis leurs sources officielles. Seuls des filtres sont téléchargés, jamais de code ; ils sont vérifiés et analysés sur ton PC.</div></div>
+      <button class="sw" id="autoUpdate" role="switch" aria-checked="true" data-i18n-aria="autoUpdate"></button>
+    </div>
+    <div class="actions"><button class="btn" id="updateNow" data-i18n="updateNow">Mettre à jour maintenant</button></div>
+    <p class="msg" id="updateMsg" role="status"></p>
+    <div class="table-wrap"><table class="lists"><thead><tr><th data-i18n="colList">Liste</th><th data-i18n="colSet">Jeu</th><th data-i18n="colDate">Date</th><th data-i18n="colState">État</th></tr></thead><tbody id="lists"></tbody></table></div>
+    <p class="hint small" data-i18n="aboutValues">Gratuit pour toujours, sans compte. Aucune statistique envoyée : les compteurs restent sur ton ordinateur. La seule connexion de NyxGuard est la mise à jour des listes, vers leurs sources officielles.</p>
+  </section>
+</div>
+<script src="../shared/common.js"></script>
+<script src="options.js"></script>
+</body>
+</html>

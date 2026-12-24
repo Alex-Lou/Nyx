@@ -1,0 +1,272 @@
+{
+  "extName": {
+    "message": "NyxGuard"
+  },
+  "extDescription": {
+    "message": "Free ad and tracker blocker in the Nyx style. No account, nothing leaves your computer."
+  },
+  "popBlockedPage": {
+    "message": "items blocked on this page"
+  },
+  "popPausedHere": {
+    "message": "paused on this site"
+  },
+  "popSinceInstall": {
+    "message": "$1 since install"
+  },
+  "rowAds": {
+    "message": "Ads"
+  },
+  "rowTrackers": {
+    "message": "Trackers"
+  },
+  "rowPopups": {
+    "message": "Pop-ups"
+  },
+  "siteProtection": {
+    "message": "Protection on this site"
+  },
+  "siteOnText": {
+    "message": "Ads and trackers are blocked here."
+  },
+  "siteOffText": {
+    "message": "Reload the page to see the site without protection."
+  },
+  "optPopups": {
+    "message": "Block pop-up windows"
+  },
+  "optCookies": {
+    "message": "Hide cookie banners"
+  },
+  "optTrackers": {
+    "message": "Block trackers"
+  },
+  "report": {
+    "message": "Something wrong on this page?"
+  },
+  "reportNote": {
+    "message": "Noted on your computer only. Nothing is sent."
+  },
+  "settings": {
+    "message": "Settings"
+  },
+  "notWeb": {
+    "message": "Browser page"
+  },
+  "notWebText": {
+    "message": "NyxGuard doesn't run here."
+  },
+  "optTitle": {
+    "message": "Settings — NyxGuard"
+  },
+  "optSubtitle": {
+    "message": "Settings — free, no account, nothing leaves your computer."
+  },
+  "secProtection": {
+    "message": "Protection"
+  },
+  "descPopups": {
+    "message": "Windows and tabs the page opens without you asking, tab-unders, simulated clicks."
+  },
+  "secPaused": {
+    "message": "Paused sites"
+  },
+  "descPaused": {
+    "message": "Nothing is blocked or hidden on these sites, including their subdomains."
+  },
+  "pausePlaceholder": {
+    "message": "example.com"
+  },
+  "add": {
+    "message": "Add"
+  },
+  "secCustom": {
+    "message": "My rules"
+  },
+  "descCustom": {
+    "message": "A few lines in Adblock format (one per line). They take precedence over the lists."
+  },
+  "customPlaceholder": {
+    "message": "||ads.example.com^\n@@||useful-site.com^\nexample.com##.banner"
+  },
+  "check": {
+    "message": "Check"
+  },
+  "save": {
+    "message": "Save"
+  },
+  "secReports": {
+    "message": "Reports"
+  },
+  "descReports": {
+    "message": "Sites noted with “Something wrong on this page?”. Kept on your computer; nothing is sent. Copy them to share if you like."
+  },
+  "copy": {
+    "message": "Copy"
+  },
+  "clear": {
+    "message": "Clear"
+  },
+  "secStats": {
+    "message": "Counters"
+  },
+  "resetStats": {
+    "message": "Reset"
+  },
+  "secBackup": {
+    "message": "Backup"
+  },
+  "descBackup": {
+    "message": "Settings, paused sites and your rules, in a JSON file."
+  },
+  "export": {
+    "message": "Export"
+  },
+  "import": {
+    "message": "Import"
+  },
+  "secAbout": {
+    "message": "Lists and about"
+  },
+  "autoUpdate": {
+    "message": "Update lists automatically"
+  },
+  "descAutoUpdate": {
+    "message": "Once a week, from their official sources. Only filters are downloaded, never code; they are checked and parsed on your computer."
+  },
+  "updateNow": {
+    "message": "Update now"
+  },
+  "colList": {
+    "message": "List"
+  },
+  "colSet": {
+    "message": "Set"
+  },
+  "colDate": {
+    "message": "Date"
+  },
+  "colState": {
+    "message": "Status"
+  },
+  "aboutValues": {
+    "message": "Free forever, no account. No statistics are sent: counters stay on your computer. NyxGuard only connects to update its lists, from their official sources."
+  },
+  "setAds": {
+    "message": "Ads"
+  },
+  "descAds": {
+    "message": "EasyList, uBlock filters, Peter Lowe: ad servers, banners, ad scripts."
+  },
+  "setTrackers": {
+    "message": "Trackers"
+  },
+  "descTrackers": {
+    "message": "EasyPrivacy, uBlock Privacy: analytics, tracking pixels, fingerprinting."
+  },
+  "setAnnoyances": {
+    "message": "Annoyances"
+  },
+  "descAnnoyances": {
+    "message": "Sign-up boxes, nags, social widgets, pop-ups (Fanboy, uBlock, AdGuard)."
+  },
+  "setCookies": {
+    "message": "Cookie banners"
+  },
+  "descCookies": {
+    "message": "Hidden, never accepted: no consent is given on your behalf."
+  },
+  "setNyx": {
+    "message": "Nyx"
+  },
+  "descNyx": {
+    "message": "Nyx's own rules and defences: sticky ads, click traps, history stuffing, clipboard hijacking, tracking IDs in links."
+  },
+  "nRules": {
+    "message": "$1 rules"
+  },
+  "noPaused": {
+    "message": "No paused site."
+  },
+  "removeSite": {
+    "message": "Remove $1"
+  },
+  "remove": {
+    "message": "Remove"
+  },
+  "pauseRemoved": {
+    "message": "$1 is protected again."
+  },
+  "pauseAdded": {
+    "message": "$1 is paused."
+  },
+  "badDomain": {
+    "message": "Address or domain not recognised."
+  },
+  "noReports": {
+    "message": "No reports."
+  },
+  "statTotal": {
+    "message": "Total"
+  },
+  "statsSince": {
+    "message": "Since $1. Counters stay on your computer."
+  },
+  "aboutBuilt": {
+    "message": "lists from $1"
+  },
+  "aboutRules": {
+    "message": "$1 built-in rules, $2 dynamic rules"
+  },
+  "listMissing": {
+    "message": "not in this build"
+  },
+  "listUpdated": {
+    "message": "updated: +$1 rules, −$2"
+  },
+  "listBuiltIn": {
+    "message": "built in"
+  },
+  "lastUpdate": {
+    "message": "Last update: $1"
+  },
+  "customOk": {
+    "message": "All good: $1 network rules, $2 hiding rules."
+  },
+  "customSaved": {
+    "message": "Saved: $1 network rules, $2 hiding rules."
+  },
+  "customSavedErrors": {
+    "message": "Saved ($1 network rules); these lines are ignored:"
+  },
+  "customErrors": {
+    "message": "These lines are not understood:"
+  },
+  "lineN": {
+    "message": "Line $1:"
+  },
+  "copied": {
+    "message": "Copied."
+  },
+  "copyFailed": {
+    "message": "Could not copy."
+  },
+  "cleared": {
+    "message": "Cleared."
+  },
+  "confirmReset": {
+    "message": "Reset all counters?"
+  },
+  "exported": {
+    "message": "File saved."
+  },
+  "imported": {
+    "message": "Settings imported."
+  },
+  "importFailed": {
+    "message": "This file is not a NyxGuard backup."
+  },
+  "updating": {
+    "message": "Updating…"
+  }
+}

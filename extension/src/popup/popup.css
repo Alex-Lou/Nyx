@@ -1,0 +1,24 @@
+/* Fenêtre de NyxGuard — reprise exacte de la maquette validée (.pop). */
+html, body { background: var(--pop); }
+body { width: 340px; }
+.pop { padding: 16px; display: grid; gap: 14px; }
+.ph { display: flex; align-items: center; gap: 10px; }
+.ph b { font-weight: 600; font-size: 16px; flex: 1; }
+.host { font-size: 14px; color: var(--dim); overflow-wrap: anywhere; }
+.count { display: grid; gap: 2px; }
+.count .n { font-weight: 300; font-size: 44px; line-height: 1; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.count span { color: var(--dim); font-size: 14px; }
+.rows { display: grid; gap: 8px; }
+.row { display: grid; grid-template-columns: 6.5em minmax(0, 1fr) 2.2em; align-items: center; gap: 10px; font-size: 14px; }
+.row .t { height: 8px; border-radius: 4px; background: var(--field); overflow: hidden; }
+.row .t i { display: block; height: 100%; width: 0; border-radius: 4px; background: linear-gradient(90deg, var(--neb), var(--aur)); }
+.row em { font-style: normal; text-align: right; font-variant-numeric: tabular-nums; color: var(--dim); }
+.pause { display: flex; align-items: center; justify-content: space-between; gap: 12px; background: var(--field); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; font-size: 14px; }
+.pause small { display: block; color: var(--dim); font-size: 13px; }
+.opts { display: grid; gap: 4px; }
+.opt { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 14px; min-height: 40px; }
+.foot { display: flex; justify-content: space-between; gap: 10px; border-top: 1px solid var(--line); padding-top: 10px; }
+.paused .count .n { color: var(--dim); }
+.paused .rows { opacity: .35; }
+.note { font-size: 13px; color: var(--warn); }
+.na .rows, .na .opts { opacity: .5; }

@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NyxGuard</title>
+<link rel="stylesheet" href="../ui/theme.css">
+<link rel="stylesheet" href="popup.css">
+</head>
+<body>
+<main class="pop" id="pop" aria-label="NyxGuard">
+  <div class="ph">
+    <svg class="logo" width="30" height="30" viewBox="20 20 70 70" aria-hidden="true"><path class="m" d="M52.62,26.04 A24,24 0 1,0 75.12,61.4 A21,21 0 0,1 52.62,26.04 Z"/><path class="w" d="M34,80 Q39,75 44,80 T54,80 T64,80 T74,80"/></svg>
+    <b>NyxGuard</b>
+  </div>
+  <div class="host" id="host">&nbsp;</div>
+  <div class="count">
+    <div class="n" id="n">0</div>
+    <span id="nlabel" data-i18n="popBlockedPage">éléments bloqués sur cette page</span>
+    <span id="total">&nbsp;</span>
+  </div>
+  <div class="rows" id="rows">
+    <div class="row"><span data-i18n="rowAds">Pubs</span><div class="t"><i id="b-ads"></i></div><em id="v-ads">0</em></div>
+    <div class="row"><span data-i18n="rowTrackers">Traqueurs</span><div class="t"><i id="b-trackers"></i></div><em id="v-trackers">0</em></div>
+    <div class="row"><span data-i18n="rowPopups">Pop-ups</span><div class="t"><i id="b-popups"></i></div><em id="v-popups">0</em></div>
+  </div>
+  <div class="pause">
+    <span><span data-i18n="siteProtection">Protection sur ce site</span><small id="pauseTxt" data-i18n="siteOnText">Les pubs et traqueurs sont bloqués ici.</small></span>
+    <button class="sw" id="site" role="switch" aria-checked="true" data-i18n-aria="siteProtection" aria-label="Protection sur ce site"></button>
+  </div>
+  <div class="opts">
+    <div class="opt"><span data-i18n="optPopups">Bloquer les fenêtres surgissantes</span><button class="sw" id="o-popups" role="switch" aria-checked="true" data-i18n-aria="optPopups"></button></div>
+    <div class="opt"><span data-i18n="optCookies">Masquer les bandeaux de cookies</span><button class="sw" id="o-cookies" role="switch" aria-checked="true" data-i18n-aria="optCookies"></button></div>
+    <div class="opt"><span data-i18n="optTrackers">Bloquer les traqueurs</span><button class="sw" id="o-trackers" role="switch" aria-checked="true" data-i18n-aria="optTrackers"></button></div>
+  </div>
+  <div class="foot">
+    <button class="link" id="report" data-i18n="report">Un souci sur cette page ?</button>
+    <button class="link" id="settings" data-i18n="settings">Réglages</button>
+  </div>
+  <div class="note" id="reportNote" role="status" hidden data-i18n="reportNote">Noté sur ton PC uniquement. Rien n'est envoyé.</div>
+</main>
+<script src="../shared/common.js"></script>
+<script src="popup.js"></script>
+</body>
+</html>

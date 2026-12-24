@@ -1,0 +1,272 @@
+{
+  "extName": {
+    "message": "NyxGuard"
+  },
+  "extDescription": {
+    "message": "Bloqueur de pubs et de traqueurs gratuit, au style de Nyx. Sans compte, rien ne sort de ton PC."
+  },
+  "popBlockedPage": {
+    "message": "éléments bloqués sur cette page"
+  },
+  "popPausedHere": {
+    "message": "en pause sur ce site"
+  },
+  "popSinceInstall": {
+    "message": "$1 depuis l'installation"
+  },
+  "rowAds": {
+    "message": "Pubs"
+  },
+  "rowTrackers": {
+    "message": "Traqueurs"
+  },
+  "rowPopups": {
+    "message": "Pop-ups"
+  },
+  "siteProtection": {
+    "message": "Protection sur ce site"
+  },
+  "siteOnText": {
+    "message": "Les pubs et traqueurs sont bloqués ici."
+  },
+  "siteOffText": {
+    "message": "Recharge la page pour voir le site sans protection."
+  },
+  "optPopups": {
+    "message": "Bloquer les fenêtres surgissantes"
+  },
+  "optCookies": {
+    "message": "Masquer les bandeaux de cookies"
+  },
+  "optTrackers": {
+    "message": "Bloquer les traqueurs"
+  },
+  "report": {
+    "message": "Un souci sur cette page ?"
+  },
+  "reportNote": {
+    "message": "Noté sur ton PC uniquement. Rien n'est envoyé."
+  },
+  "settings": {
+    "message": "Réglages"
+  },
+  "notWeb": {
+    "message": "Page du navigateur"
+  },
+  "notWebText": {
+    "message": "NyxGuard ne s'applique pas ici."
+  },
+  "optTitle": {
+    "message": "Réglages — NyxGuard"
+  },
+  "optSubtitle": {
+    "message": "Réglages — gratuit, sans compte, rien ne sort de ton PC."
+  },
+  "secProtection": {
+    "message": "Protection"
+  },
+  "descPopups": {
+    "message": "Fenêtres et onglets ouverts par la page sans que tu le demandes, onglets-pièges, clics simulés."
+  },
+  "secPaused": {
+    "message": "Sites en pause"
+  },
+  "descPaused": {
+    "message": "Sur ces sites, rien n'est bloqué ni masqué. Le site et ses sous-domaines sont concernés."
+  },
+  "pausePlaceholder": {
+    "message": "exemple.fr"
+  },
+  "add": {
+    "message": "Ajouter"
+  },
+  "secCustom": {
+    "message": "Règles perso"
+  },
+  "descCustom": {
+    "message": "Quelques lignes au format Adblock (une par ligne). Elles passent avant les listes."
+  },
+  "customPlaceholder": {
+    "message": "||pub.exemple.fr^\n@@||site-utile.fr^\nexemple.fr##.bandeau"
+  },
+  "check": {
+    "message": "Vérifier"
+  },
+  "save": {
+    "message": "Enregistrer"
+  },
+  "secReports": {
+    "message": "Signalements"
+  },
+  "descReports": {
+    "message": "Sites notés avec « Un souci sur cette page ? ». Gardés sur ton PC ; rien n'est envoyé. Copie-les pour les partager si tu veux."
+  },
+  "copy": {
+    "message": "Copier"
+  },
+  "clear": {
+    "message": "Effacer"
+  },
+  "secStats": {
+    "message": "Compteurs"
+  },
+  "resetStats": {
+    "message": "Remettre à zéro"
+  },
+  "secBackup": {
+    "message": "Sauvegarde"
+  },
+  "descBackup": {
+    "message": "Réglages, sites en pause et règles perso, dans un fichier JSON."
+  },
+  "export": {
+    "message": "Exporter"
+  },
+  "import": {
+    "message": "Importer"
+  },
+  "secAbout": {
+    "message": "Listes et à propos"
+  },
+  "autoUpdate": {
+    "message": "Mettre à jour les listes toutes seules"
+  },
+  "descAutoUpdate": {
+    "message": "Une fois par semaine, depuis leurs sources officielles. Seuls des filtres sont téléchargés, jamais de code ; ils sont vérifiés et analysés sur ton PC."
+  },
+  "updateNow": {
+    "message": "Mettre à jour maintenant"
+  },
+  "colList": {
+    "message": "Liste"
+  },
+  "colSet": {
+    "message": "Jeu"
+  },
+  "colDate": {
+    "message": "Date"
+  },
+  "colState": {
+    "message": "État"
+  },
+  "aboutValues": {
+    "message": "Gratuit pour toujours, sans compte. Aucune statistique envoyée : les compteurs restent sur ton ordinateur. La seule connexion de NyxGuard est la mise à jour des listes, vers leurs sources officielles."
+  },
+  "setAds": {
+    "message": "Pubs"
+  },
+  "descAds": {
+    "message": "EasyList, uBlock filters, Peter Lowe : régies, bannières, scripts publicitaires."
+  },
+  "setTrackers": {
+    "message": "Traqueurs"
+  },
+  "descTrackers": {
+    "message": "EasyPrivacy, uBlock Privacy : mesures d'audience, pixels espions, empreintes."
+  },
+  "setAnnoyances": {
+    "message": "Gênes"
+  },
+  "descAnnoyances": {
+    "message": "Fenêtres d'inscription, incitations, widgets sociaux, pop-ups (Fanboy, uBlock, AdGuard)."
+  },
+  "setCookies": {
+    "message": "Bandeaux de cookies"
+  },
+  "descCookies": {
+    "message": "Masqués, jamais acceptés : aucun consentement n'est donné à ta place."
+  },
+  "setNyx": {
+    "message": "Nyx"
+  },
+  "descNyx": {
+    "message": "Règles maison et parades de Nyx : stickers, pièges à clic, historique bourré, presse-papiers piégé, identifiants de pistage dans les liens."
+  },
+  "nRules": {
+    "message": "$1 règles"
+  },
+  "noPaused": {
+    "message": "Aucun site en pause."
+  },
+  "removeSite": {
+    "message": "Retirer $1"
+  },
+  "remove": {
+    "message": "Retirer"
+  },
+  "pauseRemoved": {
+    "message": "$1 est de nouveau protégé."
+  },
+  "pauseAdded": {
+    "message": "$1 est en pause."
+  },
+  "badDomain": {
+    "message": "Adresse ou domaine non reconnu."
+  },
+  "noReports": {
+    "message": "Aucun signalement."
+  },
+  "statTotal": {
+    "message": "Total"
+  },
+  "statsSince": {
+    "message": "Depuis le $1. Les compteurs restent sur ton PC."
+  },
+  "aboutBuilt": {
+    "message": "listes du $1"
+  },
+  "aboutRules": {
+    "message": "$1 règles intégrées, $2 règles dynamiques"
+  },
+  "listMissing": {
+    "message": "absente de cette version"
+  },
+  "listUpdated": {
+    "message": "mise à jour : +$1 règles, −$2"
+  },
+  "listBuiltIn": {
+    "message": "intégrée"
+  },
+  "lastUpdate": {
+    "message": "Dernière mise à jour : $1"
+  },
+  "customOk": {
+    "message": "Tout est bon : $1 règles réseau, $2 règles de masquage."
+  },
+  "customSaved": {
+    "message": "Enregistré : $1 règles réseau, $2 règles de masquage."
+  },
+  "customSavedErrors": {
+    "message": "Enregistré ($1 règles réseau) ; ces lignes sont ignorées :"
+  },
+  "customErrors": {
+    "message": "Ces lignes ne sont pas comprises :"
+  },
+  "lineN": {
+    "message": "Ligne $1 :"
+  },
+  "copied": {
+    "message": "Copié."
+  },
+  "copyFailed": {
+    "message": "Copie impossible."
+  },
+  "cleared": {
+    "message": "Effacé."
+  },
+  "confirmReset": {
+    "message": "Remettre tous les compteurs à zéro ?"
+  },
+  "exported": {
+    "message": "Fichier enregistré."
+  },
+  "imported": {
+    "message": "Réglages importés."
+  },
+  "importFailed": {
+    "message": "Ce fichier n'est pas une sauvegarde de NyxGuard."
+  },
+  "updating": {
+    "message": "Mise à jour en cours…"
+  }
+}
