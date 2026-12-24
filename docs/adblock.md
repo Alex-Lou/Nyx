@@ -88,6 +88,13 @@ générés pour Nyx (ffmpeg, silence / image noire), sans contenu tiers.
 6. Jamais sur les pages internes (`appassets.androidplatform.net`,
    `nyx.localhost`), ni sur un site autorisé.
 
+## Extension de navigateur
+
+NyxGuard existe aussi en extension pour Chrome, Edge, Brave et Firefox
+(Manifest V3) : mêmes listes, mêmes règles maison, parades de `content.js`
+portées, règles converties en `declarativeNetRequest` à la construction.
+Voir [`extension/README.md`](../extension/README.md).
+
 ## Listes
 
 Intégrées (hors-ligne, toujours présentes) : **EasyList** et
