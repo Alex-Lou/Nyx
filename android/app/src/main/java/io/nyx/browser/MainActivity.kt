@@ -228,7 +228,9 @@ class MainActivity : AppCompatActivity() {
         }
         // NyxGuard : nouvelle fenêtre autorisée → onglet d'arrière-plan.
         // Popup d'un onglet privé : privé lui aussi.
-        setup.onPopup = { opener, url -> openTab(url, foreground = false, isPrivate = opener.isPrivate) }
+        // Lien ouvert « dans un nouvel onglet » (autorisé par NyxGuard) : on y va
+        // directement, comme on s'y attend ; Retour revient à la page d'avant.
+        setup.onPopup = { opener, url -> openTab(url, foreground = true, isPrivate = opener.isPrivate, opener = opener) }
         setup.onDownloadUrl = { tab, url ->
             tab.addressOverride = url
             if (tab === current) refreshAddress()
@@ -941,8 +943,10 @@ class MainActivity : AppCompatActivity() {
         foreground: Boolean = true,
         isPrivate: Boolean = false,
         fromApp: Boolean = false,
+        opener: BrowserTab? = null,
     ) {
         val tab = BrowserTab(isPrivate = isPrivate)
+        if (opener != null) tab.opener = java.lang.ref.WeakReference(opener)
         tab.fromApp = fromApp
         val target = url ?: if (isPrivate) NewTabPage.URL else VaultRepo.homeUrl().ifEmpty { NewTabPage.URL }
         val webView = createWebView(tab, target)
@@ -1071,7 +1075,8 @@ class MainActivity : AppCompatActivity() {
         }
         when {
             tabs.isEmpty() -> openTab(null)
-            current == null -> switchTo(tabs[minOf(index, tabs.size - 1)])
+            // Onglet ouvert depuis un lien : retour à la page d'où il venait.
+            current == null -> switchTo(tab.opener?.get()?.takeIf { it in tabs } ?: tabs[minOf(index, tabs.size - 1)])
             else -> refreshTabCount()
         }
         if (!tab.isPrivate) session.scheduleSave()

@@ -50,6 +50,9 @@ class BrowserTab(webView: WebView? = null, val isPrivate: Boolean = false) {
      */
     var addressOverride: String? = null
 
+    /** Onglet d'où ce lien a été ouvert : Retour y ramène quand celui-ci se ferme. */
+    var opener: java.lang.ref.WeakReference<BrowserTab>? = null
+
     /** Flux vidéo vu par la page (manifeste HLS/DASH ou .mp4), cf. [WuCine]. */
     @Volatile var seenStream: String? = null
     var title: String = ""

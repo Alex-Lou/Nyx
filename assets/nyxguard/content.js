@@ -553,8 +553,14 @@
       }
     }
     if (generic && (pendingC.length || pendingI.length)) schedule();
-    if (procedural.length && !procTimer) procTimer = setTimeoutRef(function () { procTimer = 0; applyProcedural(); }, 150);
+    if (procedural.length && !procTimer) procTimer = setTimeoutRef(procPass, 150);
     keepSheets();
+  }
+  // Règles procédurales : pas pendant le défilement (cf. lastMove).
+  function procPass() {
+    procTimer = 0;
+    if (Date.now() - lastMove < 450) { procTimer = setTimeoutRef(procPass, 500); return; }
+    applyProcedural();
   }
   function startDom() {
     if (generic) { scanAll(document.documentElement); flush(); }
@@ -752,16 +758,33 @@
   var scanQueue = [];
   var scanTimer = 0;
   var MAX_QUEUE = 200;
+  // Défilement fluide : aucune mesure (getComputedStyle, positions) pendant
+  // qu'on fait défiler ou qu'on touche la page ; la passe attend un court
+  // calme. Le grand balayage des enfants de <body> n'a lieu qu'aux passes
+  // complètes (chargement, rattrapages minutés), jamais à chaque mutation.
+  var lastMove = 0, fullPass = false;
+  function moved() { lastMove = Date.now(); }
+  try {
+    addEventListener('scroll', moved, { passive: true, capture: true });
+    addEventListener('touchmove', moved, { passive: true, capture: true });
+    addEventListener('wheel', moved, { passive: true, capture: true });
+  } catch (e) { }
   function queueScan(node) {
-    if (off || node.nodeType !== 1 || scanQueue.length >= MAX_QUEUE) return;
-    scanQueue.push(node);
+    if (off || node.nodeType !== 1) return;
+    if (node === document.documentElement) fullPass = true;
+    else if (scanQueue.length >= MAX_QUEUE) return;
+    else scanQueue.push(node);
     if (!scanTimer) scanTimer = setTimeoutRef(runScan, 250);
   }
   function runScan() {
     scanTimer = 0;
     var body = document.body;
-    if (!body || off) { scanQueue.length = 0; return; }
+    if (!body || off) { scanQueue.length = 0; fullPass = false; return; }
+    if (Date.now() - lastMove < 450) { scanTimer = setTimeoutRef(runScan, 500); return; }
+    var full = fullPass;
+    fullPass = false;
     var q = scanQueue.splice(0, MAX_QUEUE);
+    if (full) q.push(document.documentElement);
     var i, k, n;
     // Iframes ajoutées (au plus quelques-unes par nœud).
     for (i = 0; i < q.length; i++) {
@@ -773,7 +796,7 @@
     }
     if (!top) return;
     var cand = [];
-    for (i = 0; i < body.children.length; i++) {
+    if (full) for (i = 0; i < body.children.length; i++) {
       n = body.children[i]; cand.push(n);
       for (k = 0; k < n.children.length && k < 20; k++) cand.push(n.children[k]);
     }
