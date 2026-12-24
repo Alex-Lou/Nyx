@@ -1,0 +1,20 @@
+! Title: Nyx — règles de l'extension NyxGuard
+! Ajoutées aux règles maison de Nyx (NYX_RULES, crates/nyx-core/src/adfilter.rs),
+! lues à la construction. Syntaxe uBlock Origin.
+!
+! Identifiants de clic publicitaires retirés des adresses (pistage d'un
+! site à l'autre ; la page reste la même).
+$removeparam=fbclid
+$removeparam=gclid
+$removeparam=dclid
+$removeparam=gbraid
+$removeparam=wbraid
+$removeparam=msclkid
+$removeparam=mc_eid
+$removeparam=igshid
+$removeparam=ttclid
+$removeparam=twclid
+$removeparam=yclid
+$removeparam=_hsenc
+$removeparam=_hsmi
+$removeparam=mkt_tok

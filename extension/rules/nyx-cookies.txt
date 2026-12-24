@@ -1,0 +1,32 @@
+! Title: Nyx — bandeaux de cookies
+! Conteneurs des gestionnaires de consentement les plus courants. Masqués
+! seulement quand l'option « Masquer les bandeaux de cookies » est cochée.
+! NyxGuard ne clique jamais « Accepter » : le bandeau est caché, aucun
+! consentement n'est donné (le défilement bloqué est rétabli par la page de
+! défense, cf. src/content/isolated.js).
+###onetrust-consent-sdk
+###onetrust-banner-sdk
+###didomi-host
+###CybotCookiebotDialog
+###CybotCookiebotDialogBodyUnderlay
+##.qc-cmp2-container
+###qc-cmp2-container
+###usercentrics-root
+###usercentrics-cmp-ui
+###tarteaucitronRoot
+###axeptio_overlay
+##.fc-consent-root
+###cmplz-cookiebanner-container
+###cookie-law-info-bar
+##.cky-consent-container
+##.cky-overlay
+###truste-consent-track
+##div[id^="sp_message_container_"]
+###iubenda-cs-banner
+###cookiescript_injected
+##.cc-window.cc-banner
+###moove_gdpr_cookie_info_bar
+###borlabs-cookie
+###klaro
+##.klaro .cookie-notice
+###cookie-notice

@@ -1,0 +1,108 @@
+{
+  "_doc": "Listes de NyxGuard (extension). Mêmes sources que Nyx (crates/nyx-core/src/filter_lists.rs). `file` : liste figée du dépôt (hors ligne) ; `urls` : sources officielles, HTTPS seulement, essayées dans l'ordre (construction en CI et mise à jour dans l'extension). `category` : jeu de règles ; `sections` : catégorie par section `! *** …` dont le nom contient la clé.",
+  "lists": [
+    {
+      "id": "easylist",
+      "title": "EasyList",
+      "category": "ads",
+      "file": "assets/filterlists/easylist.txt.gz",
+      "urls": ["https://easylist.to/easylist/easylist.txt", "https://raw.githubusercontent.com/uBlockOrigin/uAssetsCDN/main/thirdparties/easylist.txt"],
+      "license": "GPLv3 / CC BY-SA 3.0"
+    },
+    {
+      "id": "easyprivacy",
+      "title": "EasyPrivacy",
+      "category": "trackers",
+      "file": "assets/filterlists/easyprivacy.txt.gz",
+      "urls": ["https://easylist.to/easylist/easyprivacy.txt", "https://raw.githubusercontent.com/uBlockOrigin/uAssetsCDN/main/thirdparties/easyprivacy.txt"],
+      "license": "GPLv3 / CC BY-SA 3.0"
+    },
+    {
+      "id": "ubo-filters",
+      "title": "uBlock filters",
+      "category": "ads",
+      "urls": ["https://ublockorigin.github.io/uAssets/filters/filters.txt", "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters.txt"],
+      "license": "GPLv3"
+    },
+    {
+      "id": "ubo-privacy",
+      "title": "uBlock filters – Privacy",
+      "category": "trackers",
+      "urls": ["https://ublockorigin.github.io/uAssets/filters/privacy.txt", "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/privacy.txt"],
+      "license": "GPLv3"
+    },
+    {
+      "id": "ubo-quick-fixes",
+      "title": "uBlock filters – Quick fixes",
+      "category": "ads",
+      "urls": ["https://ublockorigin.github.io/uAssets/filters/quick-fixes.txt", "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/quick-fixes.txt"],
+      "license": "GPLv3"
+    },
+    {
+      "id": "ubo-unbreak",
+      "title": "uBlock filters – Unbreak",
+      "category": "ads",
+      "urls": ["https://ublockorigin.github.io/uAssets/filters/unbreak.txt", "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/unbreak.txt"],
+      "license": "GPLv3"
+    },
+    {
+      "id": "peter-lowe",
+      "title": "Peter Lowe's Ad and tracking server list",
+      "category": "ads",
+      "urls": ["https://pgl.yoyo.org/adservers/serverlist.php?hostformat=adblockplus&showintro=0&mimetype=plaintext"],
+      "license": "pgl.yoyo.org (usage libre non commercial)"
+    },
+    {
+      "id": "adguard-popups",
+      "title": "AdGuard Popups",
+      "category": "annoyances",
+      "urls": ["https://filters.adtidy.org/extension/ublock/filters/19.txt"],
+      "license": "GPLv3"
+    },
+    {
+      "id": "fanboy-annoyance",
+      "title": "Fanboy's Annoyance List",
+      "category": "annoyances",
+      "sections": { "cookie": "cookies" },
+      "urls": ["https://secure.fanboy.co.nz/fanboy-annoyance.txt", "https://easylist.to/easylist/fanboy-annoyance.txt"],
+      "license": "GPLv3 / CC BY-SA 3.0"
+    },
+    {
+      "id": "ubo-annoyances-cookies",
+      "title": "uBlock filters – Cookie notices",
+      "category": "cookies",
+      "urls": ["https://ublockorigin.github.io/uAssets/filters/annoyances-cookies.txt", "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/annoyances-cookies.txt"],
+      "license": "GPLv3"
+    },
+    {
+      "id": "ubo-annoyances-others",
+      "title": "uBlock filters – Other annoyances",
+      "category": "annoyances",
+      "urls": ["https://ublockorigin.github.io/uAssets/filters/annoyances-others.txt", "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/annoyances-others.txt"],
+      "license": "GPLv3"
+    },
+    {
+      "id": "nyx",
+      "title": "Nyx",
+      "category": "nyx",
+      "rust": "crates/nyx-core/src/adfilter.rs",
+      "file": "extension/rules/nyx.txt",
+      "license": "Nyx"
+    },
+    {
+      "id": "nyx-cookies",
+      "title": "Nyx – bandeaux de cookies",
+      "category": "cookies",
+      "file": "extension/rules/nyx-cookies.txt",
+      "license": "Nyx"
+    }
+  ],
+  "rulesets": [
+    { "id": "base", "budget": 4000, "regex": 100, "always": true },
+    { "id": "ads", "budget": 15000, "regex": 450 },
+    { "id": "trackers", "budget": 7000, "regex": 300 },
+    { "id": "annoyances", "budget": 2500, "regex": 100, "default": false },
+    { "id": "cookies", "budget": 1000, "regex": 30 },
+    { "id": "nyx", "budget": 500, "regex": 20 }
+  ]
+}
