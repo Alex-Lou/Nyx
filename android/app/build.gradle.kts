@@ -88,4 +88,6 @@ dependencies {
     // (caméra via l'API Android, aucun Google Play Services, aucun réseau).
     // 4.3.0 = dernière stable ; tire com.google.zxing:core 3.4.1.
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
+    // Tests JVM (logique pure du Lecteur Nyx : `./gradlew testDebugUnitTest`).
+    testImplementation("junit:junit:4.13.2")
 }
