@@ -78,6 +78,21 @@ function serial(fn) {
   return p;
 }
 
+// Scripts de page : une seule synchro à la fois, et une seule en attente
+// (toujours avec les réglages les plus récents).
+let scriptsRunning = null, scriptsAgain = false;
+function scheduleScripts() {
+  if (scriptsRunning) { scriptsAgain = true; return scriptsRunning; }
+  scriptsRunning = (async () => {
+    do {
+      scriptsAgain = false;
+      await syncScripts(await getSettings()).catch((e) => note('scripts', e));
+    } while (scriptsAgain);
+    scriptsRunning = null;
+  })();
+  return scriptsRunning;
+}
+
 function applyAll() {
   return serial(async () => {
     const s = await getSettings();
@@ -89,7 +104,9 @@ function applyAll() {
     await refreshBadges().catch(() => { });
     // Scripts de page ensuite, sans faire attendre la fenêtre ni les
     // Réglages : les règles réseau sont déjà en place.
-    serial(async () => syncScripts(await getSettings()).catch((e) => note('scripts', e)));
+    // File à part : la pause d'un site ou un réglage n'attend jamais un
+    // enregistrement de scripts en cours (plusieurs secondes au démarrage).
+    scheduleScripts();
   });
 }
 
