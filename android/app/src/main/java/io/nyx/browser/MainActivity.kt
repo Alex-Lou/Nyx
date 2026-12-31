@@ -15,6 +15,8 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.annotation.SuppressLint
 import android.view.HapticFeedbackConstants
@@ -76,6 +78,16 @@ class MainActivity : AppCompatActivity() {
 
     /** Miniature automatique des vidéos (cf. [VideoPip]). */
     private lateinit var pip: VideoPip
+
+    /** Lecteur Nyx : pastille, choix des vidéos, retour du lecteur (cf. [LecteurNyx]). */
+    private lateinit var lecteur: LecteurNyx.Ui
+
+    /**
+     * Fils réseau → thread UI (« flux vidéo vu », cf. [TabClient]) : un seul
+     * Runnable, coalescé, retiré en `onDestroy`. Aucun Context ici.
+     */
+    private val uiHandler = Handler(Looper.getMainLooper())
+    private val lecteurRefresh = Runnable { if (::lecteur.isInitialized) lecteur.refresh() }
 
     /** Suggestions sous la barre d'adresse (cf. [Suggestions]). */
     private lateinit var suggestions: Suggestions
@@ -222,8 +234,10 @@ class MainActivity : AppCompatActivity() {
         assetLoader = NewTabPage.loader(this)
         capture = PasswordCapture(this)
         pip = VideoPip(this, { current }, { setup.isFullscreen })
+        lecteur = LecteurNyx.Ui(this, container, lecteurHost)
         setup.onFullscreenChanged = {
             pip.update()
+            lecteur.refresh()
             if (!setup.isFullscreen) toolbarLayout.reset()
         }
         // NyxGuard : nouvelle fenêtre autorisée → onglet d'arrière-plan.
@@ -249,6 +263,8 @@ class MainActivity : AppCompatActivity() {
         })
 
         pendingSearch = SearchIntents.parse(intent)
+        // Écran recréé alors que le lecteur revenait (mémoire basse) : bulle d'échec.
+        lecteur.handleIntent(intent)
         startSession(splash)
         // Installation neuve : la scène 3D tient lieu de lever de rideau.
         if (firstRun) onboarding = Onboarding(this, onboardingHost).also { it.show(curtain = splashOverlay == null) }
@@ -1052,6 +1068,7 @@ class MainActivity : AppCompatActivity() {
         if (previous !== tab) toolbarLayout.reveal(animate = false)
         refreshChrome()
         pip.update()
+        lecteur.refresh()
     }
 
     private fun closeTab(tab: BrowserTab) {
@@ -1230,6 +1247,23 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** Lecteur Nyx : onglet affiché, moments sans pastille, pause de la page. */
+    private val lecteurHost = object : LecteurNyx.Ui.Host {
+        override fun current(): BrowserTab? = this@MainActivity.current
+
+        override fun busy(): Boolean = setup.isFullscreen || isInPictureInPictureMode
+
+        /**
+         * Le lecteur s'ouvre : vidéos et sons du document en pause, et la
+         * vidéo regardée d'un cadre (iframe) via [VideoPip]. Au retour, la
+         * WebView reprend (onResume) sans relancer sa vidéo.
+         */
+        override fun pauseSite(tab: BrowserTab) {
+            tab.webViewOrNull?.evaluateJavascript(LecteurNyx.PAUSE_JS, null)
+            pip.pauseVideo(tab)
+        }
+    }
+
     private val onboardingHost = object : Onboarding.Host {
         override fun themeChosen() = homeBridge.pushAll()
         override fun onboardingDone() = runPendingSearch()
@@ -1268,6 +1302,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        // Retour du Lecteur Nyx (page inchangée ; bulle si la lecture a échoué).
+        if (lecteur.handleIntent(intent)) return
         SearchIntents.parse(intent)?.let {
             handleSearch(it)
             return
@@ -1309,6 +1345,7 @@ class MainActivity : AppCompatActivity() {
         if (!isInPictureInPictureMode) pipSession = false
         // Réglage peut-être changé entre-temps.
         pip.update()
+        lecteur.refresh()
         // Raccourcis reçus d'un appareil lié pendant l'absence.
         if (VaultRepo.isOpen) HomeShortcuts.syncFromVault(this)
     }
@@ -1359,6 +1396,7 @@ class MainActivity : AppCompatActivity() {
             refreshProgress()
         }
         pip.onPipModeChanged(inPip)
+        lecteur.refresh()
     }
 
     override fun onTrimMemory(level: Int) {
@@ -1368,6 +1406,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        uiHandler.removeCallbacksAndMessages(null)
+        lecteur.release()
         UpdateChecker.removeListener(onUpdateState)
         ComfortPrefs.removeListener(onComfortChanged)
         homeBridge.release()
@@ -1399,11 +1439,20 @@ class MainActivity : AppCompatActivity() {
 
     private inner class TabClient(tab: BrowserTab) : WebViewSetup.Client(setup, tab, assetLoader) {
 
+        override val watchStreams: Boolean get() = true
+
+        /** Fil réseau : coalescé et posté au thread UI (jamais de travail ici). */
+        override fun onStreamsChanged() {
+            uiHandler.removeCallbacks(lecteurRefresh)
+            uiHandler.post(lecteurRefresh)
+        }
+
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
             tab.pageUrl = url ?: ""
             tab.addressOverride = null
             tab.title = ""
             pip.reset(view)
+            if (tab === current) lecteur.refresh()
             SiteDarkening.follow(view, url)
             if (tab === current) {
                 toolbarLayout.reveal()

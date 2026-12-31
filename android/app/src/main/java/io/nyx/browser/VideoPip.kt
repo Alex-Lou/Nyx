@@ -174,6 +174,15 @@ class VideoPip(
         }
     }
 
+    /**
+     * Lecteur Nyx : la vidéo regardée dans l'onglet [tab] (quel que soit son
+     * cadre, iframe comprise) se met en pause.
+     */
+    fun pauseVideo(tab: BrowserTab) {
+        val webView = tab.webViewOrNull ?: return
+        post(reports[webView]?.proxy, "pause")
+    }
+
     /** Miniature fermée (glissée hors de l'écran) : la vidéo s'arrête. */
     fun onClosed() {
         val tab = current() ?: return

@@ -1147,6 +1147,15 @@ class WebViewSetup(
         protected open fun onMainFrameNavigation(view: WebView, request: WebResourceRequest): Boolean =
             setup.followSiteMode(tab, view, request)
 
+        /** Lecteur Nyx : relever les flux vidéo de cet onglet (onglets du navigateur). */
+        protected open val watchStreams: Boolean get() = false
+
+        /**
+         * Lecteur Nyx : la liste de flux de l'onglet a changé. Appelé sur un
+         * fil RÉSEAU : rien d'autre à faire ici que poster au thread UI.
+         */
+        protected open fun onStreamsChanged() = Unit
+
         /** Thread réseau : aucun appel aux méthodes de WebView ici. */
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
             val uri = request.url
@@ -1165,6 +1174,7 @@ class WebViewSetup(
             if (request.isForMainFrame) {
                 NyxGuardAndroid.resetPage(tab)
                 tab.seenStream = null
+                tab.flux.reset()
                 // Pays bloqué / dark web : jamais, même par l'historique ou
                 // une session restaurée (aucune entrée, aucune sortie).
                 if (NyxCore.loaded && NyxCore.guardHardBlock(uri.toString()).orEmpty().isNotEmpty()) {
@@ -1181,8 +1191,10 @@ class WebViewSetup(
             // Source = page de premier niveau de l'onglet (tiers / premier,
             // « Autoriser ce site ») : la WebView ne donne pas le cadre.
             val decision = NyxCore.safeBlockResponse(uri.toString(), tab.pageUrl, accept, dest) ?: run {
-                // Requête gardée : peut-être le flux vidéo de la page (WuCiné).
+                // Requête gardée : peut-être le flux vidéo de la page (WuCiné,
+                // Lecteur Nyx). Comparaisons de chaînes seulement, ici.
                 WuCine.observe(tab, uri)
+                if (watchStreams && LecteurNyx.observe(tab, request)) onStreamsChanged()
                 return null
             }
             NyxGuardAndroid.count(tab)
