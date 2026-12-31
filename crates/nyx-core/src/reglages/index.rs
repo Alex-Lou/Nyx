@@ -200,6 +200,14 @@ pub const ENTRIES: &[Entry] = &[
         on: ANDROID,
     },
     Entry {
+        id: "navigation.lecteur",
+        category: "navigation",
+        title: "Lecteur Nyx",
+        desc: "Lire les vidéos d'une page sans pub, dans le lecteur de Nyx.",
+        keywords: &["lecteur", "video", "film", "player", "sans pub", "pastille", "regarder"],
+        on: ANDROID,
+    },
+    Entry {
         id: "navigation.barre",
         category: "navigation",
         title: "Barre d'adresse",

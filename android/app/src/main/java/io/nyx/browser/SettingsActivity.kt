@@ -60,6 +60,8 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var restoreTabs: SwitchCompat
     private lateinit var desktopDefault: SwitchCompat
     private lateinit var videoPip: SwitchCompat
+    private lateinit var lecteur: SwitchCompat
+    private lateinit var lecteurUnhide: TextView
     private lateinit var guard: GuardSettings
     private lateinit var accordion: ReglagesAccordion
     private lateinit var search: ReglagesSearch
@@ -343,6 +345,18 @@ class SettingsActivity : AppCompatActivity() {
         pipBox.addView(videoPip, matchWrap())
         pipBox.addView(noteView(getString(R.string.settings_video_pip_desc)))
 
+        // Lecteur Nyx (cf. LecteurNyx) : actif par défaut ; sites masqués d'un glissement.
+        val lecteurBox = block(body, "navigation.lecteur")
+        lecteur = switchView(R.string.settings_lecteur) { checked -> LecteurNyx.setEnabled(this, checked) }
+        lecteurBox.addView(lecteur, matchWrap())
+        lecteurBox.addView(noteView(getString(R.string.settings_lecteur_desc)))
+        lecteurUnhide = NyxUi.textButton(this, "") {
+            LecteurNyx.clearHidden(this)
+            renderLecteurHidden()
+            NyxToast.show(this, R.string.settings_lecteur_unhidden)
+        }
+        lecteurBox.addView(lecteurUnhide)
+
         // Confort : barre d'adresse et gestes (ComfortSettings).
         ComfortSettings.buildToolbar(this, block(body, "navigation.barre"))
         ComfortSettings.buildGestures(this, block(body, "navigation.gestes"))
@@ -444,6 +458,13 @@ class SettingsActivity : AppCompatActivity() {
         setOnCheckedChangeListener { _, checked -> if (!applying) onChange(checked) }
     }
 
+    /** « Afficher à nouveau la pastille » : seulement s'il y a des sites masqués. */
+    private fun renderLecteurHidden() {
+        val n = LecteurNyx.hiddenCount(this)
+        lecteurUnhide.visibility = if (n > 0) View.VISIBLE else View.GONE
+        if (n > 0) lecteurUnhide.text = resources.getQuantityString(R.plurals.settings_lecteur_hidden, n, n)
+    }
+
     /** Statut « navigateur par défaut » (relu au retour des Réglages Android). */
     private fun refreshDefaultBrowser() {
         val isDefault = DefaultBrowser.isDefault(this)
@@ -487,7 +508,9 @@ class SettingsActivity : AppCompatActivity() {
         suggestRemote.isChecked = Suggestions.remoteEnabled(this)
         desktopDefault.isChecked = DesktopMode.defaultOn(this)
         videoPip.isChecked = VideoPip.enabled(this)
+        lecteur.isChecked = LecteurNyx.enabled(this)
         applying = false
+        renderLecteurHidden()
         renderMaster(open, s.master)
         renderDesktop()
         renderApps()
