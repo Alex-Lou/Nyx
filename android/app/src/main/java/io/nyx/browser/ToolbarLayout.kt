@@ -1,6 +1,7 @@
 package io.nyx.browser
 
 import android.animation.ValueAnimator
+import android.os.SystemClock
 import android.graphics.drawable.Drawable
 import android.view.View
 import android.view.ViewGroup
@@ -52,6 +53,12 @@ class ToolbarLayout(
         private set
     private var accum = 0
     private var barHeight = 0
+    /** Fin de la période où les défilements sont ceux de la remise en page. */
+    private var settleUntil = 0L
+
+    private fun settle() {
+        settleUntil = SystemClock.uptimeMillis() + ANIM_MS + SETTLE_MS
+    }
 
     init {
         wrap(toolbar, bar)
@@ -114,6 +121,15 @@ class ToolbarLayout(
     /** Défilement de la page affichée (thread UI, `OnScrollChangeListener`). */
     fun onScroll(webView: View, scrollY: Int, oldScrollY: Int) {
         val dy = scrollY - oldScrollY
+        // Juste après un repli ou un retour, la page change de hauteur : le
+        // site se remet en page et le navigateur corrige le défilement
+        // (ancrage). Ces mouvements-là ne viennent pas du doigt ; y réagir
+        // relançait la bascule inverse, d'où les saccades et la page qui
+        // « revient plus haut ». On les ignore le temps que tout se pose.
+        if (SystemClock.uptimeMillis() < settleUntil) {
+            accum = 0
+            return
+        }
         if (scrollY <= 0) {
             accum = 0
             reveal()
@@ -142,6 +158,7 @@ class ToolbarLayout(
         isHidden = true
         barHeight = h
         accum = 0
+        settle()
         val shift = if (bottom) h.toFloat() else -h.toFloat()
         if (!ValueAnimator.areAnimatorsEnabled()) {
             bar.visibility = View.GONE
@@ -168,6 +185,7 @@ class ToolbarLayout(
         accum = 0
         if (!isHidden) return
         isHidden = false
+        settle()
         val views = movers()
         for (v in views) v.animate().cancel()
         if (bar.visibility == View.VISIBLE) {
@@ -208,7 +226,10 @@ class ToolbarLayout(
 
     private companion object {
         const val HIDE_DP = 24
-        const val SHOW_DP = 12
+        // Retour de la barre : un vrai geste vers le haut, pas un petit
+        // recul de la page pendant la lecture.
+        const val SHOW_DP = 48
+        const val SETTLE_MS = 350L
         const val ANIM_MS = 180L
     }
 }
