@@ -15,6 +15,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { createRequire } from 'node:module';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { makeZip } from './tools/zip.mjs';
 import { iconFiles } from './tools/icons.mjs';
@@ -43,6 +45,7 @@ for (const a of process.argv.slice(2)) {
   else if (k === 'regex-check') args.regexCheck = true;
   else { console.error('Option inconnue : ' + a); process.exit(2); }
 }
+const execFileP = promisify(execFile);
 const log = (...m) => { if (!args.quiet) console.log(...m); };
 const REGEX = { seen: new Map(), refused: new Map() };
 
@@ -57,13 +60,17 @@ function looksLikeList(text) {
   const head = text.trimStart().slice(0, 512).toLowerCase();
   return head.length > 0 && !head.startsWith('<!doctype') && !head.startsWith('<html');
 }
+// Téléchargement par curl : le fetch intégré de Node (undici) plante parfois
+// tout le processus sur une assertion interne en fin de transfert TLS, sans
+// qu'on puisse l'intercepter. curl : HTTPS seul, taille bornée, 3 essais.
 async function fetchText(url) {
   if (!url.startsWith('https://')) throw new Error('HTTPS seulement');
-  const res = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(60000) });
-  if (!res.ok) throw new Error('HTTP ' + res.status);
-  const buf = Buffer.from(await res.arrayBuffer());
-  if (buf.length > MAX_LIST_BYTES) throw new Error('liste trop grande');
-  return buf.toString('utf8');
+  const { stdout } = await execFileP('curl', [
+    '--silent', '--show-error', '--fail', '--location', '--proto', '=https', '--proto-redir', '=https',
+    '--max-time', '60', '--retry', '2', '--retry-delay', '2', '--max-filesize', String(MAX_LIST_BYTES), url,
+  ], { encoding: 'buffer', maxBuffer: MAX_LIST_BYTES + 1024 }).catch((e) => { throw new Error((e.stderr && String(e.stderr).trim()) || e.message); });
+  if (stdout.length > MAX_LIST_BYTES) throw new Error('liste trop grande');
+  return stdout.toString('utf8');
 }
 async function downloadList(def) {
   let last = 'aucun miroir';
