@@ -213,6 +213,63 @@ vidéos » (activé par défaut).
   cadre (style injecté, rendu à la sortie) ; la WebView n'est pas mise en
   pause. Fermer la miniature met la vidéo en pause.
 
+## Lecteur Nyx
+
+Une vidéo de la page lue dans le lecteur de Nyx : la vidéo seule, sans la
+pub ni les faux boutons posés sur le lecteur du site. Réglages ›
+Navigation › « Lecteur Nyx » (activé par défaut).
+
+- **Détection** (`LecteurNyx.observe`, appelé par `shouldInterceptRequest`
+  après NyxGuard) : chemins en `.m3u8`, `.mpd`, `.mp4` / `.m4v`, `.webm`
+  vus par l'onglet, 8 au plus (`FluxList`), avec la page en Referer. Liste
+  vidée à chaque document principal, jamais en navigation privée. Aucune
+  requête en plus, aucun travail sur le thread UI (un seul `post`
+  coalescé quand la liste change). Un manifeste HLS principal l'emporte
+  sur ses sous-listes (même dossier ou plus bas) ; les plages d'un même
+  fichier ne comptent qu'une fois. `.mp4` / `.webm` : écartés s'ils
+  viennent d'une régie connue de NyxGuard ou durent moins de 30 s
+  (durée lue par la sonde) ; sinon un seul gardé, le plus long (le
+  `Content-Length` n'est pas visible depuis `shouldInterceptRequest`, et
+  aucune requête n'est ajoutée pour le lire).
+- **Pastille** « ▶ Lecteur Nyx N » en bas à droite de la page (au-dessus
+  de la barre quand elle est en bas), 1,2 s après le premier flux
+  lisible. Au toucher, une sonde lit les `<video>` du document : DRM
+  (`mediaKeys`) → rien. Jamais de pastille sur YouTube ni les plateformes
+  à DRM (Netflix, Disney+, Prime Video, Canal+, Max…, `FluxRules.DRM_HOSTS`),
+  ni quand la page demande une licence Widevine / PlayReady / FairPlay.
+  Glisser vers la droite : rangée pour ce site (200 sites au plus,
+  préférences locales ; « Annuler », et Réglages pour tout rétablir).
+- **Choix** : plusieurs vidéos → feuille avec titre, durée et qualité
+  quand elles sont connues (sinon le type), « Lisible » ou « Sur le
+  site » (lien signé expiré, lecture déjà refusée).
+- **Lecteur** (`LecteurActivity`, AndroidX Media3 ExoPlayer 1.5.1) :
+  plein écran noir aux couleurs de Nyx ; lecture / pause, −10 / +10 s
+  (boutons ou double toucher à gauche / à droite), progression, vitesse
+  0,5× à 2×, qualité (pistes vidéo), sous-titres s'il y en a, plein écran
+  paysage ; commandes masquées après 3 s de lecture. Petite fenêtre : bouton
+  ou automatique en quittant l'appli pendant la lecture (Android 12+
+  `setAutoEnterEnabled`, avant `onUserLeaveHint`), commandes lecture /
+  pause par la session média. Pas de lecture écran éteint (elle
+  demanderait un service de premier plan).
+- **Réseau** : User-Agent de la WebView et Referer = la page, **jamais de
+  cookies** ; pas de redirection https → http ; rien sur le disque
+  (aucun cache de fichiers, tampon mémoire borné : 40 s / 32 Mo).
+- **Page** : ses vidéos sont mises en pause à l'ouverture (document +
+  vidéo d'une iframe via `VideoPip`), la WebView est en pause pendant la
+  lecture ; Retour ramène à la page au même endroit, sans relancer sa
+  vidéo.
+- **Échec** (401 / 403, lien expiré, format non pris en charge, DRM) : le
+  lecteur se ferme, bulle Nyx « Cette vidéo se lit seulement sur le
+  site », détails techniques repliés (code HTTP, format, erreur du
+  lecteur).
+- **Cycle de vie** : lecteur créé en `onStart`, libéré en `onStop` (un
+  seul `release()`, écouteur retiré, session média libérée) ; la petite
+  fenêtre ne stoppe pas l'écran, la fermer termine le lecteur.
+  `configChanges` : rotation et petite fenêtre ne recréent rien. Écran
+  gardé allumé seulement pendant la lecture.
+- **Tests JVM** : `android/app/src/test` (`./gradlew testDebugUnitTest`) —
+  tri et filtrage des flux, manifeste principal, sites masqués, liste DRM.
+
 ## Installer l'APK sur son téléphone
 
 1. Sur GitHub, ouvrir l'onglet **Actions** du dépôt, puis le workflow
@@ -280,7 +337,7 @@ par chaque push sur `develop` qui touche `android/`, `crates/nyx-core/`,
 | `crates/vault` | Coffre SQLCipher partagé avec le PC (schéma, clés, rechiffrement). |
 | `crates/nyx-sync` | Appairage QR (Noise XXpsk3) et synchronisation LAN (Noise KK, mDNS) partagés avec le PC. |
 | `crates/nyx-ffi` | Pont JNI mince (`io.nyx.browser.NyxCore`, `io.nyx.browser.NyxVault`, `io.nyx.browser.NyxSync`) : helpers purs testés sur l'hôte (`vault_api`, `sync_api`, `webapp_api`) + marshalling. État global en `OnceLock` / `Mutex`, sûr entre threads ; listes en JSON. |
-| `android/app` | Interface Kotlin : `MainActivity` (onglets, barre, menu, retour, recherche), `WebViewSetup` (WebView communes aux onglets et aux applis : sécurité, NyxGuard, téléchargements, fichiers, plein écran, permissions, console), `DesktopMode` (Version ordinateur), `WebAppInstaller` + `WebAppStore` + `WebAppActivity` (applis web), `SourceActivity` + `PageTools` (code source, console), `NewTabPage` (page servie par `WebViewAssetLoader` sur `https://appassets.androidplatform.net/`), `NyxApp` (chargement des listes en arrière-plan), `WuLook` + `NyxTheme` (« Suivre WuOS », palette de l'interface), `VideoPip` (miniature des vidéos), `VaultRepo` + `KeyStoreWrap` (coffre, clé d'appareil), `VaultDialogs` (bienvenue, déverrouillage, mot de passe principal), `PasswordCapture` (capture, pré-remplissage), `LibraryActivity` (Favoris / Historique / Mots de passe), `SettingsActivity`, `NyxSync` + `SyncRepo` + `DevicesActivity` (appareils liés). |
+| `android/app` | Interface Kotlin : `MainActivity` (onglets, barre, menu, retour, recherche), `WebViewSetup` (WebView communes aux onglets et aux applis : sécurité, NyxGuard, téléchargements, fichiers, plein écran, permissions, console), `DesktopMode` (Version ordinateur), `WebAppInstaller` + `WebAppStore` + `WebAppActivity` (applis web), `SourceActivity` + `PageTools` (code source, console), `NewTabPage` (page servie par `WebViewAssetLoader` sur `https://appassets.androidplatform.net/`), `NyxApp` (chargement des listes en arrière-plan), `WuLook` + `NyxTheme` (« Suivre WuOS », palette de l'interface), `VideoPip` (miniature des vidéos), `LecteurNyx` + `LecteurFlux` + `LecteurActivity` (Lecteur Nyx, Media3), `VaultRepo` + `KeyStoreWrap` (coffre, clé d'appareil), `VaultDialogs` (bienvenue, déverrouillage, mot de passe principal), `PasswordCapture` (capture, pré-remplissage), `LibraryActivity` (Favoris / Historique / Mots de passe), `SettingsActivity`, `NyxSync` + `SyncRepo` + `DevicesActivity` (appareils liés). |
 
 Les fichiers `assets/newtab.html`, `assets/password_capture.js` et
 `assets/filterlists/*.txt.gz` du dépôt
