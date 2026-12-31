@@ -275,6 +275,19 @@
             android:exported="false"
             android:theme="@style/Theme.Nyx" />
 
+        <!-- Lecteur Nyx (Media3 ExoPlayer) : interne, jamais exporté. Une seule
+             instance (singleTask, recommandé pour la petite fenêtre) ;
+             configChanges : rotation, petite fenêtre et redimensionnement ne
+             recréent ni l'écran ni le lecteur. -->
+        <activity
+            android:name=".LecteurActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:resizeableActivity="true"
+            android:supportsPictureInPicture="true"
+            android:theme="@style/Theme.Nyx.Lecteur" />
+
         <!-- Applis web installées : un document (tâche) par appli dans les
              Récents, nom et icône via setTaskDescription. Lancées par leur
              raccourci épinglé (identité de Nyx) ou par les Réglages : jamais

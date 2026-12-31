@@ -55,6 +55,13 @@ class BrowserTab(webView: WebView? = null, val isPrivate: Boolean = false) {
 
     /** Flux vidéo vu par la page (manifeste HLS/DASH ou .mp4), cf. [WuCine]. */
     @Volatile var seenStream: String? = null
+
+    /**
+     * Lecteur Nyx : flux vidéo vus depuis le dernier document principal
+     * (8 au plus, fils réseau + thread UI, cf. [FluxList]). Toujours vide
+     * dans un onglet privé.
+     */
+    val flux = FluxList()
     var title: String = ""
     var progress: Int = 100
 

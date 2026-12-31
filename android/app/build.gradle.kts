@@ -88,6 +88,17 @@ dependencies {
     // (caméra via l'API Android, aucun Google Play Services, aucun réseau).
     // 4.3.0 = dernière stable ; tire com.google.zxing:core 3.4.1.
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
+    // Lecteur Nyx : AndroidX Media3 (Apache 2.0), 1.5.1 = stable, compileSdk 35,
+    // minSdk 21. HLS et DASH ; interface (PlayerView, sous-titres) ; session
+    // média pour les commandes de la petite fenêtre. Aucun module de cache
+    // disque ni de DRM n'est utilisé.
+    val media3 = "1.5.1"
+    implementation("androidx.media3:media3-exoplayer:$media3")
+    implementation("androidx.media3:media3-exoplayer-hls:$media3")
+    implementation("androidx.media3:media3-exoplayer-dash:$media3")
+    implementation("androidx.media3:media3-ui:$media3")
+    implementation("androidx.media3:media3-session:$media3")
+
     // Tests JVM (logique pure du Lecteur Nyx : `./gradlew testDebugUnitTest`).
     testImplementation("junit:junit:4.13.2")
 }

@@ -23,4 +23,6 @@
     <color name="code_value">#FFC47A</color>
     <color name="code_comment">#7078A8</color>
     <color name="console_warning">#FFC47A</color>
+    <!-- Lecteur Nyx : étiquette « Sur le site » (vidéo réservée à sa page). -->
+    <color name="nyx_lecteur_warn">#FFB86B</color>
 </resources>

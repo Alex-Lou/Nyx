@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Lecteur Nyx : pastille, feuille de choix, lecteur (LecteurActivity),
+     vidéo réservée au site, réglage. -->
+<resources>
+    <!-- Pastille -->
+    <string name="lecteur_pill">Lecteur Nyx</string>
+    <plurals name="lecteur_pill_cd">
+        <item quantity="one">Lecteur Nyx : %1$d vidéo sur cette page</item>
+        <item quantity="other">Lecteur Nyx : %1$d vidéos sur cette page</item>
+    </plurals>
+    <string name="lecteur_pill_hide_action">Masquer sur ce site</string>
+    <string name="lecteur_hidden">Lecteur Nyx rangé pour ce site</string>
+    <string name="lecteur_hidden_undo">Annuler</string>
+    <string name="lecteur_protected">Vidéo protégée : elle se lit seulement sur le site</string>
+    <string name="lecteur_none">Aucune vidéo lisible sur cette page</string>
+    <string name="lecteur_unavailable">Le Lecteur Nyx n\'a pas pu s\'ouvrir</string>
+
+    <!-- Feuille de choix -->
+    <plurals name="lecteur_sheet_title">
+        <item quantity="one">%1$d vidéo sur cette page</item>
+        <item quantity="other">%1$d vidéos sur cette page</item>
+    </plurals>
+    <string name="lecteur_sheet_text">Lues dans Nyx, sans pub ni faux boutons.</string>
+    <string name="lecteur_tag_ok">Lisible</string>
+    <string name="lecteur_tag_site">Sur le site</string>
+    <string name="lecteur_video_n">Vidéo %1$d</string>
+    <string name="lecteur_upto">jusqu\'à %1$s</string>
+    <string name="lecteur_adaptive">qualité adaptative</string>
+
+    <!-- Lecteur -->
+    <string name="lecteur_back">Retour à la page</string>
+    <string name="lecteur_pip">Petite fenêtre</string>
+    <string name="lecteur_rewind">Reculer de 10 secondes</string>
+    <string name="lecteur_forward">Avancer de 10 secondes</string>
+    <string name="lecteur_play">Lecture</string>
+    <string name="lecteur_pause">Pause</string>
+    <string name="lecteur_fullscreen">Plein écran</string>
+    <string name="lecteur_fullscreen_exit">Quitter le plein écran</string>
+    <string name="lecteur_clean">Lecture propre : 0 pub, 0 fenêtre surgissante</string>
+    <string name="lecteur_speed">Vitesse %1$s</string>
+    <string name="lecteur_quality_auto">Auto</string>
+    <string name="lecteur_subtitles">Sous-titres</string>
+    <string name="lecteur_subtitles_off">Désactivés</string>
+    <string name="lecteur_track_n">Piste %1$d</string>
+    <string name="lecteur_live">En direct</string>
+    <string name="lecteur_seek_back">−10 s</string>
+    <string name="lecteur_seek_forward">+10 s</string>
+    <string name="lecteur_progress">Position dans la vidéo</string>
+
+    <!-- Vidéo réservée au site (bulle Nyx) -->
+    <string name="lecteur_fail_title">Cette vidéo se lit seulement sur le site</string>
+    <string name="lecteur_fail_text">Le site la réserve à sa propre page. Nyx la laisse là, avec son bouclier anti-pubs actif.</string>
+    <string name="lecteur_fail_ok">D\'accord</string>
+    <string name="lecteur_fail_http">Code HTTP : %1$d</string>
+    <string name="lecteur_fail_session">Le lien de la vidéo demande la session du site (cookies), que Nyx ne transmet jamais.</string>
+    <string name="lecteur_fail_gone">Le lien de la vidéo n\'existe plus (lien signé expiré ?).</string>
+    <string name="lecteur_fail_expired">Lien signé expiré.</string>
+    <string name="lecteur_fail_refused">Lecture déjà refusée par le site sur cette page.</string>
+    <string name="lecteur_fail_format">Format : %1$s</string>
+    <string name="lecteur_fail_error">Erreur du lecteur : %1$s (%2$d)</string>
+
+    <!-- Paramètres › Navigation -->
+    <string name="settings_lecteur">Lecteur Nyx</string>
+    <string name="settings_lecteur_desc">Sur une page qui contient une vidéo, une pastille propose de la lire dans le lecteur de Nyx : sans pub ni fenêtre surgissante, avec petite fenêtre. Jamais pour les vidéos protégées (DRM) ni YouTube, jamais en navigation privée, aucun cookie transmis. Glisser la pastille vers la droite la range pour ce site.</string>
+    <plurals name="settings_lecteur_hidden">
+        <item quantity="one">Afficher à nouveau la pastille sur %1$d site masqué</item>
+        <item quantity="other">Afficher à nouveau la pastille sur %1$d sites masqués</item>
+    </plurals>
+    <string name="settings_lecteur_unhidden">La pastille réapparaîtra sur tous les sites</string>
+</resources>
